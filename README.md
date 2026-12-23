@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Architecture and capability baseline  
+**Current milestone:** Phase 0B — capability inventory  
 **Implementation status:** Not started  
 **Target platform:** MinIO AIStor on Linux bare metal  
 **Initial topology:** Two independent clusters, each with 4 nodes and 4 drives per node (16 drives per cluster)
 
-This repository is intentionally documentation-first. No test runner, application code, or destructive automation should be introduced until the architecture, test contracts, safety model, and capability inventory have been reviewed.
+The project remains documentation-first. The AWS S3 operation-name matrix and IAM authorization test design are now committed on the active architecture branch. Implementation and destructive automation remain gated on completion and review of the full capability inventory and scenario design.
 
 ## Initial objectives
 
@@ -34,18 +34,13 @@ This repository is intentionally documentation-first. No test runner, applicatio
 
 ## Documentation map
 
-The architecture-baseline branch is the active documentation workstream. It will contain:
-
+The `architecture-baseline` branch is the active documentation workstream. It contains:
 - Product requirements and scope
-- System architecture and component boundaries
-- Security and safety model
-- Test catalogue and capability-inventory methodology
-- S3 API inventory seed based on the published AIStor compatibility page
-- Feature, IAM, multi-tenancy, and replication test strategies
-- Execution lifecycle and result model
-- Reporting and release-comparison design
-- Configuration and environment contract
-- Development roadmap, handoff, and contribution guidance
+- Architecture and security boundaries
+- Test-case, execution and reporting designs
+- AWS S3 operation coverage matrix and AIStor evidence baseline
+- AIStor feature, IAM, multi-tenancy and replication strategies
+- Environment/configuration, roadmap and engineering handoff
 
 ## Initial deployment assumptions
 
@@ -84,5 +79,6 @@ Do not turn an undocumented operation into `UNSUPPORTED` merely because one requ
 - [AIStor Site Replication](https://docs.min.io/aistor/administration/replication/site-replication/)
 - [AIStor Object Locking and Immutability](https://docs.min.io/aistor/administration/object-locking-and-immutability/)
 - [AWS S3 API Operations](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Operations_Amazon_Simple_Storage_Service.html)
+- [AWS S3 Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)
 
 Documentation is version-sensitive. The links above are discovery references; every capability classification must record the exact source revision/access date and the AIStor release to which it applies.
