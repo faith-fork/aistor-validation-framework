@@ -18,7 +18,8 @@ This directory is the project’s design authority during the documentation-firs
 - [Results and reporting](design/results-and-reporting.md)
 
 ## Capability inventory
-- [S3 API inventory — initial evidence-based seed](capability-inventory/s3-api-inventory.md)
+- [S3 API inventory — evidence baseline](capability-inventory/s3-api-inventory.md)
+- [AWS S3 API operation coverage matrix](capability-inventory/aws-s3-operation-matrix.md)
 - [AIStor feature matrix](capability-inventory/aistor-feature-matrix.md)
 
 ## Test strategies
