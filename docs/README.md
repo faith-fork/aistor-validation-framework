@@ -24,6 +24,7 @@ This directory is the project’s design authority during the documentation-firs
 
 ## Test strategies
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
+- [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Cross-cluster replication](testing/replication.md)
 - [Resilience and performance qualification](testing/resilience-and-performance.md)
 
