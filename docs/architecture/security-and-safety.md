@@ -1,0 +1,76 @@
+# Security and safety architecture
+
+## 1. Security objectives
+
+- Prevent cross-tenant access and privilege escalation.
+- Keep root and administrative credentials out of ordinary S3 test execution.
+- Protect credentials and object payloads in logs and reports.
+- Ensure destructive operations are limited to framework-owned test resources.
+- Make all administrative mutations auditable.
+- Fail closed when target identity or resource ownership is uncertain.
+
+## 2. Credential classes
+
+| Credential class | Intended use |
+|---|---|
+| Cluster administrator | Initial test resource provisioning and approved admin inspection |
+| Tenant administrator | Tenant-specific user/policy setup when supported |
+| Tenant application user | Normal S3 positive tests |
+| Restricted tenant user | Negative authorization tests |
+| Replication identity | Replication configuration/operation where required |
+| External IDP/KMS identity | Only in suites configured for those integrations |
+
+The framework must never use root credentials for ordinary customer-like S3 tests. Prefer short-lived credentials where the configured identity provider supports them.
+
+## 3. Secret handling
+
+- Resolve credentials at runtime from environment variables, protected files, or a supported secret manager.
+- Do not commit secrets, sample real credentials, or store them in YAML checked into Git.
+- Redact Authorization headers, secret keys, session tokens, passwords, presigned URL query credentials, and sensitive request bodies.
+- Reports should identify a credential alias, not the credential value.
+- Ensure exception traces and SDK debug logs cannot leak signed headers.
+
+## 4. Resource ownership model
+
+Every created resource is registered with:
+- run ID;
+- cluster ID;
+- resource type and name;
+- creating test;
+- creation timestamp;
+- expected cleanup operation;
+- current lifecycle state;
+- cleanup result.
+
+Cleanup is permitted only when the registry proves the resource belongs to the framework. Unknown resources are never deleted.
+
+## 5. Destructive-operation policy
+
+Allowed in routine runs only against registered test resources:
+- object PUT/overwrite/delete;
+- multipart initiate/abort/complete;
+- bucket configuration changes on framework-owned buckets;
+- creation/deletion of framework-owned test users, policies, and groups;
+- test bucket deletion after safe emptiness and retention checks.
+
+Not allowed in routine runs:
+- deleting or modifying customer resources;
+- changing root credentials;
+- changing global IDP/KMS configuration;
+- cluster-wide site replication setup/removal;
+- shutting down nodes or removing disks;
+- changing production load balancer or DNS configuration.
+
+Site replication and infrastructure fault tests require a dedicated disposable qualification environment, explicit operator confirmation, and a preflight checklist.
+
+## 6. Tenant isolation security assertions
+
+Negative tests must assert denial, not merely failure. They should verify the expected error family and confirm that no side effect occurred. Cross-tenant tests should cover bucket listing, object access, versions, multipart upload discovery, tags, retention, policy mutation, and administrative endpoints where applicable.
+
+## 7. Safe failure behavior
+
+- Abort setup if target fingerprints do not match the selected environment.
+- Refuse to run if the configured endpoint resolves to an unapproved target.
+- Stop cleanup if resource ownership is missing or ambiguous.
+- Treat cleanup failures as first-class results.
+- Never retry a non-idempotent destructive action without determining whether the prior attempt took effect.
