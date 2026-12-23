@@ -1,0 +1,37 @@
+# Documentation index
+
+This directory is the project’s design authority during the documentation-first milestone.
+
+## Product and scope
+- [Product requirements](product/requirements.md)
+- [Scope and non-goals](product/scope-and-non-goals.md)
+
+## Architecture
+- [System overview](architecture/system-overview.md)
+- [Components and boundaries](architecture/components-and-boundaries.md)
+- [Security and safety model](architecture/security-and-safety.md)
+
+## Design specifications
+- [Capability catalogue](design/capability-catalogue.md)
+- [Test-case contract](design/test-case-contract.md)
+- [Execution lifecycle](design/execution-and-dependencies.md)
+- [Results and reporting](design/results-and-reporting.md)
+
+## Capability inventory
+- [S3 API inventory — initial evidence-based seed](capability-inventory/s3-api-inventory.md)
+- [AIStor feature matrix](capability-inventory/aistor-feature-matrix.md)
+
+## Test strategies
+- [Multi-tenancy and IAM](testing/multi-tenancy.md)
+- [Cross-cluster replication](testing/replication.md)
+- [Resilience and performance qualification](testing/resilience-and-performance.md)
+
+## Operations and delivery
+- [Environment and configuration contract](operations/configuration-and-environments.md)
+- [Upgrade and regression process](operations/upgrade-regression.md)
+- [Roadmap](roadmap/phase-plan.md)
+- [Engineering handoff](handoff/engineering-handoff.md)
+
+## Documentation rules
+
+Every capability statement must be traceable to an AIStor release, an authoritative source, or an observed test result. Do not silently convert an unknown capability into an unsupported one. Update the catalogue and its revision history when evidence changes.
