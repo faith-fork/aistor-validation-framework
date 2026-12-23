@@ -1,41 +1,47 @@
-# S3 API inventory — initial AIStor evidence baseline
+# S3 API inventory — evidence baseline
 
-**Inventory status:** Seed catalogue; not yet exhaustive  
-**Reference checked:** AIStor S3 API Compatibility page, accessed 2026-12-23  
-**Normative discovery reference:** [AWS S3 API Operations](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Operations_Amazon_Simple_Storage_Service.html)
+**Inventory status:** AWS operation-name comparison added; behavior and IAM-action inventories remain in progress.  
+**Reference checked:** AIStor S3 API Compatibility and AWS S3 API Operations, accessed 2026-12-23.
 
-## 1. Classification rules
+## 1. Exhaustive AWS operation-name comparison
 
-This file distinguishes:
-- **Documented supported:** explicitly listed in AIStor's S3 compatibility reference.
-- **Documented unsupported:** explicitly listed as unsupported.
-- **Documented difference:** supported with a documented behavioral constraint.
-- **Not listed / unknown:** not present in the compatibility page; this is not proof of unsupported behavior and requires investigation.
-- **Conditional:** requires a mode, feature, license, external service, or deployment prerequisite.
+The complete name-by-name comparison is maintained in [AWS S3 API operation coverage matrix](aws-s3-operation-matrix.md). That matrix is the source of truth for the current AWS API operation catalogue and each operation's initial AIStor classification.
 
-The AIStor compatibility page states that it documents APIs supported by AIStor and links to AWS API references. The list below is a snapshot of that published page, not a promise that every API is supported in every AIStor release or mode.
+This file remains the domain-level summary: it records documented API families, cross-cutting semantics, and the behavioral test areas that must be derived from the operation matrix. Do not duplicate the operation-level classification table here.
 
-## 2. Object APIs listed as supported
+## 2. Classification rules
 
-| API operation | Initial classification | Initial test focus |
-|---|---|---|
-| CopyObject | Documented supported | metadata directives, tags, conditions, large-copy path |
-| DeleteObject | Documented supported | simple delete, version-specific delete, delete marker |
-| DeleteObjects | Documented supported | multi-delete, partial errors, conditional ETag element |
-| DeleteObjectTagging | Documented supported | version-aware tag removal |
-| GetObject | Documented supported | bytes, ranges, conditions, metadata, encryption |
-| GetObjectAttributes | Documented supported | attributes, checksums, permissions |
-| GetObjectTagging | Documented supported | tags and version selection |
-| HeadObject | Documented supported | headers, metadata, conditions |
-| ListObjects | Documented supported | prefix, delimiter, marker, encoding |
-| ListObjectsV2 | Documented supported | continuation token, start-after, pagination |
-| ListObjectVersions | Documented supported | versions, markers, pagination |
-| PutObject | Documented supported | payload, metadata, tags, encryption, checksums, conditions |
-| PutObjectTagging | Documented supported | tag set, replacement, version |
-| RestoreObject | Documented supported | restore request behavior where applicable |
-| SelectObjectContent | Documented supported | supported formats and expression behavior |
+- **DOCUMENTED_SUPPORTED:** explicitly listed in AIStor's S3 compatibility reference.
+- **DOCUMENTED_UNSUPPORTED:** explicitly listed as unsupported by AIStor.
+- **DOCUMENTED_DIFFERENCE:** supported with a documented behavioral constraint.
+- **CONDITIONAL:** requires a mode, feature, license, external service, identity provider, or deployment prerequisite.
+- **UNKNOWN:** not explicitly classified by the AIStor compatibility page, or evidence is ambiguous. This is not proof of unsupported behavior.
+- **OUT_OF_SCOPE_PROFILE:** belongs to a distinct integration/API profile not included in the initial standard S3 test scope.
 
-## 3. Object Lock APIs listed as supported
+A single failed request does not change a capability classification. Investigate product version, mode, feature prerequisites, authentication, authorization, request shape, and error details before changing the catalogue.
+
+## 3. Documented object APIs
+
+AIStor's compatibility page explicitly lists:
+- CopyObject
+- DeleteObject
+- DeleteObjects
+- DeleteObjectTagging
+- GetObject
+- GetObjectAttributes
+- GetObjectTagging
+- HeadObject
+- ListObjects
+- ListObjectsV2
+- ListObjectVersions
+- PutObject
+- PutObjectTagging
+- RestoreObject
+- SelectObjectContent
+
+The same page explicitly lists GetObjectAcl and PutObjectAcl as unsupported.
+
+## 4. Documented Object Lock APIs
 
 - GetObjectRetention
 - PutObjectRetention
@@ -46,8 +52,9 @@ The AIStor compatibility page states that it documents APIs supported by AIStor 
 
 Test governance/compliance retention, legal hold, defaults, version-specific behavior, denied deletion, permitted delete-marker behavior, and replication interactions. Exact mode and policy expectations must be verified against the applicable AIStor release documentation.
 
-## 4. Multipart APIs listed as supported
+## 5. Documented multipart APIs and differences
 
+Explicitly listed:
 - AbortMultipartUpload
 - CompleteMultipartUpload
 - CreateMultipartUpload
@@ -57,95 +64,18 @@ Test governance/compliance retention, legal hold, defaults, version-specific beh
 - UploadPartCopy
 
 Documented differences:
-- AIStor documents that ListMultipartUploads requires the exact object name as a prefix.
-- The AbortIncompleteMultipartUpload lifecycle action is documented as unsupported with PutBucketLifecycle.
+- ListMultipartUploads requires the exact object name as a prefix.
+- The AbortIncompleteMultipartUpload lifecycle action is not supported with PutBucketLifecycle.
 
 Tests must cover part numbering, retries, overwrites of part numbers, incomplete uploads, abort, completion errors, copy parts, pagination, and lifecycle behavior.
 
-## 5. Bucket APIs listed as supported
+## 6. Documented bucket APIs
 
-- CreateBucket
-- DeleteBucket
-- DeleteBucketEncryption
-- DeleteBucketTagging
-- GetBucketEncryption
-- GetBucketLocation
-- GetBucketTagging
-- GetBucketVersioning
-- HeadBucket
-- ListBuckets
-- ListDirectoryBuckets
-- PutBucketEncryption
-- PutBucketTagging
-- PutBucketVersioning
-- PutBucketCors
-- DeleteBucketCors
-- CreateSession
-- GetBucketReplication
-- PutBucketReplication
-- DeleteBucketReplication
-- GetBucketLifecycle
-- GetBucketLifecycleConfiguration
-- PutBucketLifecycle
-- PutBucketLifecycleConfiguration
-- DeleteBucketLifecycle
-- GetBucketNotification
-- GetBucketNotificationConfiguration
-- PutBucketNotification
-- PutBucketNotificationConfiguration
-- GetBucketPolicy
-- GetBucketPolicyStatus
-- PutBucketPolicy
-- DeleteBucketPolicy
+AIStor explicitly lists the supported and unsupported bucket operations in its compatibility page. The exact AWS API operation mapping—including ambiguous and newly added AWS operations—is in the [operation matrix](aws-s3-operation-matrix.md).
 
-Some operations are conditional on features or deployment configuration. S3 Express/directory bucket operations must be treated as a separate mode profile, not assumed to apply to the default object-store mode.
+The matrix deliberately does not infer that a Get/List/Delete counterpart is unsupported merely because a related Put operation is listed as unsupported.
 
-## 6. Operations explicitly listed as unsupported by the AIStor compatibility page
-
-### Object ACL
-- GetObjectAcl
-- PutObjectAcl
-
-### Bucket inventory
-- GetBucketInventoryConfiguration
-- PutBucketInventoryConfiguration
-- DeleteBucketInventoryConfiguration
-
-### Bucket metrics
-- GetBucketMetricsConfiguration
-- PutBucketMetricsConfiguration
-- DeleteBucketMetricsConfiguration
-
-### Website and logging
-- PutBucketWebsite
-- GetBucketLogging
-- PutBucketLogging
-
-### Other bucket configuration
-- PutBucketAccelerateConfiguration
-- DeleteBucketAccelerateConfiguration
-- PutBucketRequestPayment
-- DeleteBucketRequestPayment
-- PutBucketAcl
-- HeadBucketAcl
-- GetPublicAccessBlock
-- PutPublicAccessBlock
-- DeletePublicAccessBlock
-- GetBucketOwnershipControls
-- PutBucketOwnershipControls
-- DeleteBucketOwnershipControls
-- GetBucketIntelligentTieringConfiguration
-- PutBucketIntelligentTieringConfiguration
-- ListBucketIntelligentTieringConfigurations
-- DeleteBucketIntelligentTieringConfiguration
-- GetBucketAnalyticsConfiguration
-- PutBucketAnalyticsConfiguration
-- ListBucketAnalyticsConfigurations
-- DeleteBucketAnalyticsConfiguration
-
-AIStor documentation describes alternatives for some areas: use policies instead of ACL operations; use an external web server such as Caddy/nginx for website hosting; and use bucket notifications for some logging/metrics/analytics use cases. These alternatives are not equivalent S3 API implementations and must be recorded separately.
-
-## 7. Documented conditional request headers
+## 7. Conditional request headers
 
 | Header | Operations listed by AIStor |
 |---|---|
@@ -160,26 +90,35 @@ AIStor documentation describes alternatives for some areas: use policies instead
 
 DeleteObjects also supports conditional deletes using the ETag element in the request body. Tests must validate matching and non-matching conditions, object existence, concurrent mutation, and no-side-effect behavior on rejected requests.
 
-## 8. Documented checksum algorithms and extensions
+## 8. Checksums and extensions
 
-AIStor documents CRC32, CRC32C, CRC64NVME, SHA1, SHA256, MD5, SHA512, XXHASH64, XXHASH3, and XXHASH128. The latter four (MD5, SHA512, XXHASH64, XXHASH3, XXHASH128) are described as AIStor extensions beyond the algorithms AWS S3 defines.
+AIStor documents CRC32, CRC32C, CRC64NVME, SHA1, SHA256, MD5, SHA512, XXHASH64, XXHASH3, and XXHASH128. MD5, SHA512 and the XXHASH family are documented as AIStor extensions beyond the algorithms AWS S3 defines.
 
 Test write validation, read response, GetObjectAttributes, list responses, multipart composite/full-object semantics, encryption interaction, and permission-dependent checksum visibility.
 
-## 9. Inventory gaps to resolve
+## 9. Separate compatibility profiles
 
-The published compatibility page is not a complete list of all AWS S3 operations. The next inventory pass must compare the entire AWS operation catalogue against the AIStor page and add every AWS operation not already represented to an **unclassified / needs investigation** section. Do not label an unlisted operation unsupported without further authoritative evidence or controlled testing.
+- **Standard S3 mode:** default operation matrix.
+- **S3 Express/directory buckets:** separate profile. AIStor documents a different and more restricted API surface, including AppendObject behavior and CreateSession semantics. See [AIStor S3 Express Mode](https://docs.min.io/aistor/reference/aistor-server/s3-express/).
+- **S3 over RDMA:** conditional on RDMA server build, client, hardware and fabric; documented transfer operations include GetObject, PutObject and UploadPart.
+- **S3 Object Lambda:** separate integration profile; do not assume the Object Lambda API is part of ordinary object-store compatibility.
+- **STS and AIStor Admin APIs:** separate control/authentication planes; do not mix them into the S3 operation count.
 
-Also inventory:
-- S3 control-plane and account-level APIs where relevant;
-- STS APIs separately from S3 object/bucket operations;
-- AIStor administrative APIs separately from S3;
-- S3 Express mode as a distinct compatibility profile;
-- AIStor-specific extensions and error codes.
+## 10. Remaining Phase 0B work
 
-## 10. Sources
+The operation-name comparison is now present. Phase 0B is not complete until the following are reviewed and committed:
+1. AWS IAM action/resource/condition-key mapping, including permission-only actions.
+2. Scenario catalogue for every supported operation and meaningful operation family.
+3. Negative authorization cases and least-privilege policy fixtures.
+4. Request/response behavior and edge-case assertions.
+5. Release/mode applicability and evidence provenance for every classification.
+6. Resolution of ambiguous and unknown operations using authoritative evidence and controlled tests where available.
+
+## Sources
 
 - [AIStor S3 API Compatibility](https://docs.min.io/aistor/developers/s3-api-compatibility/)
 - [AWS S3 API Operations](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Operations_Amazon_Simple_Storage_Service.html)
+- [AWS S3 Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)
+- [AIStor S3 Express Mode](https://docs.min.io/aistor/reference/aistor-server/s3-express/)
 
-**Review rule:** Before a release qualification, refresh this page against the AIStor documentation applicable to the tested release and record the exact server build.
+**Review rule:** Refresh this inventory against the AIStor documentation applicable to the tested release and record the exact server build, mode, and source access date.
