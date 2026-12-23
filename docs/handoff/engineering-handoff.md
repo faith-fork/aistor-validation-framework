@@ -5,12 +5,12 @@
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
 - Current branch: `architecture-baseline`
-- Current milestone: documentation and architecture baseline
+- Current milestone: Phase 0B — capability inventory
 - Implementation status: not started
 
 ## Problem being solved
 
-Build a reusable framework to validate S3 API behavior and AIStor features, logical tenant isolation, cross-cluster replication, and release-to-release regression across two bare-metal AIStor clusters.
+Build a reusable framework to validate S3 API behavior and AIStor features, logical tenant isolation, cross-cluster replication, resilience, and release-to-release regression across two bare-metal AIStor clusters.
 
 ## Confirmed decisions
 
@@ -21,7 +21,15 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 - Replication: active-passive and active-active bucket replication; site replication is a separate deployment-wide track.
 - Execution: smoke and full regression selectable; extended qualification optional.
 - Destructive tests: dedicated framework-owned test users, buckets, objects, and policies only.
-- Approach: documentation first; no implementation until design and inventory are reviewed.
+- Approach: documentation-first; implementation follows review of the complete capability inventory and design gates.
+
+## Work completed in the current pass
+
+- Added an AWS S3 operation-name matrix comparing the AWS catalogue against the AIStor compatibility reference.
+- Preserved explicit supported/unsupported states and marked absent or ambiguous entries as UNKNOWN rather than inferring lack of support.
+- Separated S3 Express/directory buckets and S3 Object Lambda from the standard S3 profile.
+- Added the IAM action/resource/condition-key qualification design, including tenant-isolation and least-privilege test patterns.
+- Updated the documentation index and Phase 0B exit criteria.
 
 ## Architecture direction
 
@@ -31,7 +39,7 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 - AIStor Admin API/CLI integration must remain separate from S3 API coverage.
 - A versioned catalogue drives selection, prerequisites, assertions, and reporting.
 - Store run history and compare equivalent test cases across versions.
-- API coverage and behavioral scenario coverage must be reported separately.
+- API coverage, IAM action coverage and behavioral scenario coverage must be reported separately.
 
 ## Critical constraints
 
@@ -44,12 +52,12 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 
 ## Immediate next tasks
 
-1. Complete the AWS S3 operation catalogue.
-2. Diff every AWS operation against the AIStor compatibility page.
-3. Record supported, unsupported, documented differences, conditional, and unknown states.
-4. Build detailed feature matrices for versioning, Object Lock, lifecycle, encryption, notifications, checksums, IAM, STS, and replication.
-5. Define a test-case schema and stable ID convention.
-6. Review the execution/result schema and safety boundaries.
+1. Snapshot the AWS S3 Service Authorization JSON with retrieval date and SHA-256.
+2. Generate normalized IAM action, resource-type and condition-key inventories, including permission-only actions.
+3. Map API operations to all required IAM actions where AWS publishes the mapping.
+4. Resolve ambiguous/unknown API operations against release-specific AIStor evidence.
+5. Expand the feature matrix into stable test scenarios and profile prerequisites.
+6. Review test-case IDs, test selection, execution lifecycle and result schema.
 7. Close open architecture decisions before Phase 1 implementation.
 
 ## Open decisions
