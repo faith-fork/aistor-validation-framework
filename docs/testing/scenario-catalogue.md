@@ -1,7 +1,7 @@
 # Initial scenario catalogue — core S3, tenant and replication coverage
 
-**Status:** Phase 0C working draft; scenario IDs are stable candidates pending review.  
-**Target:** Standard AIStor S3 mode on two independent qualification clusters.  
+**Status:** Phase 0C working draft; scenario IDs are stable candidates pending review.
+**Planned target:** Standard AIStor S3 mode on two independent qualification clusters. Both clusters are planned but are not yet configured or available; this catalogue does not assert verified topology or cluster readiness.
 **Risk posture:** Destructive actions are restricted to framework-owned resources. Replication scenarios use dedicated source/destination buckets.
 
 This catalogue turns the operation and feature inventories into behavioral tests. It is intentionally scenario-oriented: one scenario may call multiple S3 operations, and one API operation may be exercised by many scenarios.
@@ -146,4 +146,4 @@ Every scenario execution must persist:
 
 ## Revision history
 
-- 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and confirmed two-cluster test topology.
+- 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and planned two-cluster topology. No cluster connectivity or topology verification has occurred.

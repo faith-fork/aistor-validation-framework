@@ -1,6 +1,6 @@
 # S3 API inventory — evidence baseline
 
-**Inventory status:** AWS operation-name comparison added; behavior and IAM-action inventories remain in progress.  
+**Inventory status:** AWS operation-name comparison and AWS IAM action/resource/condition-key snapshot are available; AIStor behavior and IAM-action qualification remain in progress.
 **Reference checked:** AIStor S3 API Compatibility and AWS S3 API Operations, accessed 2026-12-23.
 
 ## 1. Exhaustive AWS operation-name comparison
@@ -107,7 +107,7 @@ Test write validation, read response, GetObjectAttributes, list responses, multi
 ## 10. Remaining Phase 0B work
 
 The operation-name comparison is now present. Phase 0B is not complete until the following are reviewed and committed:
-1. AWS IAM action/resource/condition-key mapping, including permission-only actions.
+1. Independent review and AIStor-specific qualification of the AWS IAM action/resource/condition-key mapping, including permission-only actions.
 2. Scenario catalogue for every supported operation and meaningful operation family.
 3. Negative authorization cases and least-privilege policy fixtures.
 4. Request/response behavior and edge-case assertions.

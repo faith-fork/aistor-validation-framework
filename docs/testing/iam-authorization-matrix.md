@@ -1,7 +1,7 @@
 # IAM action, resource and condition-key qualification design
 
-**Status:** Phase 0B design specification; live AWS metadata snapshot and AIStor-observed support mapping are pending.  
-**Checked:** 2026-12-23  
+**Status:** Phase 0B AWS metadata snapshot and generated mapping available; AIStor-observed support mapping remains pending.
+**AWS snapshot retrieved:** 2026-12-24T03:03:05Z
 **Primary implementation target:** AIStor IAM/PBAC with logical tenants; AWS S3 authorization semantics are the reference model, not an assumption of perfect parity.
 
 ## 1. Why this is a separate inventory
@@ -25,7 +25,7 @@ AWS publishes machine-readable Service Authorization Reference data. The S3 serv
 - [AWS S3 service JSON](https://servicereference.us-east-1.amazonaws.com/v1/s3/s3.json)
 - [AWS S3 API operation catalogue](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Operations_Amazon_Simple_Storage_Service.html)
 
-The machine-readable JSON should be the ingestion source for:
+The preserved machine-readable JSON is the ingestion source for:
 - `Actions[].Name`;
 - `Actions[].ActionConditionKeys`;
 - `Actions[].Resources[].Name` and required-resource indicators;
@@ -33,7 +33,13 @@ The machine-readable JSON should be the ingestion source for:
 - operation-to-authorized-action mappings where supplied;
 - permission-only actions, which must be identified separately from invocable API operations.
 
-The JSON endpoint could not be retrieved through the current documentation browsing path during this pass. Do not fabricate a snapshot or copy a partial HTML table and call it exhaustive. Add a versioned raw JSON snapshot and a generated normalized output in a later evidence task.
+The original response is preserved at [`data/aws-service-reference/s3.json`](../../data/aws-service-reference/s3.json). Its provenance and SHA-256 are recorded in [`s3.provenance.json`](../../data/aws-service-reference/s3.provenance.json). Deterministic normalized output and the operation mapping are in [`generated/iam/`](../../generated/iam/), produced by [`tools/generate_iam_inventory.py`](../../tools/generate_iam_inventory.py). Regenerate with `python3 tools/generate_iam_inventory.py`; validate with `python3 -m unittest discover -s tests -v`.
+
+The captured AWS source contains 183 actions, 13 resource types, 64 condition keys and 198 service-reference operations. The 198 rows include S3 control-plane and adjacent API operations beyond the 119 operations in this repository's current S3 operation matrix; the CSV marks those 119 rows with `in_operation_matrix=True`. Of the current matrix operations, 103 have a published S3 authorizer and 16 remain uncertain. Across all 198 source operations, 175 have one or more `s3:` authorizers and 23 have none; 19 operations map to multiple S3 IAM actions. `VERIFIED` means AWS publishes an S3 authorization mapping in this snapshot; it does not mean AIStor supports that action. Uncertain operation names and reasons are recorded in the CSV.
+
+The normalized action inventory contains 150 actions that authorize at least one API operation and 33 permission-only actions with no operation mapping in this snapshot. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
+
+The snapshot action records do not document any `DependentActions` fields; the generated dependency lists are therefore empty, not inferred. AWS notes that operation-to-action data is not available for every service/operation and that Forward Access Session permissions may not be represented. Treat missing mappings as uncertain and revisit after source refresh.
 
 AWS metadata is a reference for test design. AIStor's actual supported IAM actions, resource ARN forms, condition keys, and semantics must be independently documented or observed for each AIStor build.
 
@@ -130,9 +136,9 @@ Root credentials may be used only by the setup/teardown adapter for explicitly a
 ## 8. Acceptance criteria for this inventory
 
 Phase 0B authorization work is complete only when:
-1. The raw AWS S3 service JSON is snapshotted with retrieval date and SHA-256.
+1. The raw AWS S3 service JSON is snapshotted with retrieval date and SHA-256. **Completed for AWS source metadata; independent review remains pending.**
 2. All AWS S3 IAM actions, permission-only actions, resources and condition keys are normalized.
-3. API-operation-to-action mappings are retained where AWS publishes them.
+3. API-operation-to-action mappings are retained where AWS publishes them; missing mappings remain explicitly uncertain.
 4. AIStor-specific documented/observed support is recorded separately from AWS metadata.
 5. Each in-scope action has at least one positive and one negative authorization scenario where meaningful.
 6. Tenant-isolation tests cover both bucket and object/prefix boundaries.

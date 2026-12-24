@@ -1,0 +1,5916 @@
+{
+  "actions": [
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "AbortMultipartUpload"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "AbortMultipartUpload",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:deliverySourceArn",
+        "s3:logType",
+        "s3:resourceArnBeingAuthorized"
+      ],
+      "dependent_actions": [],
+      "name": "AllowVendedLogDeliveryForResource",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "AssociateAccessGrantsIdentityCenter"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "AssociateAccessGrantsIdentityCenter",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteObject",
+        "DeleteObjects",
+        "PutObjectRetention"
+      ],
+      "condition_keys": [
+        "s3:RequestObjectTag/<key>",
+        "s3:RequestObjectTagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-copy-source",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp",
+        "s3:x-amz-metadata-directive",
+        "s3:x-amz-server-side-encryption",
+        "s3:x-amz-server-side-encryption-aws-kms-key-id",
+        "s3:x-amz-server-side-encryption-customer-algorithm",
+        "s3:x-amz-storage-class",
+        "s3:x-amz-website-redirect-location"
+      ],
+      "dependent_actions": [],
+      "name": "BypassGovernanceRetention",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateAccessGrant"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:AccessGrantScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateAccessGrant",
+      "resource_types": [
+        "accessgrant"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateAccessGrantsInstance"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateAccessGrantsInstance",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateAccessGrantsLocation"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:AccessGrantsLocationScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateAccessGrantsLocation",
+      "resource_types": [
+        "accessgrantslocation"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateAccessPoint"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:locationconstraint",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateAccessPoint",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateAccessPointForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateAccessPointForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucket"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:locationconstraint",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-bucket-namespace",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp",
+        "s3:x-amz-object-ownership"
+      ],
+      "dependent_actions": [],
+      "name": "CreateBucket",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucketMetadataConfiguration",
+        "CreateBucketMetadataTableConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateBucketMetadataTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateJob"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:RequestJobOperation",
+        "s3:RequestJobPriority",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateJob",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateMultiRegionAccessPoint"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "CreateMultiRegionAccessPoint",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateStorageLensGroup"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "CreateStorageLensGroup",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessGrant"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessGrant",
+      "resource_types": [
+        "accessgrant"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessGrantsInstance"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessGrantsInstance",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessGrantsInstanceResourcePolicy"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessGrantsInstanceResourcePolicy",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessGrantsLocation"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantsLocationScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessGrantsLocation",
+      "resource_types": [
+        "accessgrantslocation"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessPoint"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessPoint",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessPointForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessPointForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessPointPolicy"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessPointPolicy",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteAccessPointPolicyForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteAccessPointPolicyForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucket"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteBucket",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketMetadataConfiguration",
+        "DeleteBucketMetadataTableConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteBucketMetadataTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketPolicy"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteBucketPolicy",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketWebsite"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteBucketWebsite",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteJobTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingJobOperation",
+        "s3:ExistingJobPriority",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteJobTagging",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteMultiRegionAccessPoint"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteMultiRegionAccessPoint",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteObject",
+        "DeleteObjects"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:if-match",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObject",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-object-if-match"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObjectAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObjectTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteObject",
+        "DeleteObjects"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObjectVersion",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-object-if-match"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObjectVersionAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteObjectVersionTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteStorageLensConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteStorageLensConfiguration",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteStorageLensConfigurationTagging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteStorageLensConfigurationTagging",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteStorageLensGroup"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DeleteStorageLensGroup",
+      "resource_types": [
+        "storagelensgroup"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "DescribeJob"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DescribeJob",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "DescribeMultiRegionAccessPointOperation"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "DescribeMultiRegionAccessPointOperation",
+      "resource_types": [
+        "multiregionaccesspointrequestarn"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DissociateAccessGrantsIdentityCenter"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "DissociateAccessGrantsIdentityCenter",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketAccelerateConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccelerateConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessGrant"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessGrant",
+      "resource_types": [
+        "accessgrant"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessGrantsInstance"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessGrantsInstance",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessGrantsInstanceForPrefix"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessGrantsInstanceForPrefix",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessGrantsInstanceResourcePolicy"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessGrantsInstanceResourcePolicy",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessGrantsLocation"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantsLocationScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessGrantsLocation",
+      "resource_types": [
+        "accessgrantslocation"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPoint"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPoint",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointConfigurationForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointConfigurationForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointPolicy"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointPolicy",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointPolicyForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointPolicyForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointPolicyStatus"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointPolicyStatus",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetAccessPointPolicyStatusForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccessPointPolicyStatusForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAccountPublicAccessBlock",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketAnalyticsConfiguration",
+        "ListBucketAnalyticsConfigurations"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetAnalyticsConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketAbac",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketAcl"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketAcl",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketCors"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketCORS",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketDefaultStorageClass",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketLocation"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketLocation",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketLogging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketLogging",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketMetadataConfiguration",
+        "GetBucketMetadataTableConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketMetadataTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketNotification",
+        "GetBucketNotificationConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketNotification",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObjectLockConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketObjectLockConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketOwnershipControls"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketOwnershipControls",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketPolicy"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketPolicy",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketPolicyStatus"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketPolicyStatus",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetPublicAccessBlock"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketPublicAccessBlock",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketRequestPayment"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketRequestPayment",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketTagging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketTagging",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketVersioning"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketVersioning",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketWebsite"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetBucketWebsite",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetDataAccess"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetDataAccess",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketEncryption"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetEncryptionConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetIncompleteUpload",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketIntelligentTieringConfiguration",
+        "ListBucketIntelligentTieringConfigurations"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetIntelligentTieringConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketInventoryConfiguration",
+        "ListBucketInventoryConfigurations"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetInventoryConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetJobTagging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetJobTagging",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketLifecycle",
+        "GetBucketLifecycleConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetLifecycleConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketMetricsConfiguration",
+        "ListBucketMetricsConfigurations"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetMetricsConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetMultiRegionAccessPoint"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "GetMultiRegionAccessPoint",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetMultiRegionAccessPointPolicy"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "GetMultiRegionAccessPointPolicy",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetMultiRegionAccessPointPolicyStatus"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "GetMultiRegionAccessPointPolicyStatus",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetMultiRegionAccessPointRoutes"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "GetMultiRegionAccessPointRoutes",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "GetObject",
+        "GetObjectAttributes",
+        "GetObjectTorrent",
+        "HeadObject",
+        "SelectObjectContent",
+        "UploadPartCopy"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObject",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObjectAcl",
+        "ListObjects",
+        "ListObjectsV2"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectAcl",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectAttributes",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObject",
+        "GetObjectLegalHold",
+        "HeadObject"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectLegalHold",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObject",
+        "GetObjectRetention",
+        "HeadObject"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectRetention",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObject",
+        "GetObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectTorrent",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "GetObject",
+        "GetObjectAttributes",
+        "UploadPartCopy"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersion",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObjectAcl"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionAcl",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionAnnotationForReplication",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionAttributes",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionForReplication",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetObjectVersionTorrent",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetBucketReplication"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetReplicationConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetStorageLensConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetStorageLensConfiguration",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetStorageLensConfigurationTagging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetStorageLensConfigurationTagging",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetStorageLensDashboard",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "GetStorageLensGroup"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "GetStorageLensGroup",
+      "resource_types": [
+        "storagelensgroup"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount"
+      ],
+      "dependent_actions": [],
+      "name": "InitiateReplication",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListAccessGrants"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAccessGrants",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListAccessGrantsInstances"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAccessGrantsInstances",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListAccessGrantsLocations"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAccessGrantsLocations",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListAccessPoints"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAccessPoints",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListAccessPointsForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAccessPointsForObjectLambda",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListBuckets"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListAllMyBuckets",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "HeadBucket",
+        "ListObjects",
+        "ListObjectsV2"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:delimiter",
+        "s3:max-keys",
+        "s3:prefix",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListBucket",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListMultipartUploads"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantsInstanceArn",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListBucketMultipartUploads",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListObjectVersions"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:delimiter",
+        "s3:max-keys",
+        "s3:prefix",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListBucketVersions",
+      "resource_types": [
+        "accesspoint",
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListCallerAccessGrants"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListCallerAccessGrants",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListJobs"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListJobs",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListMultiRegionAccessPoints"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "ListMultiRegionAccessPoints",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListParts"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListMultipartUploadParts",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:annotation-prefix",
+        "s3:authType",
+        "s3:max-annotation-results",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListObjectAnnotations",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:annotation-prefix",
+        "s3:authType",
+        "s3:max-annotation-results",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListObjectVersionAnnotations",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListStorageLensConfigurations"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListStorageLensConfigurations",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListStorageLensGroups"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListStorageLensGroups",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": true,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": false
+        }
+      },
+      "api_operations": [
+        "ListTagsForResource"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ListTagsForResource",
+      "resource_types": [
+        "accessgrant",
+        "accessgrantsinstance",
+        "accessgrantslocation",
+        "accesspoint",
+        "bucket",
+        "storagelensgroup"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ObjectOwnerOverrideToBucketOwner",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:destinationRegion",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PauseReplication",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketAccelerateConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccelerateConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutAccessGrantsInstanceResourcePolicy"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccessGrantsInstanceResourcePolicy",
+      "resource_types": [
+        "accessgrantsinstance"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutAccessPointConfigurationForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccessPointConfigurationForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutAccessPointPolicy"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccessPointPolicy",
+      "resource_types": [
+        "accesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutAccessPointPolicyForObjectLambda"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccessPointPolicyForObjectLambda",
+      "resource_types": [
+        "objectlambdaaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [],
+      "dependent_actions": [],
+      "name": "PutAccessPointPublicAccessBlock",
+      "resource_types": []
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAccountPublicAccessBlock",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketAnalyticsConfiguration",
+        "PutBucketAnalyticsConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutAnalyticsConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketAbac",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucket",
+        "PutBucketAcl"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketAcl",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketCors",
+        "PutBucketCors"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketCORS",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketDefaultStorageClass",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketLogging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketLogging",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketNotificationConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketNotification",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucket",
+        "PutObjectLockConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketObjectLockConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucket",
+        "DeleteBucketOwnershipControls",
+        "PutBucketOwnershipControls"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketOwnershipControls",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketPolicy"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketPolicy",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeletePublicAccessBlock",
+        "PutPublicAccessBlock"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketPublicAccessBlock",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketRequestPayment"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketRequestPayment",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketTagging",
+        "PutBucketTagging"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketTagging",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateBucket",
+        "PutBucketVersioning"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketVersioning",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutBucketWebsite"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutBucketWebsite",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketEncryption",
+        "PutBucketEncryption"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutEncryptionConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketIntelligentTieringConfiguration",
+        "PutBucketIntelligentTieringConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutIntelligentTieringConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketInventoryConfiguration",
+        "PutBucketInventoryConfiguration"
+      ],
+      "condition_keys": [
+        "s3:InventoryAccessibleOptionalFields",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutInventoryConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutJobTagging"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ExistingJobOperation",
+        "s3:ExistingJobPriority",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutJobTagging",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketLifecycle",
+        "PutBucketLifecycle",
+        "PutBucketLifecycleConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutLifecycleConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketMetricsConfiguration",
+        "PutBucketMetricsConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutMetricsConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutMultiRegionAccessPointPolicy"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "PutMultiRegionAccessPointPolicy",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CompleteMultipartUpload",
+        "CopyObject",
+        "CreateMultipartUpload",
+        "PutObject",
+        "UploadPart",
+        "UploadPartCopy"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ObjectCreationOperation",
+        "s3:RequestObjectTag/<key>",
+        "s3:RequestObjectTagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:if-match",
+        "s3:if-none-match",
+        "s3:object-lock-event-hold",
+        "s3:object-lock-event-hold-duration-days",
+        "s3:object-lock-legal-hold",
+        "s3:object-lock-mode",
+        "s3:object-lock-remaining-retention-days",
+        "s3:object-lock-retain-until-date",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-copy-source",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp",
+        "s3:x-amz-metadata-directive",
+        "s3:x-amz-object-annotation-directive",
+        "s3:x-amz-server-side-encryption",
+        "s3:x-amz-server-side-encryption-aws-kms-key-id",
+        "s3:x-amz-server-side-encryption-customer-algorithm",
+        "s3:x-amz-storage-class",
+        "s3:x-amz-website-redirect-location"
+      ],
+      "dependent_actions": [],
+      "name": "PutObject",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "CreateMultipartUpload",
+        "PutObject",
+        "PutObjectAcl"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp",
+        "s3:x-amz-storage-class"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectAcl",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-object-if-match"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "CreateMultipartUpload",
+        "PutObject",
+        "PutObjectLegalHold"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:object-lock-legal-hold",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectLegalHold",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "CreateMultipartUpload",
+        "PutObject",
+        "PutObjectRetention"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:object-lock-event-hold",
+        "s3:object-lock-event-hold-duration-days",
+        "s3:object-lock-mode",
+        "s3:object-lock-remaining-retention-days",
+        "s3:object-lock-retain-until-date",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectRetention",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CopyObject",
+        "CreateMultipartUpload",
+        "PutObject",
+        "PutObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:RequestObjectTag/<key>",
+        "s3:RequestObjectTagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutObjectAcl"
+      ],
+      "condition_keys": [
+        "s3:AccessGrantsInstanceArn",
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-acl",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-grant-full-control",
+        "s3:x-amz-grant-read",
+        "s3:x-amz-grant-read-acp",
+        "s3:x-amz-grant-write",
+        "s3:x-amz-grant-write-acp",
+        "s3:x-amz-storage-class"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectVersionAcl",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-object-if-match"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectVersionAnnotation",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutObjectTagging"
+      ],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:RequestObjectTag/<key>",
+        "s3:RequestObjectTagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:versionid",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutObjectVersionTagging",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "DeleteBucketReplication",
+        "PutBucketReplication"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:isReplicationPauseRequest",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutReplicationConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutStorageLensConfiguration"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutStorageLensConfiguration",
+      "resource_types": []
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "PutStorageLensConfigurationTagging"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "PutStorageLensConfigurationTagging",
+      "resource_types": [
+        "storagelensconfiguration"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ReplicateDelete",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:object-lock-event-hold",
+        "s3:object-lock-event-hold-duration-days",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-server-side-encryption",
+        "s3:x-amz-server-side-encryption-aws-kms-key-id",
+        "s3:x-amz-server-side-encryption-customer-algorithm"
+      ],
+      "dependent_actions": [],
+      "name": "ReplicateObject",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ReplicateObjectAnnotation",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "ReplicateTags",
+      "resource_types": [
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": true,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "RestoreObject"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "RestoreObject",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "SubmitMultiRegionAccessPointRoutes"
+      ],
+      "condition_keys": [
+        "s3:AccessPointNetworkOrigin",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion"
+      ],
+      "dependent_actions": [],
+      "name": "SubmitMultiRegionAccessPointRoutes",
+      "resource_types": [
+        "multiregionaccesspoint"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "CreateStorageLensGroup",
+        "TagResource"
+      ],
+      "condition_keys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "TagResource",
+      "resource_types": [
+        "accessgrant",
+        "accessgrantsinstance",
+        "accessgrantslocation",
+        "accesspoint",
+        "bucket",
+        "storagelensgroup"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": true,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UntagResource"
+      ],
+      "condition_keys": [
+        "aws:TagKeys",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UntagResource",
+      "resource_types": [
+        "accessgrant",
+        "accessgrantsinstance",
+        "accessgrantslocation",
+        "accesspoint",
+        "bucket",
+        "storagelensgroup"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": true,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateAccessGrantsLocation"
+      ],
+      "condition_keys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessGrantsLocationScope",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateAccessGrantsLocation",
+      "resource_types": [
+        "accessgrantslocation"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateBucketMetadataAnnotationTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateBucketMetadataInventoryTableConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateBucketMetadataInventoryTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateBucketMetadataJournalTableConfiguration"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateBucketMetadataJournalTableConfiguration",
+      "resource_types": [
+        "bucket"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateJobPriority"
+      ],
+      "condition_keys": [
+        "s3:ExistingJobOperation",
+        "s3:ExistingJobPriority",
+        "s3:RequestJobPriority",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateJobPriority",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateJobStatus"
+      ],
+      "condition_keys": [
+        "s3:ExistingJobOperation",
+        "s3:ExistingJobPriority",
+        "s3:JobSuspendedCause",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateJobStatus",
+      "resource_types": [
+        "job"
+      ]
+    },
+    {
+      "action_kind": "PERMISSION_ONLY",
+      "annotations": {
+        "Properties": {
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [],
+      "condition_keys": [
+        "s3:ExistingObjectTag/<key>",
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256",
+        "s3:x-amz-server-side-encryption",
+        "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateObjectEncryption",
+      "resource_types": [
+        "accesspointobject",
+        "object"
+      ]
+    },
+    {
+      "action_kind": "API_AUTHORIZING",
+      "annotations": {
+        "Properties": {
+          "IsDataPlane": false,
+          "IsList": false,
+          "IsPermissionManagement": false,
+          "IsTaggingOnly": false,
+          "IsWrite": true
+        }
+      },
+      "api_operations": [
+        "UpdateStorageLensGroup"
+      ],
+      "condition_keys": [
+        "s3:ResourceAccount",
+        "s3:TlsVersion",
+        "s3:authType",
+        "s3:signatureAge",
+        "s3:signatureversion",
+        "s3:x-amz-content-sha256"
+      ],
+      "dependent_actions": [],
+      "name": "UpdateStorageLensGroup",
+      "resource_types": [
+        "storagelensgroup"
+      ]
+    }
+  ],
+  "condition_keys": [
+    {
+      "Name": "aws:RequestTag/${TagKey}",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "aws:ResourceTag/${TagKey}",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "aws:TagKeys",
+      "Types": [
+        "ArrayOfString"
+      ]
+    },
+    {
+      "Name": "s3:AccessGrantScope",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:AccessGrantsInstanceArn",
+      "Types": [
+        "ARN"
+      ]
+    },
+    {
+      "Name": "s3:AccessGrantsLocationScope",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:AccessPointNetworkOrigin",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:AccessPointTag/${TagKey}",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:BucketTag/${TagKey}",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:DataAccessPointAccount",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:DataAccessPointArn",
+      "Types": [
+        "ARN"
+      ]
+    },
+    {
+      "Name": "s3:ExistingJobOperation",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:ExistingJobPriority",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:ExistingObjectTag/<key>",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:InventoryAccessibleOptionalFields",
+      "Types": [
+        "ArrayOfString"
+      ]
+    },
+    {
+      "Name": "s3:JobSuspendedCause",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:ObjectCreationOperation",
+      "Types": [
+        "Bool"
+      ]
+    },
+    {
+      "Name": "s3:RequestJobOperation",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:RequestJobPriority",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:RequestObjectTag/<key>",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:RequestObjectTagKeys",
+      "Types": [
+        "ArrayOfString"
+      ]
+    },
+    {
+      "Name": "s3:ResourceAccount",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:TlsVersion",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:annotation-prefix",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:authType",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:delimiter",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:deliverySourceArn",
+      "Types": [
+        "ARN"
+      ]
+    },
+    {
+      "Name": "s3:destinationRegion",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:if-match",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:if-none-match",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:isReplicationPauseRequest",
+      "Types": [
+        "Bool"
+      ]
+    },
+    {
+      "Name": "s3:locationconstraint",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:logType",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:max-annotation-results",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:max-keys",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-event-hold",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-event-hold-duration-days",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-legal-hold",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-mode",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-remaining-retention-days",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:object-lock-retain-until-date",
+      "Types": [
+        "Date"
+      ]
+    },
+    {
+      "Name": "s3:prefix",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:resourceArnBeingAuthorized",
+      "Types": [
+        "ARN"
+      ]
+    },
+    {
+      "Name": "s3:signatureAge",
+      "Types": [
+        "Numeric"
+      ]
+    },
+    {
+      "Name": "s3:signatureversion",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:versionid",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-acl",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-bucket-namespace",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-content-sha256",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-copy-source",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-grant-full-control",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-grant-read",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-grant-read-acp",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-grant-write",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-grant-write-acp",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-metadata-directive",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-object-annotation-directive",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-object-if-match",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-object-ownership",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-server-side-encryption",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-server-side-encryption-aws-kms-key-id",
+      "Types": [
+        "ARN"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-server-side-encryption-customer-algorithm",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-storage-class",
+      "Types": [
+        "String"
+      ]
+    },
+    {
+      "Name": "s3:x-amz-website-redirect-location",
+      "Types": [
+        "String"
+      ]
+    }
+  ],
+  "dependent_actions": [],
+  "resources": [
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:access-grants/default/grant/${Token}"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "accessgrant"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:access-grants/default"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "accessgrantsinstance"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:access-grants/default/location/${Token}"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "accessgrantslocation"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:accesspoint/${AccessPointName}"
+      ],
+      "ConditionKeys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn"
+      ],
+      "Name": "accesspoint"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:accesspoint/${AccessPointName}/object/${ObjectName}"
+      ],
+      "ConditionKeys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:AccessPointNetworkOrigin",
+        "s3:AccessPointTag/${TagKey}",
+        "s3:BucketTag/${TagKey}",
+        "s3:DataAccessPointAccount",
+        "s3:DataAccessPointArn"
+      ],
+      "Name": "accesspointobject"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:::${BucketName}"
+      ],
+      "ConditionKeys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:BucketTag/${TagKey}"
+      ],
+      "Name": "bucket"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:job/${JobId}"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "job"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3::${Account}:accesspoint/${AccessPointAlias}"
+      ],
+      "Name": "multiregionaccesspoint"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:us-west-2:${Account}:async-request/mrap/${Operation}/${Token}"
+      ],
+      "Name": "multiregionaccesspointrequestarn"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:::${BucketName}/${ObjectName}"
+      ],
+      "ConditionKeys": [
+        "aws:ResourceTag/${TagKey}",
+        "s3:BucketTag/${TagKey}"
+      ],
+      "Name": "object"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3-object-lambda:${Region}:${Account}:accesspoint/${AccessPointName}"
+      ],
+      "Name": "objectlambdaaccesspoint"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:storage-lens/${ConfigId}"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "storagelensconfiguration"
+    },
+    {
+      "ARNFormats": [
+        "arn:${Partition}:s3:${Region}:${Account}:storage-lens-group/${Name}"
+      ],
+      "ConditionKeys": [
+        "aws:RequestTag/${TagKey}",
+        "aws:ResourceTag/${TagKey}",
+        "aws:TagKeys"
+      ],
+      "Name": "storagelensgroup"
+    }
+  ],
+  "source_service": "s3",
+  "source_service_name": "S3",
+  "source_version": "v1.5"
+}

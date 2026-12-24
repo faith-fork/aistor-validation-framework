@@ -31,9 +31,11 @@ Codex is not automatically trusted with unrestricted cluster administration. Its
 - Do not silently rewrite architecture decisions. Propose an ADR change with rationale and consequences.
 - Do not merge or open a pull request without the repository owner's explicit instruction.
 
-## 3. First Codex task: read-only cluster reconnaissance
+## 3. Initial reconnaissance status
 
-The first direct cluster task must be read-only. It is not a validation run and must not create, update or delete any cluster resource.
+The initial repository-only reconnaissance found that the two planned AIStor clusters are not configured or available. No cluster connectivity or operation was attempted. Their identities, versions, topology, credential roles and feature configurations are unverified.
+
+Do not attempt cluster connectivity until the environment profile supplies the expected aliases, identities, endpoints and designated read-only discovery credentials. When targets are configured, the first direct cluster task must be read-only and must not create, update or delete any cluster resource.
 
 ### Required outputs
 
@@ -88,13 +90,13 @@ The Codex sandbox controls local command access, but it does not replace applica
 
 ## 6. Codex initial prompt
 
-Use the following as the first task after cloning the repository and checking out the architecture branch:
+Use the following after the two planned clusters have been configured and the approved discovery credential aliases are available:
 
 > Read the repository documentation, especially README.md, docs/architecture/security-and-safety.md, docs/design/test-case-contract.md, docs/capability-inventory/aws-s3-operation-matrix.md, docs/testing/scenario-catalogue.md and this playbook.
 >
 > Do not edit files or run write operations against either AIStor cluster.
 >
-> Perform a read-only review of the repository and the two already-configured AIStor cluster aliases. Do not print secrets, environment variables, credential file contents, access key IDs, tokens, or private configuration. Do not use root/admin credentials for ordinary S3 calls.
+> Perform a read-only review of the repository and the configured AIStor cluster aliases. First verify that aliases and designated read-only discovery identities are present. Do not attempt connectivity if they are absent or ambiguous. Do not print secrets, environment variables, credential file contents, access key IDs, tokens, or private configuration. Do not use root/admin credentials for ordinary S3 calls.
 >
 > Verify that the two aliases resolve to the expected distinct clusters. Capture AIStor version/build, cluster fingerprint and basic topology only through approved read-only commands. Use only a designated read-only discovery identity for S3 checks. Do not create, update or delete any resource. If cluster identity or permission scope is ambiguous, stop.
 >

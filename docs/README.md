@@ -21,6 +21,9 @@ This directory is the project’s design authority during the documentation-firs
 - [S3 API inventory — evidence baseline](capability-inventory/s3-api-inventory.md)
 - [AWS S3 API operation coverage matrix](capability-inventory/aws-s3-operation-matrix.md)
 - [AIStor feature matrix](capability-inventory/aistor-feature-matrix.md)
+- [AWS IAM action, resource, condition-key and operation mapping design](testing/iam-authorization-matrix.md)
+- [Preserved AWS S3 Service Reference snapshot and provenance](../data/aws-service-reference/s3.provenance.json)
+- [Generated AWS S3 IAM inventory and API operation mapping](../generated/iam/s3-api-operation-iam-mapping.csv)
 
 ## Test strategies
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
@@ -35,6 +38,10 @@ This directory is the project’s design authority during the documentation-firs
 - [Upgrade and regression process](operations/upgrade-regression.md)
 - [Roadmap](roadmap/phase-plan.md)
 - [Engineering handoff](handoff/engineering-handoff.md)
+
+## Tooling
+- [IAM inventory generator](../tools/generate_iam_inventory.py)
+- [IAM inventory generation tests](../tests/test_iam_inventory_generation.py)
 
 ## Documentation rules
 

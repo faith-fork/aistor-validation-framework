@@ -1,8 +1,9 @@
 # AWS S3 API operation coverage matrix
 
-**Status:** Phase 0B working inventory  
-**AWS catalogue checked:** 2026-12-23  
-**AIStor compatibility reference checked:** 2026-12-23  
+**Status:** Phase 0B working inventory
+**AWS catalogue checked:** 2026-12-23
+**AIStor compatibility reference checked:** 2026-12-23
+**AWS IAM Service Reference snapshot:** retrieved 2026-12-24; provenance and checksum in `data/aws-service-reference/s3.provenance.json`.
 **Target:** Standard AIStor S3 API mode unless a profile is stated
 
 This matrix is the exhaustive operation-name comparison for the AWS S3 API Operations catalogue linked below. It is a documentation baseline, not a claim that every operation has been executed against a server.
@@ -177,7 +178,7 @@ These must be represented as test dimensions across applicable APIs rather than 
 2. The AIStor page explicitly documents only a subset. The compatibility page's unsupported section is not a universal inference rule for similarly named Get/List/Delete operations.
 3. `ListDirectoryBuckets` and `CreateSession` must be tied to the S3 Express/directory-bucket profile. The S3 Express page documents a separate restricted API surface.
 4. The Object Lambda `WriteGetObjectResponse` operation is kept visible as a separate integration profile and is not silently counted as ordinary object-store coverage.
-5. This matrix is a catalogue of operation names. It is not yet a complete IAM action matrix: some API operations map to multiple IAM actions, and some IAM actions are permission-only. A separate action/resource/condition-key inventory is required.
+5. This matrix contains 119 API operations. The AWS Service Reference snapshot includes a broader set of 198 operations, including S3 control-plane and adjacent APIs; the generated CSV identifies the 119 current matrix rows. AWS publishes mappings for 103 of those 119 operations. The other 16 remain uncertain, and AIStor-specific IAM behavior remains unqualified.
 6. The next evidence pass must resolve ambiguous entries (for example GetBucketAcl, GetBucketWebsite, DeleteBucketWebsite, ListBucketInventoryConfigurations and ListBucketMetricsConfigurations) using release-specific docs and controlled requests.
 7. For every test result, record the exact AIStor build, standard/S3 Express mode, server configuration, identity provider, KMS setup, SDK/CLI version and test-catalogue revision.
 
@@ -188,6 +189,7 @@ These must be represented as test dimensions across applicable APIs rather than 
 - [AIStor S3 Express Mode](https://docs.min.io/aistor/reference/aistor-server/s3-express/) — separate directory-bucket mode and mode-specific API restrictions.
 - [AIStor Developers: S3 API subset statement](https://docs.min.io/aistor/developers/) — confirms the documented subset framing.
 - [AWS S3 Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html) — IAM actions, resources and condition-key discovery; not a substitute for the API operation list.
+- [Generated AWS S3 operation-to-IAM mapping](../../generated/iam/s3-api-operation-iam-mapping.csv) — AWS-published mappings only; uncertain rows are not inferred.
 
 ## Revision history
 

@@ -1,0 +1,9 @@
+{
+  "documentation_context_url": "https://docs.aws.amazon.com/service-authorization/latest/reference/service-reference.html",
+  "retrieved_at_utc": "2026-12-24T03:03:05Z",
+  "sha256": "60b19b1a04a330a87aa8e90a9f84f65859d21975bf3876fb04a4023c3708ae4b",
+  "snapshot_path": "data/aws-service-reference/s3.json",
+  "source_service": "s3",
+  "source_url": "https://servicereference.us-east-1.amazonaws.com/v1/s3/s3.json",
+  "source_version": "v1.5"
+}

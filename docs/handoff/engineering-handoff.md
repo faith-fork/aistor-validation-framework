@@ -4,18 +4,19 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current branch: `architecture-baseline`
-- Current milestone: Phase 0B/0C — capability and scenario inventory
+- Base branch: `architecture-baseline`
+- Milestone branch: `phase-0b-iam-authorization-metadata`
+- Current milestone: Phase 0B — AWS IAM authorization metadata snapshot and normalization
 - Implementation status: not started
 
 ## Problem being solved
 
-Build a reusable framework to validate S3 API behavior and AIStor features, logical tenant isolation, cross-cluster replication, resilience, and release-to-release regression across two bare-metal AIStor clusters.
+Build a reusable framework to validate S3 API behavior and AIStor features, logical tenant isolation, cross-cluster replication, resilience, and release-to-release regression across two planned bare-metal AIStor clusters.
 
-## Confirmed decisions
+## Current architecture decisions and planning assumptions
 
 - Target edition: MinIO AIStor.
-- Initial topology: two clusters, each expected to be 4 nodes × 4 drives.
+- Planned topology: two independent clusters, each intended to be 4 nodes × 4 drives. Neither cluster is currently configured or available; identities and topology are unverified.
 - Tenancy: policy-enforced logical tenants.
 - Tenant count: configurable.
 - Replication: active-passive and active-active bucket replication; site replication is a separate deployment-wide track.
@@ -33,6 +34,14 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 - Added initial scenario catalogue covering core S3, multipart, versioning, Object Lock, lifecycle, tenancy and cross-cluster replication.
 - Added Codex execution playbook with read-only reconnaissance first and explicit cluster safety controls.
 - Updated documentation index and roadmap.
+
+## Phase 0B IAM metadata milestone
+
+- Preserved the official AWS S3 service-reference JSON snapshot and its source URL, UTC retrieval timestamp and SHA-256 in `data/aws-service-reference/`.
+- Added deterministic generation of normalized AWS S3 actions, resource types, condition keys, action dependencies when supplied, and operation-to-action mappings under `generated/iam/`.
+- Added automated tests for source integrity, reproducibility, operation coverage and unknown mapping handling.
+- This is AWS reference metadata only. It does not establish AIStor IAM support or behavior.
+- Read-only reconnaissance found no configured/available AIStor targets; do not attempt connectivity until cluster aliases and designated discovery credentials are supplied and reviewed.
 
 ## Architecture direction
 
@@ -56,13 +65,11 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 
 ## Immediate next tasks
 
-1. Use Codex to inspect the repository and perform read-only reconnaissance of both AIStor clusters.
-2. Snapshot the AWS S3 Service Authorization JSON with retrieval date and SHA-256.
-3. Generate normalized IAM action, resource-type and condition-key inventories, including permission-only actions.
-4. Map API operations to all required IAM actions where AWS publishes them.
-5. Expand scenarios to all supported API families and review stable IDs.
-6. Freeze test-case schema, deterministic fixtures, environment schema and dry-run planner.
-7. Implement framework skeleton only after the review gates.
+1. Independently review the AWS S3 authorization snapshot, provenance, generated inventory and API mapping.
+2. Qualify the generated AWS mappings against AIStor documentation/build evidence and expand scenarios for all supported API families; track unknowns without inferring unsupported behavior.
+3. Freeze the test-case schema, deterministic fixtures, environment schema and dry-run planner.
+4. Configure and verify the planned qualification clusters and designated discovery identities before any cluster connectivity.
+5. Implement the framework skeleton only after the review gates.
 
 ## Open decisions
 

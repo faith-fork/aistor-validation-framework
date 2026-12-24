@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Phase 0B — capability inventory  
-**Implementation status:** Not started  
-**Target platform:** MinIO AIStor on Linux bare metal  
-**Initial topology:** Two independent clusters, each with 4 nodes and 4 drives per node (16 drives per cluster)
+**Current milestone:** Phase 0B — AWS IAM metadata snapshot and normalization prepared for independent review
+**Implementation status:** Not started
+**Target platform:** MinIO AIStor on Linux bare metal
+**Planned topology:** Two independent clusters, each intended to have 4 nodes and 4 drives per node (16 drives per cluster). The clusters are not yet configured or available; this topology is a plan, not a confirmed deployment.
 
-The project remains documentation-first. The AWS S3 operation-name matrix and IAM authorization test design are now committed on the active architecture branch. Implementation and destructive automation remain gated on completion and review of the full capability inventory and scenario design.
+The project remains documentation-first. The AWS S3 operation-name matrix and IAM authorization test design are committed on the architecture baseline. The Phase 0B AWS IAM metadata snapshot and generated inventory are prepared on a separate milestone branch for independent review. Implementation and destructive automation remain gated on completion and review of the full capability inventory and scenario design.
 
 ## Initial objectives
 
@@ -48,8 +48,8 @@ The `architecture-baseline` branch is the active documentation workstream. It co
 |---|---|
 | Product | MinIO AIStor |
 | Deployment | Linux bare metal |
-| Cluster layout | 4 nodes × 4 drives |
-| Clusters | 2 |
+| Planned cluster layout | 4 nodes × 4 drives per cluster |
+| Planned clusters | 2; not configured or available yet |
 | Tenancy | Logical tenants enforced through policies |
 | Tenant scale | Configurable |
 | Replication | Active-passive and active-active |

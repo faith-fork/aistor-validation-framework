@@ -24,20 +24,21 @@ No phase starts solely because the previous document exists. The exit criteria m
 
 ## Phase 0B progress
 
-- **Completed in current documentation pass:** AWS S3 operation-name comparison; explicit AIStor documented support/unsupported states and unknowns; separate S3 Express and Object Lambda profiles; IAM authorization schema and test-pattern design.
-- **Still open:** snapshot and normalize AWS S3 Service Authorization JSON; resolve ambiguous API operations with release-specific evidence; build detailed API-to-IAM action mappings; capture AIStor-specific action/condition support.
+- **Completed:** AWS S3 operation-name comparison; explicit AIStor documented support/unsupported states and unknowns; separate S3 Express and Object Lambda profiles; IAM authorization schema and test-pattern design.
+- **Completed in this milestone:** preserved AWS's machine-readable S3 Service Authorization snapshot with provenance and checksum; generated normalized actions, resources, condition keys, documented dependencies, and operation mappings; added reproducible tooling and validation tests.
+- **Still open:** independently review the AWS snapshot and mapping; establish AIStor-specific action, resource and condition-key support from release-specific evidence; complete remaining capability and scenario evidence listed below.
 
 ## Phase 0C progress
 
-- **Completed in current documentation pass:** initial stable-ID scenario catalogue for bucket/object, multipart, versioning, Object Lock, lifecycle, tenancy and cross-cluster replication; profile and risk guidance; result evidence contract.
-- **Still open:** review scenario IDs and coverage; add scenarios for all supported API families; complete action mappings; finalize test-case schema and deterministic fixtures.
+- **Drafted:** initial stable-ID scenario catalogue for bucket/object, multipart, versioning, Object Lock, lifecycle, tenancy and cross-cluster replication; profile and risk guidance; result evidence contract.
+- **Still open:** review scenario IDs and coverage; add scenarios for all supported API families; qualify API/action mappings for AIStor; finalize test-case schema and deterministic fixtures.
 
 ## Codex execution strategy
 
 Codex local is the preferred environment for repository engineering and direct cluster integration tests, because it can use the user's local toolchain and approved cluster connectivity. ChatGPT remains the product/research/design review workspace. The [Codex execution playbook](../operations/codex-execution-playbook.md) defines the handoff and safety controls.
 
-The first Codex activity must be read-only reconnaissance of both cluster aliases and repository state. No cluster writes are authorized by the playbook until a separate test-environment profile and risk approval exist.
+The initial repository-only reconnaissance is complete. The planned clusters are not configured or available, so their identity, versions, topology, credentials and features remain unverified. Do not attempt cluster connectivity until a separate test-environment profile identifies the targets and approved discovery identities. No cluster writes are authorized until a separate test-environment profile and risk approval exist.
 
 ## Initial priority
 
-Complete Phase 0B/0C evidence and scenario mapping, then have Codex perform read-only reconnaissance. Do not begin cluster write tests until the environment identities, credential roles, namespace, limits and cleanup contract are verified.
+Complete the remaining Phase 0B/0C evidence and scenario mapping. Do not begin cluster connectivity or write tests until the planned clusters are configured, their identities and credential roles are verified, and the namespace, limits and cleanup contract are approved.
