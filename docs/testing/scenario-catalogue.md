@@ -1,0 +1,149 @@
+# Initial scenario catalogue — core S3, tenant and replication coverage
+
+**Status:** Phase 0C working draft; scenario IDs are stable candidates pending review.  
+**Target:** Standard AIStor S3 mode on two independent qualification clusters.  
+**Risk posture:** Destructive actions are restricted to framework-owned resources. Replication scenarios use dedicated source/destination buckets.
+
+This catalogue turns the operation and feature inventories into behavioral tests. It is intentionally scenario-oriented: one scenario may call multiple S3 operations, and one API operation may be exercised by many scenarios.
+
+## 1. Scenario conventions
+
+- IDs are permanent identifiers. Do not reuse an ID for materially different semantics.
+- Each scenario records the target AIStor build, mode, environment profile, catalogue revision and source evidence.
+- Smoke tests are deterministic, bounded and low-impact.
+- Full regression adds edge cases, permissions, feature combinations and pagination.
+- Extended qualification includes load, long-duration behavior and approved fault scenarios.
+- A test may be selected only if all prerequisites are satisfied.
+- A documented unsupported feature is reported as UNSUPPORTED or SKIPPED according to the test intent; it is not a FAIL.
+- Every mutation is scoped to a resource registered by the current run.
+
+## 2. Core bucket and object scenarios
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| S3-BKT-001 | Create, head, list and delete owned bucket | CreateBucket, HeadBucket, ListBuckets, DeleteBucket | smoke, full | low |
+| S3-BKT-002 | Bucket configuration round-trip | Put/Get/Delete bucket tagging, CORS, encryption | full | medium |
+| S3-BKT-003 | Bucket policy round-trip | Put/Get/DeleteBucketPolicy and policy evaluation | full | medium |
+| S3-OBJ-001 | Put, Head, Get and verify object | PutObject, HeadObject, GetObject; bytes, size, metadata, checksum | smoke, full | low |
+| S3-OBJ-002 | Overwrite object and verify replacement | PutObject twice; verify final bytes and metadata | smoke, full | low |
+| S3-OBJ-003 | Delete object and verify absence | DeleteObject, HeadObject, GetObject | smoke, full | low |
+| S3-OBJ-004 | Copy object and verify destination | CopyObject; bytes, metadata and tags directives | full | low |
+| S3-OBJ-005 | Multi-delete with mixed outcomes | DeleteObjects; valid, missing and denied keys | full | medium |
+| S3-OBJ-006 | ListObjects V1 and V2 semantics | Prefix, delimiter, marker, continuation token, StartAfter | smoke, full | low |
+| S3-OBJ-007 | Object key edge cases | UTF-8, spaces, plus, percent, reserved characters, leading slash, dot segments, zero-byte keys | full | medium |
+| S3-OBJ-008 | Range and conditional reads | GetObject Range, If-Match, If-None-Match, date conditions | full | low |
+| S3-OBJ-009 | Conditional writes and copies | PutObject/CopyObject conditional headers; rejected write has no side effect | full | medium |
+| S3-OBJ-010 | Object tag lifecycle | Put/Get/DeleteObjectTagging, version-aware behavior | full | low |
+| S3-OBJ-011 | Object attributes and checksums | GetObjectAttributes and checksum metadata | full | low |
+| S3-OBJ-012 | Presigned GET and PUT lifecycle | Signature, expiry, method binding, policy interaction | full | medium |
+
+## 3. Multipart scenarios
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| S3-MPU-001 | Basic multipart upload | Create, UploadPart, Complete; verify bytes/checksum | smoke, full | low |
+| S3-MPU-002 | Multipart abort and cleanup | Create, UploadPart, Abort; verify no completed object | full | medium |
+| S3-MPU-003 | Multipart part replacement and listing | UploadPart overwrite, ListParts pagination and state | full | low |
+| S3-MPU-004 | Multipart copy | UploadPartCopy source ranges and conditions | full | low |
+| S3-MPU-005 | Multipart invalid completion | Invalid part order/ETag/manifest; verify safe failure and upload state | full | medium |
+| S3-MPU-006 | Multipart listing compatibility | ListMultipartUploads exact-name prefix rule and pagination | full | low |
+
+Multipart test payloads must remain within configured size limits. Incomplete uploads must be registered and explicitly aborted during cleanup.
+
+## 4. Versioning, Object Lock and lifecycle
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| S3-VSN-001 | Enable versioning and create versions | PutBucketVersioning, repeated PutObject, ListObjectVersions | full | medium |
+| S3-VSN-002 | Delete marker semantics | DeleteObject, GetObject, ListObjectVersions | full | medium |
+| S3-VSN-003 | Read and delete explicit versions | GetObject/HeadObject/DeleteObject with versionId | full | medium |
+| S3-LOCK-001 | Object Lock configuration and default retention | Create Object Lock bucket, Get/Put lock configuration | full | high |
+| S3-LOCK-002 | Governance retention and bypass | Put/Get retention; denied delete; authorized bypass where configured | full | high |
+| S3-LOCK-003 | Compliance retention enforcement | Put/Get retention; prove deletion is blocked during retention | full | critical |
+| S3-LOCK-004 | Legal hold lifecycle | Put/Get legal hold; verify deletion restriction and release | full | high |
+| S3-LC-001 | Lifecycle expiration and noncurrent versions | Put/Get lifecycle; verify asynchronous expiration | full | high |
+| S3-LC-002 | Lifecycle action support boundaries | AbortIncompleteMultipartUpload and other documented differences | full | medium |
+
+Object Lock tests require a dedicated bucket and explicit retention policy. Compliance-mode tests are irreversible until the configured retention expires; they require a separately approved environment and must never be part of routine smoke tests. Use short, controlled retention windows only where legally and operationally appropriate.
+
+## 5. IAM and logical tenancy
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| IAM-TEN-001 | Provision two isolated tenants | Create users/groups/policies and dedicated bucket namespaces | full | high |
+| IAM-TEN-002 | Tenant A permitted own-bucket access | Allowed list/read/write within A namespace | smoke, full | low |
+| IAM-TEN-003 | Tenant A denied access to B | Direct list/read/write/head/delete/copy attempts | smoke, full | medium |
+| IAM-TEN-004 | Prefix boundary and key parsing | Prefix escape, encoded separators, dot segments and unusual keys | full | medium |
+| IAM-TEN-005 | Explicit deny overrides allow | Policy composition and no-side-effect verification | full | medium |
+| IAM-TEN-006 | Group and service-account inheritance | Group membership, child credentials and additional restrictions | full | medium |
+| IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | medium |
+| IAM-TEN-008 | STS temporary credential lifecycle | Token issuance, session token, expiry and invalid token | full | medium |
+| IAM-TEN-009 | Configuration-plane isolation | Deny access to bucket policy, versioning, encryption, lifecycle, replication and IAM administration | full | high |
+
+IAM setup uses the administrative adapter. All data-plane assertions use tenant-scoped credentials. Negative tests must use an independent observer to prove denied requests caused no state change.
+
+## 6. Cross-cluster bucket replication
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| REPL-BKT-001 | Active-passive replication baseline | Source PUT; verify destination convergence | full | high |
+| REPL-BKT-002 | Replicate existing objects | Enable existing-object replication/backfill; verify inventory | full | high |
+| REPL-BKT-003 | Replication of versions and delete markers | Versioned source writes/deletes; verify destination version state | full | high |
+| REPL-BKT-004 | Replication filters and tags | Prefix/tag filters; positive and negative matching | full | medium |
+| REPL-BKT-005 | Two-way active-active replication | Writes on both clusters; conflict/convergence observations | full | critical |
+| REPL-BKT-006 | Replication interruption and recovery | Controlled network interruption only in approved environment; verify resumption | extended | critical |
+| REPL-BKT-007 | Object Lock replication | Retention/legal-hold replication with lock-enabled destination | full | critical |
+| REPL-BKT-008 | Replication configuration lifecycle | Get/Put/Delete replication; verify configuration and behavior | full | high |
+
+Replication tests must use dedicated buckets on both clusters, matching version prerequisites and documented compatibility. Active-active conflict tests require deterministic unique keys and must not assume last-writer-wins unless the applicable product behavior is documented. Network fault tests are extended-only and require explicit approval.
+
+## 7. Profile selection
+
+| Profile | Includes | Excludes |
+|---|---|---|
+| Smoke | Bucket/object CRUD, basic list, one multipart round-trip, basic tenant allow/deny, short replication write/read if configured | Object Lock compliance, IAM provisioning churn, large payloads, fault injection |
+| Full regression | All supported applicable scenarios in sections 2–6, including feature combinations and permission checks | Destructive cluster-level fault injection; unapproved irreversible retention |
+| Extended qualification | Configurable concurrency, long-running workloads, replication interruption/recovery, performance and resilience | Any action not explicitly enabled for the target environment |
+
+The runner must calculate eligibility before execution. Unsupported/conditional capabilities without prerequisites must be visible as skipped/unsupported with reasons, not silently omitted.
+
+## 8. Required result record
+
+Every scenario execution must persist:
+- scenario ID and catalogue revision;
+- run ID, start/end timestamps and attempt number;
+- cluster alias(es), cluster fingerprint and AIStor version/build;
+- mode/profile and prerequisite evaluation;
+- credential role alias (never secret material);
+- resource registry IDs and sanitized resource names;
+- step-level operation, request ID, status, latency and sanitized error;
+- assertions and postcondition evidence;
+- retry/transient classification;
+- cleanup result and orphaned-resource list;
+- support classification at execution time and observed outcome.
+
+## 9. Initial implementation order
+
+1. S3-BKT-001, S3-OBJ-001 through 003, S3-OBJ-006.
+2. S3-MPU-001 and 002.
+3. IAM-TEN-002 and 003 using pre-provisioned tenant identities.
+4. S3-VSN-001 through 003.
+5. Conditional headers, tagging, checksums and presigned requests.
+6. Object Lock and lifecycle.
+7. Cross-cluster replication.
+8. IAM provisioning, STS and extended qualification.
+
+## 10. Open items before Phase 0C exit
+
+- Validate exact AWS API-to-IAM action mappings.
+- Expand scenarios for every explicitly supported API family.
+- Define deterministic fixture payloads and key-name corpus.
+- Freeze final test-case schema and stable ID policy.
+- Decide which identity provider and KMS profiles are available.
+- Confirm whether both clusters are dedicated qualification targets and whether replication changes are approved.
+- Define maximum payload size, request rate, worker count and timeouts.
+- Confirm Object Lock irreversible-test policy and retention windows.
+
+## Revision history
+
+- 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and confirmed two-cluster test topology.
