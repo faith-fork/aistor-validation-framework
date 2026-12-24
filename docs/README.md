@@ -25,11 +25,13 @@ This directory is the project’s design authority during the documentation-firs
 ## Test strategies
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
+- [Initial scenario catalogue](testing/scenario-catalogue.md)
 - [Cross-cluster replication](testing/replication.md)
 - [Resilience and performance qualification](testing/resilience-and-performance.md)
 
 ## Operations and delivery
 - [Environment and configuration contract](operations/configuration-and-environments.md)
+- [Codex execution and cluster-testing playbook](operations/codex-execution-playbook.md)
 - [Upgrade and regression process](operations/upgrade-regression.md)
 - [Roadmap](roadmap/phase-plan.md)
 - [Engineering handoff](handoff/engineering-handoff.md)
