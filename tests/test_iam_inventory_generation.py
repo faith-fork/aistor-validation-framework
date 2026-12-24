@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = ROOT / "data/aws-service-reference/s3.json"
 GENERATED_DIR = ROOT / "generated/iam"
 OPERATION_MATRIX_PATH = ROOT / "docs/capability-inventory/aws-s3-operation-matrix.md"
+PERMISSION_ONLY_EVIDENCE_PATH = ROOT / "data/aws-service-reference/s3-permission-only-evidence.json"
+EXPLICIT_PERMISSION_ONLY_ACTIONS = {"InitiateReplication", "PauseReplication"}
 MATRIX_UNCERTAIN_OPERATIONS = {
     "CreateSession",
     "DeleteObjectAnnotation",
@@ -39,6 +41,7 @@ class IAMInventoryGenerationTests(unittest.TestCase):
         cls.provenance = json.loads(
             (ROOT / "data/aws-service-reference/s3.provenance.json").read_text(encoding="utf-8")
         )
+        cls.permission_only_evidence = json.loads(PERMISSION_ONLY_EVIDENCE_PATH.read_text(encoding="utf-8"))
 
     def test_snapshot_sha256_matches_provenance_sidecar(self):
         digest = hashlib.sha256(SOURCE_PATH.read_bytes()).hexdigest()
@@ -48,7 +51,7 @@ class IAMInventoryGenerationTests(unittest.TestCase):
     def test_generated_outputs_are_reproducible(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_dir = Path(temp_dir)
-            write_outputs(SOURCE_PATH, output_dir, OPERATION_MATRIX_PATH)
+            write_outputs(SOURCE_PATH, output_dir, OPERATION_MATRIX_PATH, PERMISSION_ONLY_EVIDENCE_PATH)
             for name in ("s3-iam-inventory.json", "s3-api-operation-iam-mapping.csv"):
                 self.assertEqual((GENERATED_DIR / name).read_bytes(), (output_dir / name).read_bytes())
 
@@ -82,7 +85,9 @@ class IAMInventoryGenerationTests(unittest.TestCase):
             self.assertEqual(rows[name]["uncertainty_reason"], "AWS source has no S3 AuthorizedActions entry for this operation")
 
     def test_every_operation_mapping_matches_source_authorized_actions(self):
-        _, mappings = normalize(self.source, parse_operation_matrix(OPERATION_MATRIX_PATH))
+        _, mappings = normalize(
+            self.source, self.permission_only_evidence, parse_operation_matrix(OPERATION_MATRIX_PATH)
+        )
         generated = {mapping["operation"]: mapping for mapping in mappings}
         self.assertEqual(set(generated), {operation["Name"] for operation in self.source["Operations"]})
         for operation in self.source["Operations"]:
@@ -113,7 +118,9 @@ class IAMInventoryGenerationTests(unittest.TestCase):
                 self.assertEqual(mapping["minimum_required_actions"], [])
 
     def test_copy_object_multi_action_and_non_s3_authorizers_are_preserved(self):
-        _, mappings = normalize(self.source, parse_operation_matrix(OPERATION_MATRIX_PATH))
+        _, mappings = normalize(
+            self.source, self.permission_only_evidence, parse_operation_matrix(OPERATION_MATRIX_PATH)
+        )
         mapping = next(item for item in mappings if item["operation"] == "CopyObject")
         self.assertGreater(len(mapping["aws_published_authorizers"]), 1)
         self.assertIn("s3:GetObject", mapping["aws_published_authorizers"])
@@ -123,23 +130,58 @@ class IAMInventoryGenerationTests(unittest.TestCase):
         self.assertEqual(mapping["minimum_required_actions"], [])
 
     def test_inventory_contains_actions_resources_conditions_and_dependencies(self):
-        inventory, _ = normalize(self.source)
+        inventory, _ = normalize(self.source, self.permission_only_evidence)
         self.assertEqual(len(inventory["actions"]), len(self.source["Actions"]))
         self.assertEqual(len(inventory["resources"]), len(self.source["Resources"]))
         self.assertEqual(len(inventory["condition_keys"]), len(self.source["ConditionKeys"]))
         self.assertTrue(all("dependent_actions" in action for action in inventory["actions"]))
-        permission_only = {action["name"] for action in inventory["actions"] if action["action_kind"] == "PERMISSION_ONLY"}
-        self.assertIn("AllowVendedLogDeliveryForResource", permission_only)
         self.assertTrue(all("api_operations" in action for action in inventory["actions"]))
 
     def test_supported_by_is_preserved_for_every_action(self):
-        inventory, _ = normalize(self.source)
+        inventory, _ = normalize(self.source, self.permission_only_evidence)
         source_actions = {action["Name"]: action for action in self.source["Actions"]}
         generated_actions = {action["name"]: action for action in inventory["actions"]}
         self.assertEqual(set(generated_actions), set(source_actions))
         for name, source_action in source_actions.items():
             with self.subTest(action=name):
                 self.assertEqual(generated_actions[name]["supported_by"], source_action["SupportedBy"])
+
+    def test_explicit_permission_only_evidence_is_complete_and_applied(self):
+        self.assertEqual(set(self.permission_only_evidence["actions"]), EXPLICIT_PERMISSION_ONLY_ACTIONS)
+        self.assertEqual(self.permission_only_evidence["source_url"], "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html")
+        self.assertTrue(self.permission_only_evidence["section"])
+        self.assertTrue(self.permission_only_evidence["retrieved_at_utc"].endswith("Z"))
+        inventory, _ = normalize(self.source, self.permission_only_evidence)
+        by_name = {action["name"]: action for action in inventory["actions"]}
+        self.assertEqual(
+            {name for name, action in by_name.items() if action["action_kind"] == "PERMISSION_ONLY"},
+            EXPLICIT_PERMISSION_ONLY_ACTIONS,
+        )
+        self.assertEqual(by_name["InitiateReplication"]["action_kind"], "PERMISSION_ONLY")
+        self.assertEqual(by_name["PauseReplication"]["action_kind"], "PERMISSION_ONLY")
+
+    def test_every_action_classification_follows_mapping_and_explicit_evidence(self):
+        inventory, _ = normalize(self.source, self.permission_only_evidence)
+        by_name = {action["name"]: action for action in inventory["actions"]}
+        mapped_names = {
+            authorizer["Name"]
+            for operation in self.source["Operations"]
+            for authorizer in operation.get("AuthorizedActions", [])
+            if authorizer.get("Service") == "s3"
+        }
+        for source_action in self.source["Actions"]:
+            name = source_action["Name"]
+            with self.subTest(action=name):
+                expected = (
+                    "HAS_OPERATION_MAPPING"
+                    if name in mapped_names
+                    else "PERMISSION_ONLY"
+                    if name in EXPLICIT_PERMISSION_ONLY_ACTIONS
+                    else "NO_OPERATION_MAPPING"
+                )
+                self.assertEqual(by_name[name]["action_kind"], expected)
+        self.assertEqual(by_name["GetBucketAbac"]["action_kind"], "NO_OPERATION_MAPPING")
+        self.assertEqual(by_name["AllowVendedLogDeliveryForResource"]["action_kind"], "NO_OPERATION_MAPPING")
 
 
 if __name__ == "__main__":

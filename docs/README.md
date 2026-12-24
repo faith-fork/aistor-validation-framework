@@ -23,6 +23,7 @@ This directory is the project’s design authority during the documentation-firs
 - [AIStor feature matrix](capability-inventory/aistor-feature-matrix.md)
 - [AWS IAM action, resource, condition-key and operation mapping design](testing/iam-authorization-matrix.md)
 - [Preserved AWS S3 Service Reference snapshot and provenance](../data/aws-service-reference/s3.provenance.json)
+- [AWS S3 permission-only action evidence and provenance](../data/aws-service-reference/s3-permission-only-evidence.json)
 - [Generated AWS S3 IAM inventory and API operation mapping](../generated/iam/s3-api-operation-iam-mapping.csv)
 
 ## Test strategies

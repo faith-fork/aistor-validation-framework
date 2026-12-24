@@ -34,7 +34,7 @@ The preserved machine-readable JSON is the ingestion source for:
 - service condition-key names and types;
 - operation-to-authorized-action mappings where supplied;
 - operation SDK names, methods and packages;
-- actions with no operation association, which are classified as permission-only by the generator and should be checked against AWS's separately rendered permission-only table.
+- action classifications based on either a published operation association, explicit permission-only evidence, or no operation mapping.
 
 This snapshot does **not** contain resource-required indicators or access levels in the normalized fields. Do not infer them. Treat enrichment from the separate AWS Service Authorization Reference action/resource and operation tables as future work, with separately recorded source provenance.
 
@@ -42,7 +42,7 @@ The original response is preserved at [`data/aws-service-reference/s3.json`](../
 
 The captured AWS source contains 183 actions, 13 resource types, 64 condition keys and 198 service-reference operations. The 198 rows include S3 control-plane and adjacent API operations beyond the 119 operations in this repository's current S3 operation matrix; the CSV marks those 119 rows with `in_operation_matrix=True`. Of the current matrix operations, 103 have an AWS-published S3 authorizer association and 16 remain uncertain. Across all 198 source operations, 175 have one or more `s3:` authorizer associations and 23 have none; 19 operations have multiple S3 authorizer associations. CSV status `AWS_PUBLISHED` means the snapshot contains an S3 `AuthorizedActions` entry. It does not mean that the actions are all required for every request, and it does not mean AIStor supports them. Each row therefore records `minimum_permissions_status=UNKNOWN` and an empty `minimum_required_actions` field. Uncertain operation names and reasons are recorded in the CSV.
 
-The normalized action inventory contains 150 actions that authorize at least one API operation and 33 permission-only actions with no operation mapping in this snapshot. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
+The action classification has three states: 150 `HAS_OPERATION_MAPPING`, 2 `PERMISSION_ONLY`, and 31 `NO_OPERATION_MAPPING`. `PERMISSION_ONLY` is assigned only from the separately recorded AWS reference evidence in [`s3-permission-only-evidence.json`](../../data/aws-service-reference/s3-permission-only-evidence.json), whose explicit action list is `InitiateReplication` and `PauseReplication`. Absence of an `AuthorizedActions` entry alone produces `NO_OPERATION_MAPPING`, not `PERMISSION_ONLY`. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
 
 The snapshot action records do not document any `DependentActions` fields; the generated dependency lists are therefore empty, not inferred. AWS notes that operation-to-action data is not available for every service/operation and that Forward Access Session permissions may not be represented. Treat missing mappings as uncertain and revisit after source refresh.
 
@@ -55,7 +55,7 @@ Each record in the future generated inventory must contain:
 | Field | Meaning |
 |---|---|
 | `name` | Canonical S3 action name without the `s3:` prefix. |
-| `action_kind` | API-authorizing action or action with no operation mapping in this snapshot; the latter classification should be checked against AWS's rendered permission-only table. |
+| `action_kind` | `HAS_OPERATION_MAPPING`, `PERMISSION_ONLY` only when named by explicit evidence, or `NO_OPERATION_MAPPING` when neither condition is established. |
 | `api_operations` | AWS service-reference operations associated with this action; empty when none are listed. |
 | `annotations` | AWS action properties when present. |
 | `supported_by` | AWS Access Analyzer and action-last-accessed support flags. |
@@ -67,7 +67,7 @@ Each record in the future generated inventory must contain:
 | `aistor_status` | DOCUMENTED_SUPPORTED / DOCUMENTED_UNSUPPORTED / CONDITIONAL / OBSERVED_SUPPORTED / OBSERVED_UNSUPPORTED / UNKNOWN. |
 | `evidence_refs` | Documentation URL, test ID, run ID and evidence artifact references. |
 
-The source JSON must be retained unmodified. Generated normalized data must be reproducible from that snapshot. Resource-required indicators and access levels are not currently represented in the generated contract; add them only after separately sourced AWS evidence is captured and reviewed.
+The source JSON must be retained unmodified. Generated normalized data must be reproducible from that snapshot plus the separately recorded permission-only evidence. Resource-required indicators and access levels are not currently represented in the generated contract; add them only after separately sourced AWS evidence is captured and reviewed.
 
 ## 4. Required authorization test patterns
 

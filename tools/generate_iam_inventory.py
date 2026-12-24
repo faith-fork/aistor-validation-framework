@@ -23,8 +23,16 @@ def parse_operation_matrix(path: Path) -> set[str]:
     return names
 
 
-def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def normalize(
+    source: dict[str, Any],
+    permission_only_evidence: dict[str, Any],
+    matrix_operations: set[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     actions = sorted(source["Actions"], key=lambda item: item["Name"])
+    explicit_permission_only = set(permission_only_evidence["actions"])
+    action_names = {action["Name"] for action in actions}
+    if not explicit_permission_only.issubset(action_names):
+        raise ValueError("permission-only evidence names an action absent from the AWS snapshot")
     resources = sorted(source["Resources"], key=lambda item: item["Name"])
     condition_keys = sorted(source["ConditionKeys"], key=lambda item: item["Name"])
     operations_by_action: dict[str, set[str]] = {}
@@ -35,10 +43,18 @@ def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None)
     normalized_actions = []
     for action in actions:
         api_operations = sorted(operations_by_action.get(action["Name"], set()))
+        if api_operations and action["Name"] in explicit_permission_only:
+            raise ValueError(f"action has both an operation mapping and permission-only evidence: {action['Name']}")
+        if api_operations:
+            action_kind = "HAS_OPERATION_MAPPING"
+        elif action["Name"] in explicit_permission_only:
+            action_kind = "PERMISSION_ONLY"
+        else:
+            action_kind = "NO_OPERATION_MAPPING"
         normalized_actions.append(
             {
                 "name": action["Name"],
-                "action_kind": "API_AUTHORIZING" if api_operations else "PERMISSION_ONLY",
+                "action_kind": action_kind,
                 "api_operations": api_operations,
                 "resource_types": sorted(item["Name"] for item in action.get("Resources", [])),
                 "condition_keys": sorted(action.get("ActionConditionKeys", [])),
@@ -81,6 +97,11 @@ def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None)
         "source_service": source["Name"],
         "source_service_name": source["ServiceName"],
         "source_version": source["Version"],
+        "action_classification_evidence": {
+            "has_operation_mapping": "AWS service-reference Operations[].AuthorizedActions contains an s3 authorizer for the action.",
+            "permission_only": permission_only_evidence,
+            "no_operation_mapping": "No s3 AuthorizedActions association was present in the captured JSON and no explicit permission-only evidence was supplied.",
+        },
         "actions": normalized_actions,
         "resources": resources,
         "condition_keys": condition_keys,
@@ -91,9 +112,10 @@ def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None)
     return inventory, mappings
 
 
-def write_outputs(source_path: Path, output_dir: Path, operation_matrix_path: Path) -> None:
+def write_outputs(source_path: Path, output_dir: Path, operation_matrix_path: Path, permission_only_evidence_path: Path) -> None:
     source = json.loads(source_path.read_text(encoding="utf-8"))
-    inventory, mappings = normalize(source, parse_operation_matrix(operation_matrix_path))
+    permission_only_evidence = json.loads(permission_only_evidence_path.read_text(encoding="utf-8"))
+    inventory, mappings = normalize(source, permission_only_evidence, parse_operation_matrix(operation_matrix_path))
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "s3-iam-inventory.json").write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -132,8 +154,9 @@ def main() -> None:
     parser.add_argument("--source", type=Path, default=Path("data/aws-service-reference/s3.json"))
     parser.add_argument("--output-dir", type=Path, default=Path("generated/iam"))
     parser.add_argument("--operation-matrix", type=Path, default=Path("docs/capability-inventory/aws-s3-operation-matrix.md"))
+    parser.add_argument("--permission-only-evidence", type=Path, default=Path("data/aws-service-reference/s3-permission-only-evidence.json"))
     args = parser.parse_args()
-    write_outputs(args.source, args.output_dir, args.operation_matrix)
+    write_outputs(args.source, args.output_dir, args.operation_matrix, args.permission_only_evidence)
 
 
 if __name__ == "__main__":

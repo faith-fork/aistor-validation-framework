@@ -1,0 +1,13 @@
+{
+  "actions": [
+    "InitiateReplication",
+    "PauseReplication"
+  ],
+  "evidence": "The AWS Service Authorization Reference page has a distinct section titled 'Permission-only actions for Amazon S3'. That section defines actions in the table as not directly invocable through an API operation and lists these two action names.",
+  "retrieval_method": "AWS documentation page opened and reviewed through the web reader",
+  "retrieved_at_utc": "2026-12-24T08:22:33Z",
+  "section": "Permission-only actions for Amazon S3",
+  "source_url": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html",
+  "source_version": null,
+  "source_version_note": "The rendered AWS reference page does not expose a revision or version identifier. The separate machine-readable S3 service JSON snapshot is version v1.5, but that version is not asserted as the version of this rendered page."
+}
