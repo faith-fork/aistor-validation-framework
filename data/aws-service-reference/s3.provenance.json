@@ -1,7 +1,12 @@
 {
   "documentation_context_url": "https://docs.aws.amazon.com/service-authorization/latest/reference/service-reference.html",
+  "retrieval_tool": "curl",
+  "retrieval_command": "curl --fail --silent --show-error --location https://servicereference.us-east-1.amazonaws.com/v1/s3/s3.json -o data/aws-service-reference/s3.json",
   "retrieved_at_utc": "2026-12-24T03:03:05Z",
+  "retrieval_timestamp_semantics": "captured immediately before the request started",
   "sha256": "60b19b1a04a330a87aa8e90a9f84f65859d21975bf3876fb04a4023c3708ae4b",
+  "sha256_scope": "raw snapshot file bytes",
+  "integrity_check_scope": "snapshot-to-sidecar consistency; not independent source authentication",
   "snapshot_path": "data/aws-service-reference/s3.json",
   "source_service": "s3",
   "source_url": "https://servicereference.us-east-1.amazonaws.com/v1/s3/s3.json",

@@ -1,199 +1,199 @@
-operation,in_operation_matrix,mapping_status,iam_actions,other_service_authorizers,uncertainty_reason,sdk
-AbortMultipartUpload,True,VERIFIED,s3:AbortMultipartUpload,s3-object-lambda:AbortMultipartUpload,,Boto3:s3.abort_multipart_upload
-AssociateAccessGrantsIdentityCenter,False,VERIFIED,s3:AssociateAccessGrantsIdentityCenter,sso:CreateApplication;sso:PutApplicationAuthenticationMethod;sso:PutApplicationGrant,,Boto3:s3control.associate_access_grants_identity_center
-CompleteMultipartUpload,True,VERIFIED,s3:PutObject,s3-object-lambda:PutObject,,Boto3:s3.complete_multipart_upload
-CopyObject,True,VERIFIED,s3:GetObject;s3:GetObjectVersion;s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,,Boto3:s3.copy_object
-CreateAccessGrant,False,VERIFIED,s3:CreateAccessGrant,identitystore:DescribeUser;sso:DescribeApplication;sso:DescribeInstance,,Boto3:s3control.create_access_grant
-CreateAccessGrantsInstance,False,VERIFIED,s3:CreateAccessGrantsInstance,sso:CreateApplication;sso:DescribeInstance;sso:PutApplicationAuthenticationMethod;sso:PutApplicationGrant,,Boto3:s3control.create_access_grants_instance
-CreateAccessGrantsLocation,False,VERIFIED,s3:CreateAccessGrantsLocation,iam:PassRole,,Boto3:s3control.create_access_grants_location
-CreateAccessPoint,False,VERIFIED,s3:CreateAccessPoint,,,Boto3:s3control.create_access_point
-CreateAccessPointForObjectLambda,False,VERIFIED,s3:CreateAccessPointForObjectLambda,,,Boto3:s3control.create_access_point_for_object_lambda
-CreateBucket,True,VERIFIED,s3:CreateBucket;s3:PutBucketAcl;s3:PutBucketObjectLockConfiguration;s3:PutBucketOwnershipControls;s3:PutBucketVersioning,,,Boto3:s3.create_bucket;Boto3:s3control.create_bucket
-CreateBucketMetadataConfiguration,True,VERIFIED,s3:CreateBucketMetadataTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:CreateTableBucket;s3tables:GetTable;s3tables:PutTableEncryption;s3tables:PutTablePolicy,,Boto3:s3.create_bucket_metadata_configuration
-CreateBucketMetadataTableConfiguration,True,VERIFIED,s3:CreateBucketMetadataTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:GetTable;s3tables:PutTablePolicy,,Boto3:s3.create_bucket_metadata_table_configuration
-CreateJob,False,VERIFIED,s3:CreateJob,,,Boto3:s3control.create_job
-CreateMultiRegionAccessPoint,False,VERIFIED,s3:CreateMultiRegionAccessPoint,,,Boto3:s3control.create_multi_region_access_point
-CreateMultipartUpload,True,VERIFIED,s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,,Boto3:s3.create_multipart_upload
-CreateSession,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.create_session
-CreateStorageLensGroup,False,VERIFIED,s3:CreateStorageLensGroup;s3:TagResource,,,Boto3:s3control.create_storage_lens_group
-DeleteAccessGrant,False,VERIFIED,s3:DeleteAccessGrant,,,Boto3:s3control.delete_access_grant
-DeleteAccessGrantsInstance,False,VERIFIED,s3:DeleteAccessGrantsInstance,,,Boto3:s3control.delete_access_grants_instance
-DeleteAccessGrantsInstanceResourcePolicy,False,VERIFIED,s3:DeleteAccessGrantsInstanceResourcePolicy,,,Boto3:s3control.delete_access_grants_instance_resource_policy
-DeleteAccessGrantsLocation,False,VERIFIED,s3:DeleteAccessGrantsLocation,,,Boto3:s3control.delete_access_grants_location
-DeleteAccessPoint,False,VERIFIED,s3:DeleteAccessPoint,,,Boto3:s3control.delete_access_point
-DeleteAccessPointForObjectLambda,False,VERIFIED,s3:DeleteAccessPointForObjectLambda,,,Boto3:s3control.delete_access_point_for_object_lambda
-DeleteAccessPointPolicy,False,VERIFIED,s3:DeleteAccessPointPolicy,,,Boto3:s3control.delete_access_point_policy
-DeleteAccessPointPolicyForObjectLambda,False,VERIFIED,s3:DeleteAccessPointPolicyForObjectLambda,,,Boto3:s3control.delete_access_point_policy_for_object_lambda
-DeleteAccessPointScope,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.delete_access_point_scope
-DeleteBucket,True,VERIFIED,s3:DeleteBucket,,,Boto3:s3.delete_bucket;Boto3:s3control.delete_bucket
-DeleteBucketAnalyticsConfiguration,True,VERIFIED,s3:PutAnalyticsConfiguration,,,Boto3:s3.delete_bucket_analytics_configuration
-DeleteBucketCors,True,VERIFIED,s3:PutBucketCORS,,,Boto3:s3.delete_bucket_cors
-DeleteBucketEncryption,True,VERIFIED,s3:PutEncryptionConfiguration,,,Boto3:s3.delete_bucket_encryption
-DeleteBucketIntelligentTieringConfiguration,True,VERIFIED,s3:PutIntelligentTieringConfiguration,,,Boto3:s3.delete_bucket_intelligent_tiering_configuration
-DeleteBucketInventoryConfiguration,True,VERIFIED,s3:PutInventoryConfiguration,,,Boto3:s3.delete_bucket_inventory_configuration
-DeleteBucketLifecycle,True,VERIFIED,s3:PutLifecycleConfiguration,,,Boto3:s3.delete_bucket_lifecycle
-DeleteBucketLifecycleConfiguration,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.delete_bucket_lifecycle_configuration
-DeleteBucketMetadataConfiguration,True,VERIFIED,s3:DeleteBucketMetadataTableConfiguration,,,Boto3:s3.delete_bucket_metadata_configuration
-DeleteBucketMetadataTableConfiguration,True,VERIFIED,s3:DeleteBucketMetadataTableConfiguration,,,Boto3:s3.delete_bucket_metadata_table_configuration
-DeleteBucketMetricsConfiguration,True,VERIFIED,s3:PutMetricsConfiguration,,,Boto3:s3.delete_bucket_metrics_configuration
-DeleteBucketOwnershipControls,True,VERIFIED,s3:PutBucketOwnershipControls,,,Boto3:s3.delete_bucket_ownership_controls
-DeleteBucketPolicy,True,VERIFIED,s3:DeleteBucketPolicy,,,Boto3:s3.delete_bucket_policy;Boto3:s3control.delete_bucket_policy
-DeleteBucketReplication,True,VERIFIED,s3:PutReplicationConfiguration,,,Boto3:s3.delete_bucket_replication;Boto3:s3control.delete_bucket_replication
-DeleteBucketTagging,True,VERIFIED,s3:PutBucketTagging,,,Boto3:s3.delete_bucket_tagging;Boto3:s3control.delete_bucket_tagging
-DeleteBucketWebsite,True,VERIFIED,s3:DeleteBucketWebsite,,,Boto3:s3.delete_bucket_website
-DeleteJobTagging,False,VERIFIED,s3:DeleteJobTagging,,,Boto3:s3control.delete_job_tagging
-DeleteMultiRegionAccessPoint,False,VERIFIED,s3:DeleteMultiRegionAccessPoint,,,Boto3:s3control.delete_multi_region_access_point
-DeleteObject,True,VERIFIED,s3:BypassGovernanceRetention;s3:DeleteObject;s3:DeleteObjectVersion,s3-object-lambda:DeleteObject,,Boto3:s3.delete_object
-DeleteObjectAnnotation,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.delete_object_annotation
-DeleteObjectTagging,True,VERIFIED,s3:DeleteObjectTagging;s3:DeleteObjectVersionTagging,s3-object-lambda:DeleteObjectTagging,,Boto3:s3.delete_object_tagging
-DeleteObjects,True,VERIFIED,s3:BypassGovernanceRetention;s3:DeleteObject;s3:DeleteObjectVersion,,,Boto3:s3.delete_objects
-DeletePublicAccessBlock,True,VERIFIED,s3:PutBucketPublicAccessBlock,,,Boto3:s3.delete_public_access_block;Boto3:s3control.delete_public_access_block
-DeleteStorageLensConfiguration,False,VERIFIED,s3:DeleteStorageLensConfiguration,,,Boto3:s3control.delete_storage_lens_configuration
-DeleteStorageLensConfigurationTagging,False,VERIFIED,s3:DeleteStorageLensConfigurationTagging,,,Boto3:s3control.delete_storage_lens_configuration_tagging
-DeleteStorageLensGroup,False,VERIFIED,s3:DeleteStorageLensGroup,,,Boto3:s3control.delete_storage_lens_group
-DescribeJob,False,VERIFIED,s3:DescribeJob,,,Boto3:s3control.describe_job
-DescribeMultiRegionAccessPointOperation,False,VERIFIED,s3:DescribeMultiRegionAccessPointOperation,,,Boto3:s3control.describe_multi_region_access_point_operation
-DissociateAccessGrantsIdentityCenter,False,VERIFIED,s3:DissociateAccessGrantsIdentityCenter,sso:DeleteApplication,,Boto3:s3control.dissociate_access_grants_identity_center
-GetAccessGrant,False,VERIFIED,s3:GetAccessGrant,,,Boto3:s3control.get_access_grant
-GetAccessGrantsInstance,False,VERIFIED,s3:GetAccessGrantsInstance,,,Boto3:s3control.get_access_grants_instance
-GetAccessGrantsInstanceForPrefix,False,VERIFIED,s3:GetAccessGrantsInstanceForPrefix,,,Boto3:s3control.get_access_grants_instance_for_prefix
-GetAccessGrantsInstanceResourcePolicy,False,VERIFIED,s3:GetAccessGrantsInstanceResourcePolicy,,,Boto3:s3control.get_access_grants_instance_resource_policy
-GetAccessGrantsLocation,False,VERIFIED,s3:GetAccessGrantsLocation,,,Boto3:s3control.get_access_grants_location
-GetAccessPoint,False,VERIFIED,s3:GetAccessPoint,,,Boto3:s3control.get_access_point
-GetAccessPointConfigurationForObjectLambda,False,VERIFIED,s3:GetAccessPointConfigurationForObjectLambda,,,Boto3:s3control.get_access_point_configuration_for_object_lambda
-GetAccessPointForObjectLambda,False,VERIFIED,s3:GetAccessPointForObjectLambda,,,Boto3:s3control.get_access_point_for_object_lambda
-GetAccessPointPolicy,False,VERIFIED,s3:GetAccessPointPolicy,,,Boto3:s3control.get_access_point_policy
-GetAccessPointPolicyForObjectLambda,False,VERIFIED,s3:GetAccessPointPolicyForObjectLambda,,,Boto3:s3control.get_access_point_policy_for_object_lambda
-GetAccessPointPolicyStatus,False,VERIFIED,s3:GetAccessPointPolicyStatus,,,Boto3:s3control.get_access_point_policy_status
-GetAccessPointPolicyStatusForObjectLambda,False,VERIFIED,s3:GetAccessPointPolicyStatusForObjectLambda,,,Boto3:s3control.get_access_point_policy_status_for_object_lambda
-GetAccessPointScope,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.get_access_point_scope
-GetBucket,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.get_bucket
-GetBucketAbac,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_bucket_abac
-GetBucketAccelerateConfiguration,True,VERIFIED,s3:GetAccelerateConfiguration,,,Boto3:s3.get_bucket_accelerate_configuration
-GetBucketAcl,True,VERIFIED,s3:GetBucketAcl,,,Boto3:s3.get_bucket_acl
-GetBucketAnalyticsConfiguration,True,VERIFIED,s3:GetAnalyticsConfiguration,,,Boto3:s3.get_bucket_analytics_configuration
-GetBucketCors,True,VERIFIED,s3:GetBucketCORS,,,Boto3:s3.get_bucket_cors
-GetBucketDefaultStorageClass,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_bucket_default_storage_class
-GetBucketEncryption,True,VERIFIED,s3:GetEncryptionConfiguration,,,Boto3:s3.get_bucket_encryption
-GetBucketIntelligentTieringConfiguration,True,VERIFIED,s3:GetIntelligentTieringConfiguration,,,Boto3:s3.get_bucket_intelligent_tiering_configuration
-GetBucketInventoryConfiguration,True,VERIFIED,s3:GetInventoryConfiguration,,,Boto3:s3.get_bucket_inventory_configuration
-GetBucketLifecycle,True,VERIFIED,s3:GetLifecycleConfiguration,,,Boto3:s3.get_bucket_lifecycle
-GetBucketLifecycleConfiguration,True,VERIFIED,s3:GetLifecycleConfiguration,s3express:GetLifecycleConfiguration,,Boto3:s3.get_bucket_lifecycle_configuration;Boto3:s3control.get_bucket_lifecycle_configuration
-GetBucketLocation,True,VERIFIED,s3:GetBucketLocation,,,Boto3:s3.get_bucket_location
-GetBucketLogging,True,VERIFIED,s3:GetBucketLogging,,,Boto3:s3.get_bucket_logging
-GetBucketMetadataConfiguration,True,VERIFIED,s3:GetBucketMetadataTableConfiguration,,,Boto3:s3.get_bucket_metadata_configuration
-GetBucketMetadataTableConfiguration,True,VERIFIED,s3:GetBucketMetadataTableConfiguration,,,Boto3:s3.get_bucket_metadata_table_configuration
-GetBucketMetricsConfiguration,True,VERIFIED,s3:GetMetricsConfiguration,,,Boto3:s3.get_bucket_metrics_configuration
-GetBucketNotification,True,VERIFIED,s3:GetBucketNotification,,,Boto3:s3.get_bucket_notification
-GetBucketNotificationConfiguration,True,VERIFIED,s3:GetBucketNotification,,,Boto3:s3.get_bucket_notification_configuration
-GetBucketOwnershipControls,True,VERIFIED,s3:GetBucketOwnershipControls,,,Boto3:s3.get_bucket_ownership_controls
-GetBucketPolicy,True,VERIFIED,s3:GetBucketPolicy,,,Boto3:s3.get_bucket_policy;Boto3:s3control.get_bucket_policy
-GetBucketPolicyStatus,True,VERIFIED,s3:GetBucketPolicyStatus,,,Boto3:s3.get_bucket_policy_status
-GetBucketReplication,True,VERIFIED,s3:GetReplicationConfiguration,,,Boto3:s3.get_bucket_replication;Boto3:s3control.get_bucket_replication
-GetBucketRequestPayment,True,VERIFIED,s3:GetBucketRequestPayment,,,Boto3:s3.get_bucket_request_payment
-GetBucketTagging,True,VERIFIED,s3:GetBucketTagging,,,Boto3:s3.get_bucket_tagging;Boto3:s3control.get_bucket_tagging
-GetBucketVersioning,True,VERIFIED,s3:GetBucketVersioning,,,Boto3:s3.get_bucket_versioning;Boto3:s3control.get_bucket_versioning
-GetBucketWebsite,True,VERIFIED,s3:GetBucketWebsite,,,Boto3:s3.get_bucket_website
-GetDataAccess,False,VERIFIED,s3:GetDataAccess,,,Boto3:s3control.get_data_access
-GetJobTagging,False,VERIFIED,s3:GetJobTagging,,,Boto3:s3control.get_job_tagging
-GetMultiRegionAccessPoint,False,VERIFIED,s3:GetMultiRegionAccessPoint,,,Boto3:s3control.get_multi_region_access_point
-GetMultiRegionAccessPointPolicy,False,VERIFIED,s3:GetMultiRegionAccessPointPolicy,,,Boto3:s3control.get_multi_region_access_point_policy
-GetMultiRegionAccessPointPolicyStatus,False,VERIFIED,s3:GetMultiRegionAccessPointPolicyStatus,,,Boto3:s3control.get_multi_region_access_point_policy_status
-GetMultiRegionAccessPointRoutes,False,VERIFIED,s3:GetMultiRegionAccessPointRoutes,,,Boto3:s3control.get_multi_region_access_point_routes
-GetObject,True,VERIFIED,s3:GetObject;s3:GetObjectLegalHold;s3:GetObjectRetention;s3:GetObjectTagging;s3:GetObjectVersion,s3-object-lambda:GetObject,,Boto3:s3.get_object
-GetObjectAcl,True,VERIFIED,s3:GetObjectAcl;s3:GetObjectVersionAcl,s3-object-lambda:GetObjectAcl,,Boto3:s3.get_object_acl
-GetObjectAnnotation,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_object_annotation
-GetObjectAttributes,True,VERIFIED,s3:GetObject;s3:GetObjectVersion,,,Boto3:s3.get_object_attributes
-GetObjectLegalHold,True,VERIFIED,s3:GetObjectLegalHold,s3-object-lambda:GetObjectLegalHold,,Boto3:s3.get_object_legal_hold
-GetObjectLockConfiguration,True,VERIFIED,s3:GetBucketObjectLockConfiguration,,,Boto3:s3.get_object_lock_configuration
-GetObjectRetention,True,VERIFIED,s3:GetObjectRetention,s3-object-lambda:GetObjectRetention,,Boto3:s3.get_object_retention
-GetObjectTagging,True,VERIFIED,s3:GetObjectTagging;s3:GetObjectVersionTagging,s3-object-lambda:GetObjectTagging,,Boto3:s3.get_object_tagging
-GetObjectTorrent,True,VERIFIED,s3:GetObject,,,Boto3:s3.get_object_torrent
-GetPart,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_part
-GetPublicAccessBlock,True,VERIFIED,s3:GetBucketPublicAccessBlock,,,Boto3:s3.get_public_access_block;Boto3:s3control.get_public_access_block
-GetStorageLensConfiguration,False,VERIFIED,s3:GetStorageLensConfiguration,,,Boto3:s3control.get_storage_lens_configuration
-GetStorageLensConfigurationTagging,False,VERIFIED,s3:GetStorageLensConfigurationTagging,,,Boto3:s3control.get_storage_lens_configuration_tagging
-GetStorageLensGroup,False,VERIFIED,s3:GetStorageLensGroup,,,Boto3:s3control.get_storage_lens_group
-HeadBucket,True,VERIFIED,s3:ListBucket,,,Boto3:s3.head_bucket
-HeadObject,True,VERIFIED,s3:GetObject;s3:GetObjectLegalHold;s3:GetObjectRetention,s3-object-lambda:GetObject,,Boto3:s3.head_object
-ListAccessGrants,False,VERIFIED,s3:ListAccessGrants,,,Boto3:s3control.list_access_grants
-ListAccessGrantsInstances,False,VERIFIED,s3:ListAccessGrantsInstances,,,Boto3:s3control.list_access_grants_instances
-ListAccessGrantsLocations,False,VERIFIED,s3:ListAccessGrantsLocations,,,Boto3:s3control.list_access_grants_locations
-ListAccessPoints,False,VERIFIED,s3:ListAccessPoints,,,Boto3:s3control.list_access_points
-ListAccessPointsForDirectoryBuckets,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.list_access_points_for_directory_buckets
-ListAccessPointsForObjectLambda,False,VERIFIED,s3:ListAccessPointsForObjectLambda,,,Boto3:s3control.list_access_points_for_object_lambda
-ListBucketAnalyticsConfigurations,True,VERIFIED,s3:GetAnalyticsConfiguration,,,Boto3:s3.list_bucket_analytics_configurations
-ListBucketIntelligentTieringConfigurations,True,VERIFIED,s3:GetIntelligentTieringConfiguration,,,Boto3:s3.list_bucket_intelligent_tiering_configurations
-ListBucketInventoryConfigurations,True,VERIFIED,s3:GetInventoryConfiguration,,,Boto3:s3.list_bucket_inventory_configurations
-ListBucketMetricsConfigurations,True,VERIFIED,s3:GetMetricsConfiguration,,,Boto3:s3.list_bucket_metrics_configurations
-ListBuckets,True,VERIFIED,s3:ListAllMyBuckets,,,Boto3:s3.list_buckets
-ListCallerAccessGrants,False,VERIFIED,s3:ListCallerAccessGrants,,,Boto3:s3control.list_caller_access_grants
-ListDirectoryBuckets,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.list_directory_buckets
-ListJobs,False,VERIFIED,s3:ListJobs,,,Boto3:s3control.list_jobs
-ListMultiRegionAccessPoints,False,VERIFIED,s3:ListMultiRegionAccessPoints,,,Boto3:s3control.list_multi_region_access_points
-ListMultipartUploads,True,VERIFIED,s3:ListBucketMultipartUploads,s3-object-lambda:ListBucketMultipartUploads,,Boto3:s3.list_multipart_uploads
-ListObjectAnnotations,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.list_object_annotations
-ListObjectVersions,True,VERIFIED,s3:ListBucketVersions,,,Boto3:s3.list_object_versions
-ListObjects,True,VERIFIED,s3:GetObjectAcl;s3:ListBucket,s3-object-lambda:ListBucket,,Boto3:s3.list_objects
-ListObjectsV2,True,VERIFIED,s3:GetObjectAcl;s3:ListBucket,s3-object-lambda:ListBucket,,Boto3:s3.list_objects_v2
-ListParts,True,VERIFIED,s3:ListMultipartUploadParts,s3-object-lambda:ListMultipartUploadParts,,Boto3:s3.list_parts
-ListRegionalBuckets,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.list_regional_buckets
-ListStorageLensConfigurations,False,VERIFIED,s3:ListStorageLensConfigurations,,,Boto3:s3control.list_storage_lens_configurations
-ListStorageLensGroups,False,VERIFIED,s3:ListStorageLensGroups,,,Boto3:s3control.list_storage_lens_groups
-ListTagsForResource,False,VERIFIED,s3:ListTagsForResource,,,Boto3:s3control.list_tags_for_resource
-PutAccessGrantsInstanceResourcePolicy,False,VERIFIED,s3:PutAccessGrantsInstanceResourcePolicy,,,Boto3:s3control.put_access_grants_instance_resource_policy
-PutAccessPointConfigurationForObjectLambda,False,VERIFIED,s3:PutAccessPointConfigurationForObjectLambda,,,Boto3:s3control.put_access_point_configuration_for_object_lambda
-PutAccessPointPolicy,False,VERIFIED,s3:PutAccessPointPolicy,,,Boto3:s3control.put_access_point_policy
-PutAccessPointPolicyForObjectLambda,False,VERIFIED,s3:PutAccessPointPolicyForObjectLambda,,,Boto3:s3control.put_access_point_policy_for_object_lambda
-PutAccessPointScope,False,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.put_access_point_scope
-PutBucketAbac,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_abac
-PutBucketAccelerateConfiguration,True,VERIFIED,s3:PutAccelerateConfiguration,,,Boto3:s3.put_bucket_accelerate_configuration
-PutBucketAcl,True,VERIFIED,s3:PutBucketAcl,,,Boto3:s3.put_bucket_acl
-PutBucketAnalyticsConfiguration,True,VERIFIED,s3:PutAnalyticsConfiguration,,,Boto3:s3.put_bucket_analytics_configuration
-PutBucketCors,True,VERIFIED,s3:PutBucketCORS,,,Boto3:s3.put_bucket_cors
-PutBucketDefaultStorageClass,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_default_storage_class
-PutBucketEncryption,True,VERIFIED,s3:PutEncryptionConfiguration,,,Boto3:s3.put_bucket_encryption
-PutBucketIntelligentTieringConfiguration,True,VERIFIED,s3:PutIntelligentTieringConfiguration,,,Boto3:s3.put_bucket_intelligent_tiering_configuration
-PutBucketInventoryConfiguration,True,VERIFIED,s3:PutInventoryConfiguration,,,Boto3:s3.put_bucket_inventory_configuration
-PutBucketLifecycle,True,VERIFIED,s3:PutLifecycleConfiguration,,,Boto3:s3.put_bucket_lifecycle
-PutBucketLifecycleConfiguration,True,VERIFIED,s3:PutLifecycleConfiguration,s3express:PutLifecycleConfiguration,,Boto3:s3.put_bucket_lifecycle_configuration;Boto3:s3control.put_bucket_lifecycle_configuration
-PutBucketLogging,True,VERIFIED,s3:PutBucketLogging,,,Boto3:s3.put_bucket_logging
-PutBucketMetricsConfiguration,True,VERIFIED,s3:PutMetricsConfiguration,,,Boto3:s3.put_bucket_metrics_configuration
-PutBucketNotification,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_notification
-PutBucketNotificationConfiguration,True,VERIFIED,s3:PutBucketNotification,,,Boto3:s3.put_bucket_notification_configuration
-PutBucketOwnershipControls,True,VERIFIED,s3:PutBucketOwnershipControls,,,Boto3:s3.put_bucket_ownership_controls
-PutBucketPolicy,True,VERIFIED,s3:PutBucketPolicy,,,Boto3:s3.put_bucket_policy;Boto3:s3control.put_bucket_policy
-PutBucketReplication,True,VERIFIED,s3:PutReplicationConfiguration,iam:PassRole,,Boto3:s3.put_bucket_replication;Boto3:s3control.put_bucket_replication
-PutBucketRequestPayment,True,VERIFIED,s3:PutBucketRequestPayment,,,Boto3:s3.put_bucket_request_payment
-PutBucketTagging,True,VERIFIED,s3:PutBucketTagging,,,Boto3:s3.put_bucket_tagging;Boto3:s3control.put_bucket_tagging
-PutBucketVersioning,True,VERIFIED,s3:PutBucketVersioning,,,Boto3:s3.put_bucket_versioning;Boto3:s3control.put_bucket_versioning
-PutBucketWebsite,True,VERIFIED,s3:PutBucketWebsite,,,Boto3:s3.put_bucket_website
-PutJobTagging,False,VERIFIED,s3:PutJobTagging,,,Boto3:s3control.put_job_tagging
-PutMultiRegionAccessPointPolicy,False,VERIFIED,s3:PutMultiRegionAccessPointPolicy,,,Boto3:s3control.put_multi_region_access_point_policy
-PutObject,True,VERIFIED,s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,,Boto3:s3.put_object
-PutObjectAcl,True,VERIFIED,s3:PutObjectAcl;s3:PutObjectVersionAcl,s3-object-lambda:PutObjectAcl,,Boto3:s3.put_object_acl
-PutObjectAnnotation,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_object_annotation
-PutObjectLegalHold,True,VERIFIED,s3:PutObjectLegalHold,s3-object-lambda:PutObjectLegalHold,,Boto3:s3.put_object_legal_hold
-PutObjectLockConfiguration,True,VERIFIED,s3:PutBucketObjectLockConfiguration,,,Boto3:s3.put_object_lock_configuration
-PutObjectRetention,True,VERIFIED,s3:BypassGovernanceRetention;s3:PutObjectRetention,s3-object-lambda:PutObjectRetention,,Boto3:s3.put_object_retention
-PutObjectTagging,True,VERIFIED,s3:PutObjectTagging;s3:PutObjectVersionTagging,s3-object-lambda:PutObjectTagging,,Boto3:s3.put_object_tagging
-PutPublicAccessBlock,True,VERIFIED,s3:PutBucketPublicAccessBlock,,,Boto3:s3.put_public_access_block;Boto3:s3control.put_public_access_block
-PutStorageLensConfiguration,False,VERIFIED,s3:PutStorageLensConfiguration,,,Boto3:s3control.put_storage_lens_configuration
-PutStorageLensConfigurationTagging,False,VERIFIED,s3:PutStorageLensConfigurationTagging,,,Boto3:s3control.put_storage_lens_configuration_tagging
-RenameObject,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.rename_object
-RestoreObject,True,VERIFIED,s3:RestoreObject,s3-object-lambda:RestoreObject,,Boto3:s3.restore_object
-SelectObjectContent,True,VERIFIED,s3:GetObject,,,Boto3:s3.select_object_content
-SubmitMultiRegionAccessPointRoutes,False,VERIFIED,s3:SubmitMultiRegionAccessPointRoutes,,,Boto3:s3control.submit_multi_region_access_point_routes
-TagResource,False,VERIFIED,s3:TagResource,,,Boto3:s3control.tag_resource
-UntagResource,False,VERIFIED,s3:UntagResource,,,Boto3:s3control.untag_resource
-UpdateAccessGrantsLocation,False,VERIFIED,s3:UpdateAccessGrantsLocation,,,Boto3:s3control.update_access_grants_location
-UpdateBucketMetadataAnnotationTableConfiguration,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.update_bucket_metadata_annotation_table_configuration
-UpdateBucketMetadataInventoryTableConfiguration,True,VERIFIED,s3:UpdateBucketMetadataInventoryTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:CreateTableBucket;s3tables:GetTable;s3tables:PutTableEncryption;s3tables:PutTablePolicy,,Boto3:s3.update_bucket_metadata_inventory_table_configuration
-UpdateBucketMetadataJournalTableConfiguration,True,VERIFIED,s3:UpdateBucketMetadataJournalTableConfiguration,,,Boto3:s3.update_bucket_metadata_journal_table_configuration
-UpdateJobPriority,False,VERIFIED,s3:UpdateJobPriority,,,Boto3:s3control.update_job_priority
-UpdateJobStatus,False,VERIFIED,s3:UpdateJobStatus,,,Boto3:s3control.update_job_status
-UpdateObjectEncryption,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.update_object_encryption
-UpdateStorageLensGroup,False,VERIFIED,s3:UpdateStorageLensGroup,,,Boto3:s3control.update_storage_lens_group
-UploadPart,True,VERIFIED,s3:PutObject,s3-object-lambda:PutObject,,Boto3:s3.upload_part
-UploadPartCopy,True,VERIFIED,s3:GetObject;s3:GetObjectVersion;s3:PutObject,,,Boto3:s3.upload_part_copy
-WriteGetObjectResponse,True,UNCERTAIN,,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.write_get_object_response
+operation,in_operation_matrix,mapping_status,aws_published_authorizers,other_service_authorizers,minimum_permissions_status,minimum_required_actions,uncertainty_reason,sdk
+AbortMultipartUpload,True,AWS_PUBLISHED,s3:AbortMultipartUpload,s3-object-lambda:AbortMultipartUpload,UNKNOWN,,,Boto3:s3.abort_multipart_upload
+AssociateAccessGrantsIdentityCenter,False,AWS_PUBLISHED,s3:AssociateAccessGrantsIdentityCenter,sso:CreateApplication;sso:PutApplicationAuthenticationMethod;sso:PutApplicationGrant,UNKNOWN,,,Boto3:s3control.associate_access_grants_identity_center
+CompleteMultipartUpload,True,AWS_PUBLISHED,s3:PutObject,s3-object-lambda:PutObject,UNKNOWN,,,Boto3:s3.complete_multipart_upload
+CopyObject,True,AWS_PUBLISHED,s3:GetObject;s3:GetObjectVersion;s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,UNKNOWN,,,Boto3:s3.copy_object
+CreateAccessGrant,False,AWS_PUBLISHED,s3:CreateAccessGrant,identitystore:DescribeUser;sso:DescribeApplication;sso:DescribeInstance,UNKNOWN,,,Boto3:s3control.create_access_grant
+CreateAccessGrantsInstance,False,AWS_PUBLISHED,s3:CreateAccessGrantsInstance,sso:CreateApplication;sso:DescribeInstance;sso:PutApplicationAuthenticationMethod;sso:PutApplicationGrant,UNKNOWN,,,Boto3:s3control.create_access_grants_instance
+CreateAccessGrantsLocation,False,AWS_PUBLISHED,s3:CreateAccessGrantsLocation,iam:PassRole,UNKNOWN,,,Boto3:s3control.create_access_grants_location
+CreateAccessPoint,False,AWS_PUBLISHED,s3:CreateAccessPoint,,UNKNOWN,,,Boto3:s3control.create_access_point
+CreateAccessPointForObjectLambda,False,AWS_PUBLISHED,s3:CreateAccessPointForObjectLambda,,UNKNOWN,,,Boto3:s3control.create_access_point_for_object_lambda
+CreateBucket,True,AWS_PUBLISHED,s3:CreateBucket;s3:PutBucketAcl;s3:PutBucketObjectLockConfiguration;s3:PutBucketOwnershipControls;s3:PutBucketVersioning,,UNKNOWN,,,Boto3:s3.create_bucket;Boto3:s3control.create_bucket
+CreateBucketMetadataConfiguration,True,AWS_PUBLISHED,s3:CreateBucketMetadataTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:CreateTableBucket;s3tables:GetTable;s3tables:PutTableEncryption;s3tables:PutTablePolicy,UNKNOWN,,,Boto3:s3.create_bucket_metadata_configuration
+CreateBucketMetadataTableConfiguration,True,AWS_PUBLISHED,s3:CreateBucketMetadataTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:GetTable;s3tables:PutTablePolicy,UNKNOWN,,,Boto3:s3.create_bucket_metadata_table_configuration
+CreateJob,False,AWS_PUBLISHED,s3:CreateJob,,UNKNOWN,,,Boto3:s3control.create_job
+CreateMultiRegionAccessPoint,False,AWS_PUBLISHED,s3:CreateMultiRegionAccessPoint,,UNKNOWN,,,Boto3:s3control.create_multi_region_access_point
+CreateMultipartUpload,True,AWS_PUBLISHED,s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,UNKNOWN,,,Boto3:s3.create_multipart_upload
+CreateSession,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.create_session
+CreateStorageLensGroup,False,AWS_PUBLISHED,s3:CreateStorageLensGroup;s3:TagResource,,UNKNOWN,,,Boto3:s3control.create_storage_lens_group
+DeleteAccessGrant,False,AWS_PUBLISHED,s3:DeleteAccessGrant,,UNKNOWN,,,Boto3:s3control.delete_access_grant
+DeleteAccessGrantsInstance,False,AWS_PUBLISHED,s3:DeleteAccessGrantsInstance,,UNKNOWN,,,Boto3:s3control.delete_access_grants_instance
+DeleteAccessGrantsInstanceResourcePolicy,False,AWS_PUBLISHED,s3:DeleteAccessGrantsInstanceResourcePolicy,,UNKNOWN,,,Boto3:s3control.delete_access_grants_instance_resource_policy
+DeleteAccessGrantsLocation,False,AWS_PUBLISHED,s3:DeleteAccessGrantsLocation,,UNKNOWN,,,Boto3:s3control.delete_access_grants_location
+DeleteAccessPoint,False,AWS_PUBLISHED,s3:DeleteAccessPoint,,UNKNOWN,,,Boto3:s3control.delete_access_point
+DeleteAccessPointForObjectLambda,False,AWS_PUBLISHED,s3:DeleteAccessPointForObjectLambda,,UNKNOWN,,,Boto3:s3control.delete_access_point_for_object_lambda
+DeleteAccessPointPolicy,False,AWS_PUBLISHED,s3:DeleteAccessPointPolicy,,UNKNOWN,,,Boto3:s3control.delete_access_point_policy
+DeleteAccessPointPolicyForObjectLambda,False,AWS_PUBLISHED,s3:DeleteAccessPointPolicyForObjectLambda,,UNKNOWN,,,Boto3:s3control.delete_access_point_policy_for_object_lambda
+DeleteAccessPointScope,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.delete_access_point_scope
+DeleteBucket,True,AWS_PUBLISHED,s3:DeleteBucket,,UNKNOWN,,,Boto3:s3.delete_bucket;Boto3:s3control.delete_bucket
+DeleteBucketAnalyticsConfiguration,True,AWS_PUBLISHED,s3:PutAnalyticsConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_analytics_configuration
+DeleteBucketCors,True,AWS_PUBLISHED,s3:PutBucketCORS,,UNKNOWN,,,Boto3:s3.delete_bucket_cors
+DeleteBucketEncryption,True,AWS_PUBLISHED,s3:PutEncryptionConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_encryption
+DeleteBucketIntelligentTieringConfiguration,True,AWS_PUBLISHED,s3:PutIntelligentTieringConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_intelligent_tiering_configuration
+DeleteBucketInventoryConfiguration,True,AWS_PUBLISHED,s3:PutInventoryConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_inventory_configuration
+DeleteBucketLifecycle,True,AWS_PUBLISHED,s3:PutLifecycleConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_lifecycle
+DeleteBucketLifecycleConfiguration,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.delete_bucket_lifecycle_configuration
+DeleteBucketMetadataConfiguration,True,AWS_PUBLISHED,s3:DeleteBucketMetadataTableConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_metadata_configuration
+DeleteBucketMetadataTableConfiguration,True,AWS_PUBLISHED,s3:DeleteBucketMetadataTableConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_metadata_table_configuration
+DeleteBucketMetricsConfiguration,True,AWS_PUBLISHED,s3:PutMetricsConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_metrics_configuration
+DeleteBucketOwnershipControls,True,AWS_PUBLISHED,s3:PutBucketOwnershipControls,,UNKNOWN,,,Boto3:s3.delete_bucket_ownership_controls
+DeleteBucketPolicy,True,AWS_PUBLISHED,s3:DeleteBucketPolicy,,UNKNOWN,,,Boto3:s3.delete_bucket_policy;Boto3:s3control.delete_bucket_policy
+DeleteBucketReplication,True,AWS_PUBLISHED,s3:PutReplicationConfiguration,,UNKNOWN,,,Boto3:s3.delete_bucket_replication;Boto3:s3control.delete_bucket_replication
+DeleteBucketTagging,True,AWS_PUBLISHED,s3:PutBucketTagging,,UNKNOWN,,,Boto3:s3.delete_bucket_tagging;Boto3:s3control.delete_bucket_tagging
+DeleteBucketWebsite,True,AWS_PUBLISHED,s3:DeleteBucketWebsite,,UNKNOWN,,,Boto3:s3.delete_bucket_website
+DeleteJobTagging,False,AWS_PUBLISHED,s3:DeleteJobTagging,,UNKNOWN,,,Boto3:s3control.delete_job_tagging
+DeleteMultiRegionAccessPoint,False,AWS_PUBLISHED,s3:DeleteMultiRegionAccessPoint,,UNKNOWN,,,Boto3:s3control.delete_multi_region_access_point
+DeleteObject,True,AWS_PUBLISHED,s3:BypassGovernanceRetention;s3:DeleteObject;s3:DeleteObjectVersion,s3-object-lambda:DeleteObject,UNKNOWN,,,Boto3:s3.delete_object
+DeleteObjectAnnotation,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.delete_object_annotation
+DeleteObjectTagging,True,AWS_PUBLISHED,s3:DeleteObjectTagging;s3:DeleteObjectVersionTagging,s3-object-lambda:DeleteObjectTagging,UNKNOWN,,,Boto3:s3.delete_object_tagging
+DeleteObjects,True,AWS_PUBLISHED,s3:BypassGovernanceRetention;s3:DeleteObject;s3:DeleteObjectVersion,,UNKNOWN,,,Boto3:s3.delete_objects
+DeletePublicAccessBlock,True,AWS_PUBLISHED,s3:PutBucketPublicAccessBlock,,UNKNOWN,,,Boto3:s3.delete_public_access_block;Boto3:s3control.delete_public_access_block
+DeleteStorageLensConfiguration,False,AWS_PUBLISHED,s3:DeleteStorageLensConfiguration,,UNKNOWN,,,Boto3:s3control.delete_storage_lens_configuration
+DeleteStorageLensConfigurationTagging,False,AWS_PUBLISHED,s3:DeleteStorageLensConfigurationTagging,,UNKNOWN,,,Boto3:s3control.delete_storage_lens_configuration_tagging
+DeleteStorageLensGroup,False,AWS_PUBLISHED,s3:DeleteStorageLensGroup,,UNKNOWN,,,Boto3:s3control.delete_storage_lens_group
+DescribeJob,False,AWS_PUBLISHED,s3:DescribeJob,,UNKNOWN,,,Boto3:s3control.describe_job
+DescribeMultiRegionAccessPointOperation,False,AWS_PUBLISHED,s3:DescribeMultiRegionAccessPointOperation,,UNKNOWN,,,Boto3:s3control.describe_multi_region_access_point_operation
+DissociateAccessGrantsIdentityCenter,False,AWS_PUBLISHED,s3:DissociateAccessGrantsIdentityCenter,sso:DeleteApplication,UNKNOWN,,,Boto3:s3control.dissociate_access_grants_identity_center
+GetAccessGrant,False,AWS_PUBLISHED,s3:GetAccessGrant,,UNKNOWN,,,Boto3:s3control.get_access_grant
+GetAccessGrantsInstance,False,AWS_PUBLISHED,s3:GetAccessGrantsInstance,,UNKNOWN,,,Boto3:s3control.get_access_grants_instance
+GetAccessGrantsInstanceForPrefix,False,AWS_PUBLISHED,s3:GetAccessGrantsInstanceForPrefix,,UNKNOWN,,,Boto3:s3control.get_access_grants_instance_for_prefix
+GetAccessGrantsInstanceResourcePolicy,False,AWS_PUBLISHED,s3:GetAccessGrantsInstanceResourcePolicy,,UNKNOWN,,,Boto3:s3control.get_access_grants_instance_resource_policy
+GetAccessGrantsLocation,False,AWS_PUBLISHED,s3:GetAccessGrantsLocation,,UNKNOWN,,,Boto3:s3control.get_access_grants_location
+GetAccessPoint,False,AWS_PUBLISHED,s3:GetAccessPoint,,UNKNOWN,,,Boto3:s3control.get_access_point
+GetAccessPointConfigurationForObjectLambda,False,AWS_PUBLISHED,s3:GetAccessPointConfigurationForObjectLambda,,UNKNOWN,,,Boto3:s3control.get_access_point_configuration_for_object_lambda
+GetAccessPointForObjectLambda,False,AWS_PUBLISHED,s3:GetAccessPointForObjectLambda,,UNKNOWN,,,Boto3:s3control.get_access_point_for_object_lambda
+GetAccessPointPolicy,False,AWS_PUBLISHED,s3:GetAccessPointPolicy,,UNKNOWN,,,Boto3:s3control.get_access_point_policy
+GetAccessPointPolicyForObjectLambda,False,AWS_PUBLISHED,s3:GetAccessPointPolicyForObjectLambda,,UNKNOWN,,,Boto3:s3control.get_access_point_policy_for_object_lambda
+GetAccessPointPolicyStatus,False,AWS_PUBLISHED,s3:GetAccessPointPolicyStatus,,UNKNOWN,,,Boto3:s3control.get_access_point_policy_status
+GetAccessPointPolicyStatusForObjectLambda,False,AWS_PUBLISHED,s3:GetAccessPointPolicyStatusForObjectLambda,,UNKNOWN,,,Boto3:s3control.get_access_point_policy_status_for_object_lambda
+GetAccessPointScope,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.get_access_point_scope
+GetBucket,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.get_bucket
+GetBucketAbac,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_bucket_abac
+GetBucketAccelerateConfiguration,True,AWS_PUBLISHED,s3:GetAccelerateConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_accelerate_configuration
+GetBucketAcl,True,AWS_PUBLISHED,s3:GetBucketAcl,,UNKNOWN,,,Boto3:s3.get_bucket_acl
+GetBucketAnalyticsConfiguration,True,AWS_PUBLISHED,s3:GetAnalyticsConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_analytics_configuration
+GetBucketCors,True,AWS_PUBLISHED,s3:GetBucketCORS,,UNKNOWN,,,Boto3:s3.get_bucket_cors
+GetBucketDefaultStorageClass,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_bucket_default_storage_class
+GetBucketEncryption,True,AWS_PUBLISHED,s3:GetEncryptionConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_encryption
+GetBucketIntelligentTieringConfiguration,True,AWS_PUBLISHED,s3:GetIntelligentTieringConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_intelligent_tiering_configuration
+GetBucketInventoryConfiguration,True,AWS_PUBLISHED,s3:GetInventoryConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_inventory_configuration
+GetBucketLifecycle,True,AWS_PUBLISHED,s3:GetLifecycleConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_lifecycle
+GetBucketLifecycleConfiguration,True,AWS_PUBLISHED,s3:GetLifecycleConfiguration,s3express:GetLifecycleConfiguration,UNKNOWN,,,Boto3:s3.get_bucket_lifecycle_configuration;Boto3:s3control.get_bucket_lifecycle_configuration
+GetBucketLocation,True,AWS_PUBLISHED,s3:GetBucketLocation,,UNKNOWN,,,Boto3:s3.get_bucket_location
+GetBucketLogging,True,AWS_PUBLISHED,s3:GetBucketLogging,,UNKNOWN,,,Boto3:s3.get_bucket_logging
+GetBucketMetadataConfiguration,True,AWS_PUBLISHED,s3:GetBucketMetadataTableConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_metadata_configuration
+GetBucketMetadataTableConfiguration,True,AWS_PUBLISHED,s3:GetBucketMetadataTableConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_metadata_table_configuration
+GetBucketMetricsConfiguration,True,AWS_PUBLISHED,s3:GetMetricsConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_metrics_configuration
+GetBucketNotification,True,AWS_PUBLISHED,s3:GetBucketNotification,,UNKNOWN,,,Boto3:s3.get_bucket_notification
+GetBucketNotificationConfiguration,True,AWS_PUBLISHED,s3:GetBucketNotification,,UNKNOWN,,,Boto3:s3.get_bucket_notification_configuration
+GetBucketOwnershipControls,True,AWS_PUBLISHED,s3:GetBucketOwnershipControls,,UNKNOWN,,,Boto3:s3.get_bucket_ownership_controls
+GetBucketPolicy,True,AWS_PUBLISHED,s3:GetBucketPolicy,,UNKNOWN,,,Boto3:s3.get_bucket_policy;Boto3:s3control.get_bucket_policy
+GetBucketPolicyStatus,True,AWS_PUBLISHED,s3:GetBucketPolicyStatus,,UNKNOWN,,,Boto3:s3.get_bucket_policy_status
+GetBucketReplication,True,AWS_PUBLISHED,s3:GetReplicationConfiguration,,UNKNOWN,,,Boto3:s3.get_bucket_replication;Boto3:s3control.get_bucket_replication
+GetBucketRequestPayment,True,AWS_PUBLISHED,s3:GetBucketRequestPayment,,UNKNOWN,,,Boto3:s3.get_bucket_request_payment
+GetBucketTagging,True,AWS_PUBLISHED,s3:GetBucketTagging,,UNKNOWN,,,Boto3:s3.get_bucket_tagging;Boto3:s3control.get_bucket_tagging
+GetBucketVersioning,True,AWS_PUBLISHED,s3:GetBucketVersioning,,UNKNOWN,,,Boto3:s3.get_bucket_versioning;Boto3:s3control.get_bucket_versioning
+GetBucketWebsite,True,AWS_PUBLISHED,s3:GetBucketWebsite,,UNKNOWN,,,Boto3:s3.get_bucket_website
+GetDataAccess,False,AWS_PUBLISHED,s3:GetDataAccess,,UNKNOWN,,,Boto3:s3control.get_data_access
+GetJobTagging,False,AWS_PUBLISHED,s3:GetJobTagging,,UNKNOWN,,,Boto3:s3control.get_job_tagging
+GetMultiRegionAccessPoint,False,AWS_PUBLISHED,s3:GetMultiRegionAccessPoint,,UNKNOWN,,,Boto3:s3control.get_multi_region_access_point
+GetMultiRegionAccessPointPolicy,False,AWS_PUBLISHED,s3:GetMultiRegionAccessPointPolicy,,UNKNOWN,,,Boto3:s3control.get_multi_region_access_point_policy
+GetMultiRegionAccessPointPolicyStatus,False,AWS_PUBLISHED,s3:GetMultiRegionAccessPointPolicyStatus,,UNKNOWN,,,Boto3:s3control.get_multi_region_access_point_policy_status
+GetMultiRegionAccessPointRoutes,False,AWS_PUBLISHED,s3:GetMultiRegionAccessPointRoutes,,UNKNOWN,,,Boto3:s3control.get_multi_region_access_point_routes
+GetObject,True,AWS_PUBLISHED,s3:GetObject;s3:GetObjectLegalHold;s3:GetObjectRetention;s3:GetObjectTagging;s3:GetObjectVersion,s3-object-lambda:GetObject,UNKNOWN,,,Boto3:s3.get_object
+GetObjectAcl,True,AWS_PUBLISHED,s3:GetObjectAcl;s3:GetObjectVersionAcl,s3-object-lambda:GetObjectAcl,UNKNOWN,,,Boto3:s3.get_object_acl
+GetObjectAnnotation,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_object_annotation
+GetObjectAttributes,True,AWS_PUBLISHED,s3:GetObject;s3:GetObjectVersion,,UNKNOWN,,,Boto3:s3.get_object_attributes
+GetObjectLegalHold,True,AWS_PUBLISHED,s3:GetObjectLegalHold,s3-object-lambda:GetObjectLegalHold,UNKNOWN,,,Boto3:s3.get_object_legal_hold
+GetObjectLockConfiguration,True,AWS_PUBLISHED,s3:GetBucketObjectLockConfiguration,,UNKNOWN,,,Boto3:s3.get_object_lock_configuration
+GetObjectRetention,True,AWS_PUBLISHED,s3:GetObjectRetention,s3-object-lambda:GetObjectRetention,UNKNOWN,,,Boto3:s3.get_object_retention
+GetObjectTagging,True,AWS_PUBLISHED,s3:GetObjectTagging;s3:GetObjectVersionTagging,s3-object-lambda:GetObjectTagging,UNKNOWN,,,Boto3:s3.get_object_tagging
+GetObjectTorrent,True,AWS_PUBLISHED,s3:GetObject,,UNKNOWN,,,Boto3:s3.get_object_torrent
+GetPart,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.get_part
+GetPublicAccessBlock,True,AWS_PUBLISHED,s3:GetBucketPublicAccessBlock,,UNKNOWN,,,Boto3:s3.get_public_access_block;Boto3:s3control.get_public_access_block
+GetStorageLensConfiguration,False,AWS_PUBLISHED,s3:GetStorageLensConfiguration,,UNKNOWN,,,Boto3:s3control.get_storage_lens_configuration
+GetStorageLensConfigurationTagging,False,AWS_PUBLISHED,s3:GetStorageLensConfigurationTagging,,UNKNOWN,,,Boto3:s3control.get_storage_lens_configuration_tagging
+GetStorageLensGroup,False,AWS_PUBLISHED,s3:GetStorageLensGroup,,UNKNOWN,,,Boto3:s3control.get_storage_lens_group
+HeadBucket,True,AWS_PUBLISHED,s3:ListBucket,,UNKNOWN,,,Boto3:s3.head_bucket
+HeadObject,True,AWS_PUBLISHED,s3:GetObject;s3:GetObjectLegalHold;s3:GetObjectRetention,s3-object-lambda:GetObject,UNKNOWN,,,Boto3:s3.head_object
+ListAccessGrants,False,AWS_PUBLISHED,s3:ListAccessGrants,,UNKNOWN,,,Boto3:s3control.list_access_grants
+ListAccessGrantsInstances,False,AWS_PUBLISHED,s3:ListAccessGrantsInstances,,UNKNOWN,,,Boto3:s3control.list_access_grants_instances
+ListAccessGrantsLocations,False,AWS_PUBLISHED,s3:ListAccessGrantsLocations,,UNKNOWN,,,Boto3:s3control.list_access_grants_locations
+ListAccessPoints,False,AWS_PUBLISHED,s3:ListAccessPoints,,UNKNOWN,,,Boto3:s3control.list_access_points
+ListAccessPointsForDirectoryBuckets,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.list_access_points_for_directory_buckets
+ListAccessPointsForObjectLambda,False,AWS_PUBLISHED,s3:ListAccessPointsForObjectLambda,,UNKNOWN,,,Boto3:s3control.list_access_points_for_object_lambda
+ListBucketAnalyticsConfigurations,True,AWS_PUBLISHED,s3:GetAnalyticsConfiguration,,UNKNOWN,,,Boto3:s3.list_bucket_analytics_configurations
+ListBucketIntelligentTieringConfigurations,True,AWS_PUBLISHED,s3:GetIntelligentTieringConfiguration,,UNKNOWN,,,Boto3:s3.list_bucket_intelligent_tiering_configurations
+ListBucketInventoryConfigurations,True,AWS_PUBLISHED,s3:GetInventoryConfiguration,,UNKNOWN,,,Boto3:s3.list_bucket_inventory_configurations
+ListBucketMetricsConfigurations,True,AWS_PUBLISHED,s3:GetMetricsConfiguration,,UNKNOWN,,,Boto3:s3.list_bucket_metrics_configurations
+ListBuckets,True,AWS_PUBLISHED,s3:ListAllMyBuckets,,UNKNOWN,,,Boto3:s3.list_buckets
+ListCallerAccessGrants,False,AWS_PUBLISHED,s3:ListCallerAccessGrants,,UNKNOWN,,,Boto3:s3control.list_caller_access_grants
+ListDirectoryBuckets,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.list_directory_buckets
+ListJobs,False,AWS_PUBLISHED,s3:ListJobs,,UNKNOWN,,,Boto3:s3control.list_jobs
+ListMultiRegionAccessPoints,False,AWS_PUBLISHED,s3:ListMultiRegionAccessPoints,,UNKNOWN,,,Boto3:s3control.list_multi_region_access_points
+ListMultipartUploads,True,AWS_PUBLISHED,s3:ListBucketMultipartUploads,s3-object-lambda:ListBucketMultipartUploads,UNKNOWN,,,Boto3:s3.list_multipart_uploads
+ListObjectAnnotations,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.list_object_annotations
+ListObjectVersions,True,AWS_PUBLISHED,s3:ListBucketVersions,,UNKNOWN,,,Boto3:s3.list_object_versions
+ListObjects,True,AWS_PUBLISHED,s3:GetObjectAcl;s3:ListBucket,s3-object-lambda:ListBucket,UNKNOWN,,,Boto3:s3.list_objects
+ListObjectsV2,True,AWS_PUBLISHED,s3:GetObjectAcl;s3:ListBucket,s3-object-lambda:ListBucket,UNKNOWN,,,Boto3:s3.list_objects_v2
+ListParts,True,AWS_PUBLISHED,s3:ListMultipartUploadParts,s3-object-lambda:ListMultipartUploadParts,UNKNOWN,,,Boto3:s3.list_parts
+ListRegionalBuckets,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.list_regional_buckets
+ListStorageLensConfigurations,False,AWS_PUBLISHED,s3:ListStorageLensConfigurations,,UNKNOWN,,,Boto3:s3control.list_storage_lens_configurations
+ListStorageLensGroups,False,AWS_PUBLISHED,s3:ListStorageLensGroups,,UNKNOWN,,,Boto3:s3control.list_storage_lens_groups
+ListTagsForResource,False,AWS_PUBLISHED,s3:ListTagsForResource,,UNKNOWN,,,Boto3:s3control.list_tags_for_resource
+PutAccessGrantsInstanceResourcePolicy,False,AWS_PUBLISHED,s3:PutAccessGrantsInstanceResourcePolicy,,UNKNOWN,,,Boto3:s3control.put_access_grants_instance_resource_policy
+PutAccessPointConfigurationForObjectLambda,False,AWS_PUBLISHED,s3:PutAccessPointConfigurationForObjectLambda,,UNKNOWN,,,Boto3:s3control.put_access_point_configuration_for_object_lambda
+PutAccessPointPolicy,False,AWS_PUBLISHED,s3:PutAccessPointPolicy,,UNKNOWN,,,Boto3:s3control.put_access_point_policy
+PutAccessPointPolicyForObjectLambda,False,AWS_PUBLISHED,s3:PutAccessPointPolicyForObjectLambda,,UNKNOWN,,,Boto3:s3control.put_access_point_policy_for_object_lambda
+PutAccessPointScope,False,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3control.put_access_point_scope
+PutBucketAbac,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_abac
+PutBucketAccelerateConfiguration,True,AWS_PUBLISHED,s3:PutAccelerateConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_accelerate_configuration
+PutBucketAcl,True,AWS_PUBLISHED,s3:PutBucketAcl,,UNKNOWN,,,Boto3:s3.put_bucket_acl
+PutBucketAnalyticsConfiguration,True,AWS_PUBLISHED,s3:PutAnalyticsConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_analytics_configuration
+PutBucketCors,True,AWS_PUBLISHED,s3:PutBucketCORS,,UNKNOWN,,,Boto3:s3.put_bucket_cors
+PutBucketDefaultStorageClass,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_default_storage_class
+PutBucketEncryption,True,AWS_PUBLISHED,s3:PutEncryptionConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_encryption
+PutBucketIntelligentTieringConfiguration,True,AWS_PUBLISHED,s3:PutIntelligentTieringConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_intelligent_tiering_configuration
+PutBucketInventoryConfiguration,True,AWS_PUBLISHED,s3:PutInventoryConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_inventory_configuration
+PutBucketLifecycle,True,AWS_PUBLISHED,s3:PutLifecycleConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_lifecycle
+PutBucketLifecycleConfiguration,True,AWS_PUBLISHED,s3:PutLifecycleConfiguration,s3express:PutLifecycleConfiguration,UNKNOWN,,,Boto3:s3.put_bucket_lifecycle_configuration;Boto3:s3control.put_bucket_lifecycle_configuration
+PutBucketLogging,True,AWS_PUBLISHED,s3:PutBucketLogging,,UNKNOWN,,,Boto3:s3.put_bucket_logging
+PutBucketMetricsConfiguration,True,AWS_PUBLISHED,s3:PutMetricsConfiguration,,UNKNOWN,,,Boto3:s3.put_bucket_metrics_configuration
+PutBucketNotification,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_bucket_notification
+PutBucketNotificationConfiguration,True,AWS_PUBLISHED,s3:PutBucketNotification,,UNKNOWN,,,Boto3:s3.put_bucket_notification_configuration
+PutBucketOwnershipControls,True,AWS_PUBLISHED,s3:PutBucketOwnershipControls,,UNKNOWN,,,Boto3:s3.put_bucket_ownership_controls
+PutBucketPolicy,True,AWS_PUBLISHED,s3:PutBucketPolicy,,UNKNOWN,,,Boto3:s3.put_bucket_policy;Boto3:s3control.put_bucket_policy
+PutBucketReplication,True,AWS_PUBLISHED,s3:PutReplicationConfiguration,iam:PassRole,UNKNOWN,,,Boto3:s3.put_bucket_replication;Boto3:s3control.put_bucket_replication
+PutBucketRequestPayment,True,AWS_PUBLISHED,s3:PutBucketRequestPayment,,UNKNOWN,,,Boto3:s3.put_bucket_request_payment
+PutBucketTagging,True,AWS_PUBLISHED,s3:PutBucketTagging,,UNKNOWN,,,Boto3:s3.put_bucket_tagging;Boto3:s3control.put_bucket_tagging
+PutBucketVersioning,True,AWS_PUBLISHED,s3:PutBucketVersioning,,UNKNOWN,,,Boto3:s3.put_bucket_versioning;Boto3:s3control.put_bucket_versioning
+PutBucketWebsite,True,AWS_PUBLISHED,s3:PutBucketWebsite,,UNKNOWN,,,Boto3:s3.put_bucket_website
+PutJobTagging,False,AWS_PUBLISHED,s3:PutJobTagging,,UNKNOWN,,,Boto3:s3control.put_job_tagging
+PutMultiRegionAccessPointPolicy,False,AWS_PUBLISHED,s3:PutMultiRegionAccessPointPolicy,,UNKNOWN,,,Boto3:s3control.put_multi_region_access_point_policy
+PutObject,True,AWS_PUBLISHED,s3:PutObject;s3:PutObjectAcl;s3:PutObjectLegalHold;s3:PutObjectRetention;s3:PutObjectTagging,s3-object-lambda:PutObject,UNKNOWN,,,Boto3:s3.put_object
+PutObjectAcl,True,AWS_PUBLISHED,s3:PutObjectAcl;s3:PutObjectVersionAcl,s3-object-lambda:PutObjectAcl,UNKNOWN,,,Boto3:s3.put_object_acl
+PutObjectAnnotation,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.put_object_annotation
+PutObjectLegalHold,True,AWS_PUBLISHED,s3:PutObjectLegalHold,s3-object-lambda:PutObjectLegalHold,UNKNOWN,,,Boto3:s3.put_object_legal_hold
+PutObjectLockConfiguration,True,AWS_PUBLISHED,s3:PutBucketObjectLockConfiguration,,UNKNOWN,,,Boto3:s3.put_object_lock_configuration
+PutObjectRetention,True,AWS_PUBLISHED,s3:BypassGovernanceRetention;s3:PutObjectRetention,s3-object-lambda:PutObjectRetention,UNKNOWN,,,Boto3:s3.put_object_retention
+PutObjectTagging,True,AWS_PUBLISHED,s3:PutObjectTagging;s3:PutObjectVersionTagging,s3-object-lambda:PutObjectTagging,UNKNOWN,,,Boto3:s3.put_object_tagging
+PutPublicAccessBlock,True,AWS_PUBLISHED,s3:PutBucketPublicAccessBlock,,UNKNOWN,,,Boto3:s3.put_public_access_block;Boto3:s3control.put_public_access_block
+PutStorageLensConfiguration,False,AWS_PUBLISHED,s3:PutStorageLensConfiguration,,UNKNOWN,,,Boto3:s3control.put_storage_lens_configuration
+PutStorageLensConfigurationTagging,False,AWS_PUBLISHED,s3:PutStorageLensConfigurationTagging,,UNKNOWN,,,Boto3:s3control.put_storage_lens_configuration_tagging
+RenameObject,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.rename_object
+RestoreObject,True,AWS_PUBLISHED,s3:RestoreObject,s3-object-lambda:RestoreObject,UNKNOWN,,,Boto3:s3.restore_object
+SelectObjectContent,True,AWS_PUBLISHED,s3:GetObject,,UNKNOWN,,,Boto3:s3.select_object_content
+SubmitMultiRegionAccessPointRoutes,False,AWS_PUBLISHED,s3:SubmitMultiRegionAccessPointRoutes,,UNKNOWN,,,Boto3:s3control.submit_multi_region_access_point_routes
+TagResource,False,AWS_PUBLISHED,s3:TagResource,,UNKNOWN,,,Boto3:s3control.tag_resource
+UntagResource,False,AWS_PUBLISHED,s3:UntagResource,,UNKNOWN,,,Boto3:s3control.untag_resource
+UpdateAccessGrantsLocation,False,AWS_PUBLISHED,s3:UpdateAccessGrantsLocation,,UNKNOWN,,,Boto3:s3control.update_access_grants_location
+UpdateBucketMetadataAnnotationTableConfiguration,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.update_bucket_metadata_annotation_table_configuration
+UpdateBucketMetadataInventoryTableConfiguration,True,AWS_PUBLISHED,s3:UpdateBucketMetadataInventoryTableConfiguration,s3tables:CreateNamespace;s3tables:CreateTable;s3tables:CreateTableBucket;s3tables:GetTable;s3tables:PutTableEncryption;s3tables:PutTablePolicy,UNKNOWN,,,Boto3:s3.update_bucket_metadata_inventory_table_configuration
+UpdateBucketMetadataJournalTableConfiguration,True,AWS_PUBLISHED,s3:UpdateBucketMetadataJournalTableConfiguration,,UNKNOWN,,,Boto3:s3.update_bucket_metadata_journal_table_configuration
+UpdateJobPriority,False,AWS_PUBLISHED,s3:UpdateJobPriority,,UNKNOWN,,,Boto3:s3control.update_job_priority
+UpdateJobStatus,False,AWS_PUBLISHED,s3:UpdateJobStatus,,UNKNOWN,,,Boto3:s3control.update_job_status
+UpdateObjectEncryption,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.update_object_encryption
+UpdateStorageLensGroup,False,AWS_PUBLISHED,s3:UpdateStorageLensGroup,,UNKNOWN,,,Boto3:s3control.update_storage_lens_group
+UploadPart,True,AWS_PUBLISHED,s3:PutObject,s3-object-lambda:PutObject,UNKNOWN,,,Boto3:s3.upload_part
+UploadPartCopy,True,AWS_PUBLISHED,s3:GetObject;s3:GetObjectVersion;s3:PutObject,,UNKNOWN,,,Boto3:s3.upload_part_copy
+WriteGetObjectResponse,True,UNCERTAIN,,,UNKNOWN,,AWS source has no S3 AuthorizedActions entry for this operation,Boto3:s3.write_get_object_response

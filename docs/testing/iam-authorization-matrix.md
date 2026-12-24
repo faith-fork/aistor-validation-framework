@@ -6,12 +6,12 @@
 
 ## 1. Why this is a separate inventory
 
-An S3 API operation is not equivalent to one IAM action. A single API can require several actions, and one IAM action can authorize multiple API operations. AWS also defines permission-only actions that are not invoked directly through an API. Resource types and condition keys can vary by action and resource type.
+An S3 API operation is not equivalent to one IAM action. AWS may publish multiple authorizer associations for an operation, and one IAM action can authorize multiple operations. These associations do not establish that every listed action is required for every request context. The minimum permissions for an operation remain `UNKNOWN` unless request-specific evidence establishes them. AWS also defines permission-only actions that are not invoked directly through an API. Resource types and condition keys can vary by action and resource type.
 
 Therefore the framework must maintain three linked inventories:
 
 1. **API operation inventory:** what the client calls (see [AWS S3 API operation matrix](../capability-inventory/aws-s3-operation-matrix.md)).
-2. **Authorization inventory:** IAM action, resource type, condition keys, access level, and permission-only classification.
+2. **Authorization inventory:** IAM action, resource type, condition keys and permission-only classification; include access level only after separately sourced evidence is captured.
 3. **AIStor behavior inventory:** whether the target AIStor release accepts and enforces each action/resource/condition combination.
 
 Do not derive an authorization result solely from an API name or SDK method name.
@@ -28,14 +28,19 @@ AWS publishes machine-readable Service Authorization Reference data. The S3 serv
 The preserved machine-readable JSON is the ingestion source for:
 - `Actions[].Name`;
 - `Actions[].ActionConditionKeys`;
-- `Actions[].Resources[].Name` and required-resource indicators;
-- action annotations/access levels when present;
+- `Actions[].Resources[].Name`;
+- `Actions[].Annotations` and `Actions[].SupportedBy`;
+- resource ARN formats and resource condition-key references;
+- service condition-key names and types;
 - operation-to-authorized-action mappings where supplied;
-- permission-only actions, which must be identified separately from invocable API operations.
+- operation SDK names, methods and packages;
+- actions with no operation association, which are classified as permission-only by the generator and should be checked against AWS's separately rendered permission-only table.
 
-The original response is preserved at [`data/aws-service-reference/s3.json`](../../data/aws-service-reference/s3.json). Its provenance and SHA-256 are recorded in [`s3.provenance.json`](../../data/aws-service-reference/s3.provenance.json). Deterministic normalized output and the operation mapping are in [`generated/iam/`](../../generated/iam/), produced by [`tools/generate_iam_inventory.py`](../../tools/generate_iam_inventory.py). Regenerate with `python3 tools/generate_iam_inventory.py`; validate with `python3 -m unittest discover -s tests -v`.
+This snapshot does **not** contain resource-required indicators or access levels in the normalized fields. Do not infer them. Treat enrichment from the separate AWS Service Authorization Reference action/resource and operation tables as future work, with separately recorded source provenance.
 
-The captured AWS source contains 183 actions, 13 resource types, 64 condition keys and 198 service-reference operations. The 198 rows include S3 control-plane and adjacent API operations beyond the 119 operations in this repository's current S3 operation matrix; the CSV marks those 119 rows with `in_operation_matrix=True`. Of the current matrix operations, 103 have a published S3 authorizer and 16 remain uncertain. Across all 198 source operations, 175 have one or more `s3:` authorizers and 23 have none; 19 operations map to multiple S3 IAM actions. `VERIFIED` means AWS publishes an S3 authorization mapping in this snapshot; it does not mean AIStor supports that action. Uncertain operation names and reasons are recorded in the CSV.
+The original response is preserved at [`data/aws-service-reference/s3.json`](../../data/aws-service-reference/s3.json). Its provenance and SHA-256 are recorded in [`s3.provenance.json`](../../data/aws-service-reference/s3.provenance.json). The recorded retrieval command used `curl --fail --silent --show-error --location` against the AWS endpoint; the UTC timestamp was captured immediately before the request. The SHA-256 test checks snapshot/sidecar consistency. It does not independently authenticate that AWS served the file. Deterministic normalized output and the operation mapping are in [`generated/iam/`](../../generated/iam/), produced by [`tools/generate_iam_inventory.py`](../../tools/generate_iam_inventory.py). Regenerate with `python3 tools/generate_iam_inventory.py`; validate with `python3 -m unittest discover -s tests -v`.
+
+The captured AWS source contains 183 actions, 13 resource types, 64 condition keys and 198 service-reference operations. The 198 rows include S3 control-plane and adjacent API operations beyond the 119 operations in this repository's current S3 operation matrix; the CSV marks those 119 rows with `in_operation_matrix=True`. Of the current matrix operations, 103 have an AWS-published S3 authorizer association and 16 remain uncertain. Across all 198 source operations, 175 have one or more `s3:` authorizer associations and 23 have none; 19 operations have multiple S3 authorizer associations. CSV status `AWS_PUBLISHED` means the snapshot contains an S3 `AuthorizedActions` entry. It does not mean that the actions are all required for every request, and it does not mean AIStor supports them. Each row therefore records `minimum_permissions_status=UNKNOWN` and an empty `minimum_required_actions` field. Uncertain operation names and reasons are recorded in the CSV.
 
 The normalized action inventory contains 150 actions that authorize at least one API operation and 33 permission-only actions with no operation mapping in this snapshot. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
 
@@ -49,18 +54,20 @@ Each record in the future generated inventory must contain:
 
 | Field | Meaning |
 |---|---|
-| `action_id` | Canonical action name, e.g. `s3:GetObject`. |
-| `action_kind` | API-authorizing action or permission-only action. |
-| `api_operations` | Zero or more API operations mapped to the action; empty for permission-only actions. |
-| `access_level` | AWS reference access level, retained as source metadata. |
-| `resource_types` | Valid resource types and whether each is required. |
-| `condition_keys` | Keys supported for the action/resource combination. |
+| `name` | Canonical S3 action name without the `s3:` prefix. |
+| `action_kind` | API-authorizing action or action with no operation mapping in this snapshot; the latter classification should be checked against AWS's rendered permission-only table. |
+| `api_operations` | AWS service-reference operations associated with this action; empty when none are listed. |
+| `annotations` | AWS action properties when present. |
+| `supported_by` | AWS Access Analyzer and action-last-accessed support flags. |
+| `resource_types` | Resource type names listed for the action. Required-resource indicators are unavailable in this snapshot. |
+| `condition_keys` | Condition-key names listed for the action; request-specific minimum policy semantics are not inferred. |
+| `dependent_actions` | AWS-documented dependent actions when present; this snapshot has no `DependentActions` field. |
 | `aws_source_version` | Retrieval timestamp and source document revision/hash. |
 | `aistor_version` | AIStor build against which behavior was qualified. |
 | `aistor_status` | DOCUMENTED_SUPPORTED / DOCUMENTED_UNSUPPORTED / CONDITIONAL / OBSERVED_SUPPORTED / OBSERVED_UNSUPPORTED / UNKNOWN. |
 | `evidence_refs` | Documentation URL, test ID, run ID and evidence artifact references. |
 
-The source JSON must be retained unmodified. Generated normalized data must be reproducible from that snapshot.
+The source JSON must be retained unmodified. Generated normalized data must be reproducible from that snapshot. Resource-required indicators and access levels are not currently represented in the generated contract; add them only after separately sourced AWS evidence is captured and reviewed.
 
 ## 4. Required authorization test patterns
 
@@ -119,7 +126,7 @@ The initial scenario catalogue should prioritize:
 - Presigned URL generation/use, expiry, signature age and policy changes.
 - STS session token use, expiration, identity-provider claim mapping and revocation behavior.
 
-Some operations require multiple IAM actions. Test each constituent action independently where possible, then test the full operation with the minimum required combination. Record the difference between API permission and configuration/administrative permission.
+Some operations have multiple AWS-published authorizer associations. These lists are not proof that all listed actions are required together. Test individual actions where meaningful, and keep the minimum-required-permissions result `UNKNOWN` until request-specific AWS evidence or controlled authorization evidence establishes a minimum set. Record the difference between API permission and configuration/administrative permission.
 
 ## 7. AIStor-specific authorization considerations
 

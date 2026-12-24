@@ -44,6 +44,7 @@ def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None)
                 "condition_keys": sorted(action.get("ActionConditionKeys", [])),
                 "dependent_actions": sorted(action.get("DependentActions", [])),
                 "annotations": action.get("Annotations", {}),
+                "supported_by": action.get("SupportedBy", {}),
             }
         )
 
@@ -59,10 +60,12 @@ def normalize(source: dict[str, Any], matrix_operations: set[str] | None = None)
         mappings.append(
             {
                 "operation": operation["Name"],
-                "mapping_status": "VERIFIED" if s3_actions else "UNCERTAIN",
+                "mapping_status": "AWS_PUBLISHED" if s3_actions else "UNCERTAIN",
                 "in_operation_matrix": matrix_operations is not None and operation["Name"] in matrix_operations,
-                "iam_actions": [f"s3:{name}" for name in s3_actions],
+                "aws_published_authorizers": [f"s3:{name}" for name in s3_actions],
                 "other_service_authorizers": other_actions,
+                "minimum_permissions_status": "UNKNOWN",
+                "minimum_required_actions": [],
                 "uncertainty_reason": "" if s3_actions else (
                     "AWS source has no S3 AuthorizedActions entry for this operation"
                     if not authorizers
@@ -98,15 +101,27 @@ def write_outputs(source_path: Path, output_dir: Path, operation_matrix_path: Pa
     with (output_dir / "s3-api-operation-iam-mapping.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
             stream,
-            fieldnames=["operation", "in_operation_matrix", "mapping_status", "iam_actions", "other_service_authorizers", "uncertainty_reason", "sdk"],
+            fieldnames=[
+                "operation",
+                "in_operation_matrix",
+                "mapping_status",
+                "aws_published_authorizers",
+                "other_service_authorizers",
+                "minimum_permissions_status",
+                "minimum_required_actions",
+                "uncertainty_reason",
+                "sdk",
+            ],
+            lineterminator="\n",
         )
         writer.writeheader()
         for mapping in mappings:
             writer.writerow(
                 {
                     **mapping,
-                    "iam_actions": ";".join(mapping["iam_actions"]),
+                    "aws_published_authorizers": ";".join(mapping["aws_published_authorizers"]),
                     "other_service_authorizers": ";".join(mapping["other_service_authorizers"]),
+                    "minimum_required_actions": ";".join(mapping["minimum_required_actions"]),
                     "sdk": ";".join(mapping["sdk"]),
                 }
             )
