@@ -1,7 +1,7 @@
 # Initial scenario catalogue — core S3, tenant and replication coverage
 
 **Status:** Phase 0C working draft; scenario IDs are stable candidates pending review.
-**Planned target:** Standard AIStor S3 mode on two independent qualification clusters. Both clusters are planned but are not yet configured or available; this catalogue does not assert verified topology or cluster readiness.
+**Planned target:** Standard AIStor S3 mode on two independent qualification clusters. Authenticated S3 and read-only admin-info checks through aliases `cl1miniossl` and `cl2miniossl` succeeded on 2026-12-25. The owner confirms the reported counts (9 servers/46 drives and 4 servers/96 drives) are expected; this supersedes the initial 4×4 assumption. Admin-info deployment-ID fingerprints differ, while expected identities remain to be matched.
 **Risk posture:** Destructive actions are restricted to framework-owned resources. Replication scenarios use dedicated source/destination buckets.
 
 This catalogue turns the operation and feature inventories into behavioral tests. It is intentionally scenario-oriented: one scenario may call multiple S3 operations, and one API operation may be exercised by many scenarios.
@@ -68,19 +68,21 @@ Object Lock tests require a dedicated bucket and explicit retention policy. Comp
 
 ## 5. IAM and logical tenancy
 
+The first IAM profile uses AIStor built-in users. Keycloak/OIDC is deferred. `tenant_count` and `users_per_tenant` are runtime test inputs; two tenants are the minimum for cross-tenant isolation. The example template `tenant{tenant}user{user}@example{tenant}.com` creates usernames equal to email addresses. Create identities independently on each selected cluster only under a separately approved test profile.
+
 | Scenario ID | Scenario | Operations / behavior | Profile | Risk |
 |---|---|---|---|---|
-| IAM-TEN-001 | Provision two isolated tenants | Create users/groups/policies and dedicated bucket namespaces | full | high |
+| IAM-TEN-001 | Provision configured built-in IAM tenant set | At run time, create `tenant_count` tenants and each tenant's configured users, group, policy, and owned bucket/prefix namespace; require at least two tenants for cross-tenant assertions | full | high |
 | IAM-TEN-002 | Tenant A permitted own-bucket access | Allowed list/read/write within A namespace | smoke, full | low |
 | IAM-TEN-003 | Tenant A denied access to B | Direct list/read/write/head/delete/copy attempts | smoke, full | medium |
 | IAM-TEN-004 | Prefix boundary and key parsing | Prefix escape, encoded separators, dot segments and unusual keys | full | medium |
 | IAM-TEN-005 | Explicit deny overrides allow | Policy composition and no-side-effect verification | full | medium |
 | IAM-TEN-006 | Group and service-account inheritance | Group membership, child credentials and additional restrictions | full | medium |
 | IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | medium |
-| IAM-TEN-008 | STS temporary credential lifecycle | Token issuance, session token, expiry and invalid token | full | medium |
+| IAM-TEN-008 | Built-in STS temporary credential lifecycle | AssumeRole, session token, expiry and invalid session credentials; OIDC STS is deferred | full | medium |
 | IAM-TEN-009 | Configuration-plane isolation | Deny access to bucket policy, versioning, encryption, lifecycle, replication and IAM administration | full | high |
 
-IAM setup uses the administrative adapter. All data-plane assertions use tenant-scoped credentials. Negative tests must use an independent observer to prove denied requests caused no state change.
+IAM setup uses the administrative adapter. All data-plane assertions use tenant-scoped SigV4 credentials. Negative tests must use an independent observer to prove denied requests caused no state change. User/group/policy setup is a planned scenario only; no cluster resources have been created.
 
 ## 6. Cross-cluster bucket replication
 
@@ -147,3 +149,4 @@ Every scenario execution must persist:
 ## Revision history
 
 - 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and planned two-cluster topology. No cluster connectivity or topology verification has occurred.
+- 2026-12-25: Owner-run S3 and read-only admin-info checks succeeded. Deployment-ID fingerprints differ; expected identity is not confirmed. The owner confirms topology counts (9/46 and 4/96 servers/drives) as expected, superseding the initial 4×4 assumption.

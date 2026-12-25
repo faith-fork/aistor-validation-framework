@@ -25,7 +25,8 @@ The framework will execute a versioned catalogue of API-level and workflow-level
 ## 3. Initial environment assumptions
 
 - Two independent AIStor clusters are available.
-- Each cluster is expected to have four Linux bare-metal nodes and four data drives per node.
+- Current owner-confirmed lab topology: `cl1miniossl` has 9 servers/46 drives and `cl2miniossl` has 4 servers/96 drives. These are environment facts, not framework-wide topology limits.
+- The initial 4-node × 4-drive-per-node assumption is superseded for the current lab targets.
 - Tenant count, users per tenant, buckets per tenant, and object workload sizes are configurable.
 - Tenancy is logical and enforced by policy restrictions; it is not assumed to be a separate deployment per tenant.
 - Cluster A and Cluster B may be used for replication testing.

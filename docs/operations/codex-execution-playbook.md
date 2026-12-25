@@ -33,9 +33,46 @@ Codex is not automatically trusted with unrestricted cluster administration. Its
 
 ## 3. Initial reconnaissance status
 
-The initial repository-only reconnaissance found that the two planned AIStor clusters are not configured or available. No cluster connectivity or operation was attempted. Their identities, versions, topology, credential roles and feature configurations are unverified.
+The owner reports `cl1miniossl` and `cl2miniossl` aliases. On 2026-12-25, both aliases were present in the active Codex `mc` configuration. Outputs that could contain credentials or bucket names were suppressed:
 
-Do not attempt cluster connectivity until the environment profile supplies the expected aliases, identities, endpoints and designated read-only discovery credentials. When targets are configured, the first direct cluster task must be read-only and must not create, update or delete any cluster resource.
+| Command | Exit status | Result |
+|---|---:|---|
+| `mc alias export cl1miniossl` | 0 | Alias present; output suppressed |
+| `mc alias export cl2miniossl` | 0 | Alias present; output suppressed |
+| Sandboxed `mc ls cl1miniossl/` | 1 | Runner could not open the TCP connection |
+| Sandboxed `mc ls cl2miniossl/` | 1 | Runner could not open the TCP connection |
+| Escalated `mc ls cl1miniossl/` | 0 | Authenticated S3 `ListBuckets` succeeded |
+| Escalated `mc ls cl2miniossl/` | 0 | Authenticated S3 `ListBuckets` succeeded |
+| Owner-run `mc admin info --json cl1miniossl/` | 0 | Read-only server info returned |
+| Owner-run `mc admin info --json cl2miniossl/` | 0 | Read-only server info returned |
+
+`mc` version: `RELEASE.2026-09-19T15-24-59Z`. DNS resolution succeeded for both configured endpoints, while sandboxed TCP connections were denied with `PermissionError`. Owner-run admin-info output reports different deployment-ID fingerprints, the same server version field (`2026-09-19T17:05:25Z`) and commit ID (`cea38c7e83d1ebafea7b9b5d1be53878deaa9772`), plus 9 servers/46 drives for cluster 1 and 4 servers/96 drives for cluster 2. Different deployment fingerprints support distinct deployments but do not match expected identities without an expected-ID source. The owner confirms both topology counts are expected; they supersede the initial 4 nodes × 4 drives assumption. The operator attested the credentials are authorized for read-only admin info; the role was not independently verified. Edition and identity-provider/KMS/replication feature configuration remain unknown. A prior bare `mc ls cl1miniossl` / `mc ls cl2miniossl` check without the trailing slash was not a valid remote-alias check; its zero exit status is not evidence of connectivity.
+
+Before administrative discovery, confirm the expected identities/endpoints and that these aliases use designated read-only discovery identities. Any further cluster work remains read-only unless separately approved; do not create, update or delete cluster resources.
+
+### Local read-only probe
+
+To collect a report from the user's shell without elevated Codex network access, run from the repository root:
+
+```sh
+python3 tools/readonly_cluster_probe.py --confirm-designated-discovery-credentials --output .local/readonly-cluster-probe.json
+```
+
+Use the confirmation flag only if both aliases use designated read-only, non-root discovery credentials. Without it, the script checks only whether aliases are configured and skips S3 requests. The script suppresses bucket listings, never prints credential-file content or raw request errors, and writes a sanitized report under the ignored `.local/` directory. Its endpoint fingerprints compare configured origins only; they do not prove that aliases reach distinct clusters. It performs no administrative or mutating commands. Share `.local/readonly-cluster-probe.json` for review.
+
+To request only server information and topology, run the separate admin-info probe from the same local shell:
+
+```sh
+python3 tools/readonly_admin_info_probe.py --confirm-admin-info-read-only --output .local/readonly-admin-info.json
+```
+
+Use this flag only if the aliases use designated non-root discovery credentials authorized for `mc admin info`. The command is read-only, but it calls the administrative information endpoint. The script reports sanitized version/build fields, server/drive counts and deployment-ID fingerprints when present; it suppresses raw output and errors. Without the flag, it performs no admin request. Share `.local/readonly-admin-info.json` for review. Do not run this probe if its permission scope is uncertain.
+
+### Deferred Keycloak development service
+
+Keycloak/OIDC is deferred while the first IAM tests use AIStor built-in local users. No Keycloak container has been started or integrated with AIStor.
+
+Do not configure cluster OIDC as part of the built-in IAM phase. When the OIDC phase begins, use the official [Keycloak Docker getting-started guide](https://www.keycloak.org/getting-started/getting-started-docker) and [container guide](https://www.keycloak.org/server/containers), then establish a TLS endpoint reachable from the AIStor deployments.
 
 ### Required outputs
 
@@ -153,3 +190,5 @@ Do not report a cluster test as complete without its run ID and evidence locatio
 ## Revision history
 
 - 2026-12-24: Initial Codex collaboration and direct-cluster safety playbook.
+- 2026-12-25: Added current alias access status and a user-run, non-escalated read-only S3 probe.
+- 2026-12-25: Added sanitized owner-run admin-info findings, including version/build, deployment-ID fingerprints and topology counts.

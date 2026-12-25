@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Phase 0B — AWS IAM metadata snapshot and normalization prepared for independent review
+**Current milestone:** Phase 0C scenario design, starting with built-in IAM tenant isolation
 **Implementation status:** Not started
 **Target platform:** MinIO AIStor on Linux bare metal
-**Planned topology:** Two independent clusters, each intended to have 4 nodes and 4 drives per node (16 drives per cluster). The clusters are not yet configured or available; this topology is a plan, not a confirmed deployment.
+**Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 
-The project remains documentation-first. The AWS S3 operation-name matrix and IAM authorization test design are committed on the architecture baseline. The Phase 0B AWS IAM metadata snapshot and generated inventory are prepared on a separate milestone branch for independent review. Implementation and destructive automation remain gated on completion and review of the full capability inventory and scenario design.
+The project remains documentation-first. Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed on milestone branches; AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. Implementation and destructive automation remain gated on review of the capability inventory and scenario design.
 
 ## Initial objectives
 
@@ -48,9 +48,14 @@ The `architecture-baseline` branch is the active documentation workstream. It co
 |---|---|
 | Product | MinIO AIStor |
 | Deployment | Linux bare metal |
-| Planned cluster layout | 4 nodes × 4 drives per cluster |
-| Planned clusters | 2; not configured or available yet |
+| Initial cluster layout assumption | 4 nodes × 4 drives per cluster; superseded by the owner-confirmed observed counts below |
+| Cluster aliases | `cl1miniossl`, `cl2miniossl`; available in current Codex `mc` configuration |
+| Owner-confirmed cluster 1 | 9 servers, 46 drives; deployment-ID fingerprint `a3034e8f97866bc1` |
+| Owner-confirmed cluster 2 | 4 servers, 96 drives; deployment-ID fingerprint `3f9fdbeddebfd7cd` |
+| Observed server version field | `2026-09-19T17:05:25Z` on both; commit ID `cea38c7e83d1ebafea7b9b5d1be53878deaa9772` |
+| S3 access | Authenticated `ListBuckets` succeeded through both aliases on 2026-12-25 |
 | Tenancy | Logical tenants enforced through policies |
+| Identity provider | Built-in AIStor users for the current IAM test track; Keycloak OIDC deferred |
 | Tenant scale | Configurable |
 | Replication | Active-passive and active-active |
 | Execution modes | Smoke and full regression; extended qualification optional |

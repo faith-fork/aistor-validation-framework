@@ -6,9 +6,36 @@ The initial deployment uses logical tenants within a shared AIStor cluster. Tena
 
 Tenant count and per-tenant resource counts are configurable.
 
-## 2. Proposed generated topology
+## 2. Initial built-in IAM lab fixture
 
-For each run, generate a configurable set of tenants. Each tenant may have:
+The first IAM test profile uses AIStor's built-in identity manager. It does not use Keycloak/OIDC.
+
+This is a starter example, not a tenant limit. `tenant_count` is a runtime test input. Two tenants are the minimum needed to exercise cross-tenant isolation; larger runs generate the requested number. `users_per_tenant` is also configurable and may have per-tenant overrides.
+
+Example runtime inputs:
+
+```yaml
+identity_fixture:
+  provider: builtin
+  tenant_count: 2
+  users_per_tenant: 2
+  username_email_template: "tenant{tenant}user{user}@example{tenant}.com"
+```
+
+This example generates usernames/emails `tenant1user1@example1.com`, `tenant1user2@example1.com`, `tenant2user1@example2.com`, and `tenant2user2@example2.com`. For a different run, changing `tenant_count` and `users_per_tenant` changes the generated identities without code changes. Tenant names and email-domain templates should be configurable too; the email string is only an identity attribute and the fixture sends no email.
+
+Fixture rules:
+- Generate one group, policy, and resource namespace per configured tenant, plus the configured users for that tenant.
+- Create each user, group, policy, and test access key separately on each selected cluster. AIStor built-in identities are not assumed to synchronize between clusters.
+- Use run-scoped bucket or prefix names. Never use the email address as a bucket, policy, or resource-ownership identifier.
+- Create one tenant group and least-privilege policy per tenant. Group membership and policy attachment must be administrator-controlled.
+- Use tenant-scoped SigV4 credentials for ordinary S3 requests. Keep setup credentials in the admin adapter and out of data-plane assertions.
+- Keep passwords, access keys, secret keys, and session tokens outside source control and test reports.
+- This fixture is a design contract only. It does not authorize creating users or other resources on the configured clusters.
+
+## 3. Proposed generated topology
+
+For each run, generate a configurable set of tenants (minimum two when cross-tenant isolation is selected). Each tenant may have:
 - one tenant owner/admin identity (only if the chosen IDP and policy model support the intended role);
 - multiple ordinary users;
 - multiple restricted users;
@@ -18,7 +45,7 @@ For each run, generate a configurable set of tenants. Each tenant may have:
 
 Names must include a run-specific namespace and avoid collision with customer resources.
 
-## 3. Test dimensions
+## 4. Test dimensions
 
 ### Provisioning and lifecycle
 - create/delete user;
@@ -62,7 +89,7 @@ Names must include a run-specific namespace and avoid collision with customer re
 - request-rate/concurrency QoS where enabled;
 - noisy-neighbor tests as optional qualification, not routine correctness checks.
 
-## 4. Policy test matrix
+## 5. Policy test matrix
 
 For each test identity, test:
 - read-only;
@@ -79,23 +106,19 @@ For each test identity, test:
 
 Maintain a separate allowlist of action names and condition keys supported by the target AIStor version. Do not assume every AWS IAM action or condition is implemented identically.
 
-## 5. Expected security assertions
+## 6. Expected security assertions
 
 An unauthorized request must be denied and must not cause a side effect. Verify with an authorized observer that object contents, versions, tags, policies, and configuration remain unchanged.
 
 Do not treat bucket invisibility and access denial as interchangeable; test the documented response semantics and ensure no information leak.
 
-## 6. Identity-provider profiles
+## 7. Identity-provider profiles
 
-Support separate profiles for:
-- AIStor built-in identity manager;
-- LDAP/Active Directory;
-- OIDC;
-- other documented identity providers only when configured.
+The current first-pass profile is AIStor built-in identity management. Defer Keycloak/OIDC until the OIDC test phase. LDAP/Active Directory and other providers remain separate profiles.
 
-Identity-provider administration is external to the core S3 suite. The framework should consume preconfigured provider settings rather than reconfigure an enterprise IDP.
+Keep external identity-provider administration separate from the core S3 suite. Do not reconfigure an enterprise identity provider as part of routine bucket/object tests.
 
-## 7. Sources
+## 8. Sources
 
 - [AIStor Multi-Tenancy](https://docs.min.io/aistor/administration/multi-tenancy/)
 - [AIStor Identity and Access Management](https://docs.min.io/aistor/administration/iam/)

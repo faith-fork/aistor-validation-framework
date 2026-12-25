@@ -38,7 +38,23 @@ Do not infer feature availability solely from a configured endpoint. Preflight m
 - Default to safe, low-impact values.
 - Require explicit opt-in for extended qualification and high-risk operations.
 
-## 5. Example (illustrative, non-secret)
+## 5. Runtime IAM fixture inputs
+
+The built-in IAM test profile must accept tenant and user counts at run time. `tenant_count` is not a compile-time constant. `users_per_tenant` may be a default count with per-tenant overrides. Identity templates generate unique tenant and user names; username and email can use the same generated value. Two tenants are required only when the selected scenario asserts cross-tenant isolation.
+
+Illustrative test-run inputs:
+
+```yaml
+identity_fixture:
+  provider: builtin
+  tenant_count: 2
+  users_per_tenant: 2
+  username_email_template: "tenant{tenant}user{user}@example{tenant}.com"
+```
+
+The final field names and accepted template tokens are part of the versioned run-profile schema, not an implementation decision hidden in test code.
+
+## 6. Example environment profile (illustrative, non-secret)
 
 ```yaml
 environment:
@@ -50,15 +66,15 @@ environment:
       admin_credential_ref: secret://lab/cluster-a/admin
       tenant_credential_ref: secret://lab/cluster-a/tenant
       topology:
-        nodes: 4
-        drives_per_node: 4
+        servers: 9
+        drives_total: 46
     - alias: cluster-b
       s3_endpoint: https://b.example.invalid
       admin_credential_ref: secret://lab/cluster-b/admin
       tenant_credential_ref: secret://lab/cluster-b/tenant
       topology:
-        nodes: 4
-        drives_per_node: 4
+        servers: 4
+        drives_total: 96
   limits:
     max_workers: 8
     max_object_size_bytes: 1073741824

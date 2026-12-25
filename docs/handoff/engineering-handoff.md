@@ -5,8 +5,8 @@
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
 - Base branch: `architecture-baseline`
-- Milestone branch: `phase-0b-iam-authorization-metadata`
-- Current milestone: Phase 0B — AWS IAM authorization metadata snapshot and normalization
+- Current implementation branch: `phase-0b-iam-classification-correction`
+- Current milestone: Phase 0B IAM metadata corrections committed; Phase 0C scenario design and review remain open
 - Implementation status: not started
 
 ## Problem being solved
@@ -16,10 +16,11 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 ## Current architecture decisions and planning assumptions
 
 - Target edition: MinIO AIStor.
-- Planned topology: two independent clusters, each intended to be 4 nodes × 4 drives. Neither cluster is currently configured or available; identities and topology are unverified.
+- Topology: the initial 4 nodes × 4 drives per cluster assumption is superseded. The owner confirms the observed counts as expected: `cl1miniossl` has 9 servers/46 drives and `cl2miniossl` has 4 servers/96 drives. Their admin-info deployment-ID fingerprints differ; expected identities remain to be matched.
 - Tenancy: policy-enforced logical tenants.
 - Tenant count: configurable.
 - Replication: active-passive and active-active bucket replication; site replication is a separate deployment-wide track.
+- Identity provider: start with AIStor built-in local users for IAM tenant tests. Keycloak/OIDC is deferred to the OIDC phase; no AIStor identity-provider configuration has been changed.
 - Execution: smoke and full regression selectable; extended qualification optional.
 - Destructive tests: dedicated framework-owned test users, buckets, objects, and policies only.
 - Approach: documentation-first; implementation follows review of the complete capability inventory and design gates.
@@ -41,7 +42,8 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 - Added deterministic generation of normalized AWS S3 actions, resource types, condition keys, action dependencies when supplied, and operation-to-action mappings under `generated/iam/`.
 - Added automated tests for source integrity, reproducibility, operation coverage and unknown mapping handling.
 - This is AWS reference metadata only. It does not establish AIStor IAM support or behavior.
-- Read-only reconnaissance found no configured/available AIStor targets; do not attempt connectivity until cluster aliases and designated discovery credentials are supplied and reviewed.
+- On 2026-12-25, the owner ran authenticated `mc ls <alias>/` and read-only `mc admin info --json <alias>/`; both exited 0 for both aliases. The sanitized admin report recorded version field `2026-09-19T17:05:25Z` and commit ID `cea38c7e83d1ebafea7b9b5d1be53878deaa9772` on both; deployment-ID fingerprints differ. It reported 9 servers/46 drives for `cl1miniossl` and 4 servers/96 drives for `cl2miniossl`. Credential scope was attested by the operator but not independently verified. AIStor edition, expected identities and identity-provider/KMS/replication configuration remain unknown.
+- Keep the intended two-cluster, 4-node × 4-drive-per-cluster layout explicitly planned until independently verified.
 
 ## Architecture direction
 
@@ -65,16 +67,18 @@ Build a reusable framework to validate S3 API behavior and AIStor features, logi
 
 ## Immediate next tasks
 
-1. Independently review the AWS S3 authorization snapshot, provenance, generated inventory and API mapping.
-2. Qualify the generated AWS mappings against AIStor documentation/build evidence and expand scenarios for all supported API families; track unknowns without inferring unsupported behavior.
-3. Freeze the test-case schema, deterministic fixtures, environment schema and dry-run planner.
-4. Configure and verify the planned qualification clusters and designated discovery identities before any cluster connectivity.
-5. Implement the framework skeleton only after the review gates.
+1. Ensure the independent final review outcome for the AWS S3 authorization snapshot, provenance, generated inventory and API mapping is recorded; do not infer sign-off from the implementation commits.
+2. Finalize the built-in IAM runtime inputs (`tenant_count`, `users_per_tenant`, and identity templates); two tenants are the minimum isolation fixture, not a limit.
+3. Define the test resource namespace, admin setup credential, tenant-scoped S3 credentials, and cleanup contract.
+4. Add fake-adapter tests for provisioning orchestration, tenant allow/deny, group inheritance, and cleanup ownership before live cluster provisioning.
+5. Defer Keycloak/OIDC until its dedicated test phase. KMS and replication remain separate feature tracks.
+6. Qualify generated AWS mappings against AIStor documentation/build evidence and expand scenarios for supported API families; track unknowns without inferring unsupported behavior.
+7. Implement the framework skeleton after the review gates.
 
 ## Open decisions
 
 - Exact AIStor release/build and license/feature entitlements under test.
-- Built-in identity provider versus LDAP/AD/OIDC (or multiple profiles).
+- Keycloak OIDC endpoint, TLS trust and realm/client profile for AIStor integration.
 - Whether KMS is configured and which encryption modes are in use.
 - Exact S3 and administrative endpoint layout and TLS trust model.
 - Whether both clusters are dedicated qualification environments.

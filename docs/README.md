@@ -39,6 +39,7 @@ This directory is the project’s design authority during the documentation-firs
 - [Upgrade and regression process](operations/upgrade-regression.md)
 - [Roadmap](roadmap/phase-plan.md)
 - [Engineering handoff](handoff/engineering-handoff.md)
+- [Hostile independent review brief for built-in IAM foundation](reviews/phase-0c-builtin-iam-hostile-review.md)
 
 ## Tooling
 - [IAM inventory generator](../tools/generate_iam_inventory.py)
