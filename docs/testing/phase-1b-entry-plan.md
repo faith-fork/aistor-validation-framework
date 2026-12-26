@@ -25,7 +25,7 @@ If a bucket create reaches the server but the reply is lost, the framework must 
 
 ### Probe, on one cluster, with one or two empty `avf-` buckets
 
-First show that the credential works from the runner host and is denied from another host. Stop if it is not denied.
+First repeat the [credential checks](../operations/runner-credential.md#check-it). Stop if any result differs.
 
 1. Create a bucket with a tag, then read the tag back. An accepted request whose tag is missing means "ignored".
 2. Create the same bucket again with the same credential. If AIStor returns success instead of a conflict, a success reply does **not** prove that this run created the bucket.

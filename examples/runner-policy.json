@@ -11,36 +11,37 @@
         "s3:ListBucket",
         "s3:PutBucketTagging"
       ],
-      "Resource": ["arn:aws:s3:::avf-*"]
+      "Resource": [
+        "arn:aws:s3:::avf-*"
+      ]
     },
     {
       "Sid": "TestObjectsOnly",
       "Effect": "Allow",
-      "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
-      "Resource": ["arn:aws:s3:::avf-*/avf-*"]
+      "Action": [
+        "s3:DeleteObject",
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::avf-*/avf-*"
+      ]
     },
     {
       "Sid": "ReadDeploymentId",
       "Effect": "Allow",
-      "Action": ["admin:ServerInfo"]
+      "Action": [
+        "admin:ServerInfo"
+      ]
     },
     {
       "Sid": "NoExtraAccessKeys",
       "Effect": "Deny",
-      "Action": ["admin:CreateServiceAccount", "admin:CreateUser", "admin:UpdateServiceAccount"]
-    },
-    {
-      "Sid": "S3OnlyFromTheRunner",
-      "Effect": "Deny",
-      "Action": ["s3:*"],
-      "Resource": ["arn:aws:s3:::*"],
-      "Condition": {"NotIpAddress": {"aws:SourceIp": ["192.0.2.10/32"]}}
-    },
-    {
-      "Sid": "AdminOnlyFromTheRunner",
-      "Effect": "Deny",
-      "Action": ["admin:*"],
-      "Condition": {"NotIpAddress": {"aws:SourceIp": ["192.0.2.10/32"]}}
+      "Action": [
+        "admin:CreateServiceAccount",
+        "admin:CreateUser",
+        "admin:UpdateServiceAccount"
+      ]
     }
   ]
 }

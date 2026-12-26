@@ -80,7 +80,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
-- **Before a real run, code must still be written for:** the endpoint in the profile, resolving credentials, checking the cluster's identity, and refusing writes without a valid [restriction record](../design/execution-and-dependencies.md#one-runner-host-per-cluster).
+- **Before a real run, code must still be written for:** the endpoint in the profile, resolving credentials and checking the cluster's identity.
 - **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
 - **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. Recognized shapes also have gaps, such as nested JSON lists, percent-encoded or `&quot;` JSON, and quoted command-line values with spaces. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.

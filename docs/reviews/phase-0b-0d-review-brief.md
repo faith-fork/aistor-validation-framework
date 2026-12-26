@@ -89,6 +89,7 @@ For each part:
 | 0D | Separate Claude agent (recommendation only) | `d078ed0` | REQUEST CHANGES | 2026-12-26 |
 | 0D | Separate Claude agent (recommendation only) | `1546210` | APPROVE | 2026-12-26 |
 | 0D | Project owner | `2aadf25` | APPROVE | 2026-12-26 |
+| 0D | Project owner | Change after approval | Cluster-side address rule and its record [removed](../design/execution-and-dependencies.md#one-runner-host-per-cluster) | 2026-12-26 |
 
 ## Findings and resolution
 
@@ -113,7 +114,7 @@ All seven Phase 0B claims held. For Phase 0D, claims 3, 6 and 7 held, claims 1, 
 |---|---|---|
 | Medium | Retention attributed to an unconfirmed owner decision | The owner did set the one-week maximum on 2026-12-26. The exceptions were the author's; the owner confirmed them later the same day. The "standing approval" wording is removed |
 | Medium | No schemas for the separate evidence, registry and run-state files | Schemas added. Tests check each file every time it is written |
-| Medium | Competing hosts are not prevented | Added a [cluster-side restriction](../design/execution-and-dependencies.md#one-runner-host-per-cluster) that must be proven before the first write. It is a gate, not yet set up or tested |
+| Medium | Competing hosts are not prevented | Added a [cluster-side restriction](../design/execution-and-dependencies.md#one-runner-host-per-cluster) that must be proven before the first write. The owner later removed it |
 
 Points the re-reviewer should challenge:
 
@@ -122,6 +123,6 @@ Points the re-reviewer should challenge:
 - The owner confirmed the one-runner rule, the 60-minute limit and the retention exceptions on 2026-12-26.
 - Report version 2, the manifest, `run_status`, the runner lock and terminal redaction are now implemented against the fake, on `phase-1b-safety-foundations`. That code needs its own review.
 - `tests/schema_check.py` is a small checker written for this project, because the framework used only the standard library at the time. It covers only the keywords these schemas use, and refuses others.
-- High-risk confirmations and the cluster-side restriction are requirements, not working code.
+- High-risk confirmations are a requirement, not working code.
 
 **What to re-review:** `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` to the head of `phase-1b-safety-foundations`. Record the exact commit in the decision.

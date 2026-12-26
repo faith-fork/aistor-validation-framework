@@ -340,16 +340,12 @@ class OperatorRecordTests(unittest.TestCase):
     """L-9: the records an operator writes have an exact, checkable form."""
 
     def test_examples_match_and_mistakes_do_not(self):
-        for name in ("runner-restriction", "high-risk-confirmation"):
-            schema = read_json(ROOT / f"schemas/{name}-v1.schema.json")
-            example = read_json(ROOT / f"examples/{name}.json")
-            self.assertEqual(errors(example, schema), [], name)
-            for field in example:
-                self.assertTrue(errors({k: v for k, v in example.items() if k != field}, schema), field)
-            self.assertTrue(errors({**example, "extra": 1}, schema))
-        denied = read_json(ROOT / "examples/runner-restriction.json")
-        denied["denied_request"]["http_status"] = 200  # the other host was not denied
-        self.assertTrue(errors(denied, read_json(ROOT / "schemas/runner-restriction-v1.schema.json")))
+        schema = read_json(ROOT / "schemas/high-risk-confirmation-v1.schema.json")
+        example = read_json(ROOT / "examples/high-risk-confirmation.json")
+        self.assertEqual(errors(example, schema), [])
+        for field in example:
+            self.assertTrue(errors({k: v for k, v in example.items() if k != field}, schema), field)
+        self.assertTrue(errors({**example, "extra": 1}, schema))
 
 
 if __name__ == "__main__":
