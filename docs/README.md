@@ -44,6 +44,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 ## Test strategies
 - [Qualification plan: stages and release gate](testing/qualification-plan.md)
 - [Phase 1B entry plan](testing/phase-1b-entry-plan.md)
+- [Core S3 plan (draft)](testing/core-s3-plan.md)
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,39 @@ SCENARIO_FACTS = {
         "operations": ["CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"],
     },
 }
+
+_HEAD_BUCKET = "aws s3api head-bucket --bucket {bucket}"
+_HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
+COMMANDS = {
+    "CreateBucket": ("aws s3api create-bucket --bucket {bucket}",),
+    "PutBucketTagging": ("aws s3api put-bucket-tagging --bucket {bucket} --tagging 'TagSet=[{{Key=avf-ownership-marker,Value=MARKER}}]'",),
+    "InspectBucket": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}"),
+    "DeleteBucket": ("aws s3api delete-bucket --bucket {bucket}",),
+    "PutObject": ("aws s3api put-object --bucket {bucket} --key {key} --body FILE --metadata test-run-id=RUN,avf-ownership-marker=MARKER",),
+    "GetObject": ("aws s3api get-object --bucket {bucket} --key {key} FILE",),
+    "HeadObject": (_HEAD_OBJECT,),
+    "InspectObject": (_HEAD_OBJECT,),
+    "DeleteObject": ("aws s3api delete-object --bucket {bucket} --key {key}",),
+}
+CHECKS = {
+    "get_object_payload_matches": "The content read back is the content that was stored (SHA-256)",
+    "head_content_length_matches": "The reported size is right",
+    "head_metadata_matches": "The metadata was kept",
+    "head_ownership_marker_matches": "The ownership marker was kept",
+    "delete_object_removed_payload": "The object is gone after the delete",
+    "tag_set_after_create_is_stored": "The bucket tag was stored",
+    "repeated_create_conflicts": "Creating the same bucket again is refused",
+    "delete_bucket_removed_it": "The bucket is gone after the delete",
+}
+STYLE = (
+    "body{font-family:sans-serif;margin:2rem;color:#1a1a1a;background:#fff;line-height:1.45}"
+    "table{border-collapse:collapse;margin-bottom:1.5rem;font-size:.9rem}"
+    "th,td{border:1px solid #767676;padding:.3rem .6rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}"
+    "th{background:#eee}code{white-space:pre-wrap}small{font-weight:normal}"
+    "tr.check{background:#e8f5e9}tr.error{background:#fff4d6}tr.bad{background:#fde0de}"
+    "strong.ok{color:#0b6623}strong.bad{color:#a30000}strong.unsure{color:#7a4b00}"
+    ".notice{border:3px solid #a30000;padding:1rem;font-weight:bold}"
+)
 
 
 def is_clean_pass(run: dict[str, Any]) -> bool:
@@ -186,32 +220,113 @@ def _fields_table(record: dict[str, Any]) -> str:
     return _table(("Field", "Value"), rows)
 
 
+def _command(record: dict[str, Any]) -> str:
+    """AWS CLI commands for the same request, so that a reader can recognize and repeat it."""
+    templates = COMMANDS.get(record.get("operation"))
+    if not templates:
+        return ""
+    bucket, _, key = str(record.get("resource_reference", "")).partition("/")
+    return "\n".join(t.format(bucket=shlex.quote(bucket), key=shlex.quote(key)) for t in templates)
+
+
+def _steps(evidence: list[dict[str, Any]]) -> str:
+    """Requests and checks in the order they happened."""
+    rows, waiting, number = [], None, 0
+
+    def row(kind: str, record: dict[str, Any], what: str, answer: str) -> None:
+        nonlocal number
+        number += 1
+        cells = [str(number), str(record.get("timestamp_utc", ""))[11:23], what, record.get("resource_reference", ""), answer,
+                 record.get("elapsed_ms", ""), record.get("request_id", "")]
+        body = "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells)
+        command = _command(record)
+        if command:
+            body += f"<td><code>{html.escape(command)}</code></td>"
+        else:
+            body += "<td></td>"
+        rows.append(f'<tr class="{kind}">{body}</tr>')
+
+    for record in evidence:
+        operation, status = record.get("operation", "unknown"), record.get("status", "unknown")
+        if waiting and (operation, record.get("resource_reference")) != (
+            waiting.get("operation"), waiting.get("resource_reference")
+        ):
+            row("bad", waiting, waiting.get("operation"), "no result recorded")
+            waiting = None
+        if status == "STARTED":
+            waiting = record
+            continue
+        waiting = None
+        if "assertion" in record:
+            passed = record["assertion"]["passed"] is True
+            what = f"Check: {_plain(record['assertion']['name'])}"
+            row("check" if passed else "bad", record, what, "passed" if passed else "FAILED")
+            continue
+        failed = status == "ERROR"
+        answer = " ".join(str(record[k]) for k in ("http_status", "error_code", "error_type") if record.get(k) is not None)
+        row("error" if failed else "ok", record, operation, answer or str(status).lower())
+    if waiting:
+        row("bad", waiting, waiting.get("operation"), "no result recorded")
+    head = "".join(
+        f"<th>{h}</th>" for h in ("#", "Time (UTC)", "Request or check", "Bucket / object", "Answer", "ms", "Request ID",
+                                  "Same request with the AWS CLI")
+    )
+    return f"<table><tr>{head}</tr>{''.join(rows)}</table>"
+
+
+def _plain(name: str) -> str:
+    return CHECKS.get(name, str(name).replace("_", " "))
+
+
+def _outcome(value: str | None) -> str:
+    kind = {"PASS": "ok", "SUCCEEDED": "ok", "NOT_REQUIRED": "ok", "FAIL": "bad", "FAILED": "bad", "ERROR": "bad"}
+    return f'<strong class="{kind.get(value, "unsure")}">{html.escape(str(value))}</strong>'
+
+
 def render_html(report: dict[str, Any]) -> str:
-    parts = [
-        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>',
-        "Simulated validation run" if report["notice"] else "Validation run",
-        "</title><style>body{font-family:sans-serif;margin:2rem}table{border-collapse:collapse;margin-bottom:1.5rem}"
-        "th,td{border:1px solid #767676;padding:.3rem .6rem;text-align:left}"
-        ".notice{border:3px solid #a30000;padding:1rem;font-weight:bold}</style></head><body>",
-    ]
+    title = "Simulated validation run" if report["notice"] else "Validation run"
+    parts = [f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>{title}</title><style>{STYLE}</style></head><body>']
     if report["notice"]:
         parts.append(f'<p class="notice">{html.escape(report["notice"])}</p>')
     parts.append("<h1>Validation run</h1>")
     parts.append(f"<p>Clean pass: <strong>{'yes' if report['clean_pass'] else 'NO'}</strong></p>")
-    parts.append(_fields_table(report["run"]))
     for cluster in report["clusters"]:
-        parts.append(f"<h2>Cluster {html.escape(str(cluster['alias']))}</h2>")
-        parts.append(_fields_table(cluster))
+        parts.append(
+            f"<p>Cluster <strong>{html.escape(str(cluster['alias']))}</strong>, AIStor release "
+            f"<strong>{html.escape(str(cluster.get('aistor_version') or 'unknown'))}</strong></p>"
+        )
     for scenario in report["scenarios"]:
-        parts.append(f"<h2>Scenario {html.escape(str(scenario['scenario_id']))}</h2>")
-        parts.append(_fields_table(scenario))
-        parts.append("<h3>Assertions</h3>")
+        parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
+        parts.append(
+            f"<p>Test: {_outcome(scenario.get('observed_test_outcome'))} ({html.escape(_plain(str(scenario.get('reason'))))}). "
+            f"Cleanup: {_outcome(scenario.get('cleanup_outcome'))}.</p>"
+        )
+        parts.append("<h3>What was checked</h3>")
         parts.append(
             _table(
-                ("Assertion", "Passed", "Expected", "Observed"),
-                [(a["name"], a["passed"], a["expected"], a["observed"]) for a in scenario["assertions"]],
+                ("Check", "Result", "Expected", "Observed", "Name"),
+                [
+                    (_plain(a["name"]), "passed" if a["passed"] is True else "FAILED", a["expected"], a["observed"], a["name"])
+                    for a in scenario["assertions"]
+                ],
             )
+            if scenario["assertions"]
+            else "<p>No check was reached.</p>"
         )
+    parts.append("<h2>What was done, in order</h2>")
+    parts.append(
+        "<p>The framework sends these requests with boto3, not with the AWS CLI. The commands show the same operation "
+        "and need your own <code>--endpoint-url</code> and credential. An error can be the expected answer: the "
+        "checks decide. The run's check of the cluster's identity is not listed.</p>"
+    )
+    parts.append(_steps(report.get("evidence", [])))
+    parts.append("<h2>Access used</h2>")
+    parts.append(
+        "<p>These are the permissions the test needs. The policy that was in force on the cluster is not read or recorded.</p>"
+    )
+    for scenario in report["scenarios"]:
+        items = "".join(f"<li><code>{html.escape(str(p))}</code></li>" for p in scenario.get("required_permissions", []))
+        parts.append(f"<ul>{items}</ul>")
     parts.append("<h2>Registered resources</h2>")
     parts.append(
         _table(
@@ -219,5 +334,10 @@ def render_html(report: dict[str, Any]) -> str:
             [(r["resource_type"], r["name"], r["state"]) for r in report["resource_registry"]],
         )
     )
-    parts.append("</body></html>\n")
+    parts.append("<details><summary>All recorded fields</summary>")
+    parts.append("<h3>Run</h3>" + _fields_table(report["run"]))
+    for name in ("clusters", "scenarios"):
+        for record in report[name]:
+            parts.append(f"<h3>{name[:-1].capitalize()}</h3>" + _fields_table(record))
+    parts.append("</details></body></html>\n")
     return "".join(parts)

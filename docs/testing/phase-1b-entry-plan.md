@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). `S3-OBJ-CRUD-001` then passed on its second run ([result](#result-of-the-second-object-run)). Closing the phase needs the owner's decision ([exit criteria](#exit-criteria)). This document does not authorize a run.
+**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). `S3-OBJ-CRUD-001` then passed on its second run ([result](#result-of-the-second-object-run)). The owner closed the phase the same day ([exit criteria](#exit-criteria)). This document does not authorize a run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -129,4 +129,4 @@ Out: the second cluster, IAM provisioning, KMS, Keycloak, replication, Object Lo
 | The dropped-reply case ends in an honest `UNKNOWN`, shown locally | Met: `tests/test_fake_execution.py`, `tests/test_s3_engine.py` |
 | No bucket from the run remains, or each one is listed | Met: the one left bucket was listed and deleted by hand |
 | The ownership decision is recorded as an ADR and independently reviewed | Met: [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md), accepted |
-| The owner closes the phase | **Open.** The fixes for the [fourth review](../reviews/phase-1b-safety-self-review.md#added-after-the-approval) were checked only by their author |
+| The owner closes the phase | **Closed on 2026-12-26 at `df775fc`,** on one condition: the fixes for the [fourth review](../reviews/phase-1b-safety-self-review.md#added-after-the-approval) (`00323bc`), so far checked only by their author, are independently reviewed before the next test on a cluster |

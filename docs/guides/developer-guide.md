@@ -81,6 +81,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The engine contains its scenarios.** There are two kinds. Extract a scenario interface when adding a third.
 - **The probe requirement is not tamper-proof** either: someone who can write to the output directory can fake a passing probe run.
 - **The AIStor release is read once,** at the start of a run. A change during the run is not noticed.
+- **The report does not show the policy in force,** only the permissions a scenario needs. It also omits the read-only identity and credential checks at the start of a run.
 - **Bucket quotas.** A refusal because of a quota is reported as `FAIL / product_error`. AIStor's error code for it is not confirmed.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.

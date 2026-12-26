@@ -32,7 +32,7 @@ The run ID is printed to stderr when generated. Use `--run-id` to choose one; ID
 
 | File | Content |
 |---|---|
-| `run.json`, `report.html` | The result; both come from the same data |
+| `run.json`, `report.html` | The result; both come from the same data. Open `report.html` in a browser to see each check and each request in order |
 | `evidence.json` | Each request and assertion, sanitized |
 | `registry.json` | Every resource the run may own, and its state |
 | `run-state.json` | Progress, used for recovery |

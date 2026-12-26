@@ -717,6 +717,33 @@ class ReportTests(TemporaryDirectoryTestCase):
                      "Clean pass: <strong>NO</strong>", "delete_object_removed_payload"):
             self.assertIn(text, page)
 
+    def test_html_lists_requests_and_checks_in_order(self):
+        engine = new_engine(self.dir, fake(fail_before={"DeleteBucket"}))
+        engine.run()
+        page = (engine.output_dir / "report.html").read_text(encoding="utf-8")
+        steps = page[page.index("What was done, in order"):page.index("Access used")]
+        positions = [steps.index(text) for text in (
+            "<td>CreateBucket</td>", "aws s3api create-bucket", "<td>PutObject</td>", "<td>GetObject</td>",
+            "Check: The content read back", "<td>DeleteObject</td>", "Check: The object is gone", "<td>DeleteBucket</td>",
+        )]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('<tr class="error">', steps)  # the failed bucket delete
+        self.assertIn("<code>s3:PutObject</code>", page)
+
+    def test_html_shows_a_request_without_a_result_and_a_failed_check(self):
+        report = read_json(self.finished_run() / "run.json")
+        report["evidence"] = [e for e in report["evidence"] if (e["operation"], e["status"]) != ("PutObject", "SUCCESS")]
+        check = next(e for e in report["evidence"] if e["operation"] == "Assertion")
+        check["assertion"]["passed"] = False
+        page = render_html(report)
+        self.assertEqual(page.count("<td>no result recorded</td>"), 1)
+        self.assertEqual(page.count("<td>FAILED</td>"), 1)
+
+    def finished_run(self):
+        engine = new_engine(self.dir)
+        engine.run()
+        return engine.output_dir
+
     def test_every_run_file_is_tagged_as_fake(self):
         engine = new_engine(self.dir)
         engine.run()
@@ -733,6 +760,13 @@ class ReportTests(TemporaryDirectoryTestCase):
             "scenarios": [{"scenario_id": attack, "cleanup_errors": [attack],
                            "assertions": [{"name": attack, "passed": False, "expected": attack, "observed": attack}]}],
             "resource_registry": [{"resource_type": attack, "name": attack, "state": attack}],
+            "evidence": [
+                {"operation": "GetObject", "resource_reference": f"{attack}/{attack}", "status": "ERROR",
+                 "error_code": attack, "request_id": attack, "elapsed_ms": attack, "timestamp_utc": attack * 3},
+                {"operation": attack, "resource_reference": attack, "status": "STARTED"},
+                {"operation": attack, "resource_reference": attack, "status": attack},
+                {"operation": "Assertion", "status": "FAILED", "assertion": {"name": attack, "passed": False}},
+            ],
         })
         self.assertNotIn("<script", page)
 

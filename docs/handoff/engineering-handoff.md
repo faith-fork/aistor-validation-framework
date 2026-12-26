@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval. A separate Claude agent has reviewed it up to `d9e6453`, and the findings are corrected; the owner has not approved it as a whole. On 2026-12-26 the owner authorized two probe runs and two object runs on `cl1miniossl`; the second of each passed ([results](../testing/phase-1b-entry-plan.md#result-of-the-second-run)).
+- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval. A separate Claude agent has reviewed it up to `d9e6453`, and the findings are corrected; the owner then closed Phase 1B on condition of a review of the later changes. On 2026-12-26 the owner authorized two probe runs and two object runs on `cl1miniossl`; the second of each passed ([results](../testing/phase-1b-entry-plan.md#result-of-the-second-run)).
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
@@ -69,9 +69,9 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 ## Immediate implementation order
 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
-2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted. Decide on the changes made after `2aadf25` and on closing Phase 1B. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
+2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted, and the owner closed Phase 1B at `df775fc`. **Before the next cluster run,** `00323bc` and later changes need an independent review. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
-4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
+4. Next is the [core S3 plan](../testing/core-s3-plan.md), a draft for the owner. Keep the Keycloak layout open.
 5. Do not run anything on a cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions

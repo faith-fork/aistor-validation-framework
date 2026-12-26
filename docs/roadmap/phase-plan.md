@@ -19,7 +19,7 @@ Each phase has explicit acceptance criteria and a review gate. Repository and fa
 
 Phase gates require review of acceptance criteria, negative tests, and explicit exclusions. No live-cluster mutation is implied by a design or fake-adapter milestone.
 
-Phases 2–4 follow the stage order in the [qualification plan](../testing/qualification-plan.md): KMS after the unencrypted tests, Keycloak after built-in users, and site replication last. Phase 1B follows its [entry plan](../testing/phase-1b-entry-plan.md) and stays narrow. The [AWS parity field](../decisions/ADR-0005-aws-parity-model.md) follows once real results exist.
+Phases 2–4 follow the stage order in the [qualification plan](../testing/qualification-plan.md): KMS after the unencrypted tests, Keycloak after built-in users, and site replication last. Phase 1B followed its [entry plan](../testing/phase-1b-entry-plan.md); the owner closed it on 2026-12-26. The [core S3 plan](../testing/core-s3-plan.md) proposes what comes next. The [AWS parity field](../decisions/ADR-0005-aws-parity-model.md) follows once real results exist.
 
 ## Phase 0B status
 
