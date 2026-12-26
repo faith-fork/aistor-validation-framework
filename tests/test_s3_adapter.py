@@ -111,6 +111,13 @@ class OperationTests(AdapterTestCase):
             lambda: adapter.put_object_tags("other", KEY, {}),
             lambda: adapter.delete_object_tags(BUCKET, "other"),
             lambda: adapter.delete_object_tags("other", KEY),
+            *(call for bucket, key in ((BUCKET, "other"), ("other", KEY)) for call in (
+                lambda bucket=bucket, key=key: adapter.create_upload(bucket, key, {}),
+                lambda bucket=bucket, key=key: adapter.upload_part(bucket, key, "id", 1, b""),
+                lambda bucket=bucket, key=key: adapter.complete_upload(bucket, key, "id", []),
+                lambda bucket=bucket, key=key: adapter.abort_upload(bucket, key, "id"),
+            )),
+            lambda: adapter.upload_part(BUCKET, KEY, "id", 1, b"x" * (adapter.max_object_size_bytes + 1)),
         ):
             with self.assertRaises(AdapterError) as caught:
                 call()
@@ -124,6 +131,24 @@ class OperationTests(AdapterTestCase):
             self.fails(BucketVersioned, self.adapter.delete_object_tags, BUCKET, KEY, applied=True)
         with patch.object(self.adapter, "_send", return_value={}):
             self.fails(UnexpectedAnswer, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+
+    def test_upload_answers_that_prove_nothing(self):
+        adapter = self.adapter
+        with patch.object(adapter, "_send", return_value={}):
+            self.fails(UnexpectedAnswer, adapter.create_upload, BUCKET, KEY, {}, applied=True)
+            self.fails(UnexpectedAnswer, adapter.upload_part, BUCKET, KEY, "id", 1, b"x", applied=True)
+            self.fails(UnexpectedAnswer, adapter.complete_upload, BUCKET, KEY, "id", [], applied=True)
+        with patch.object(adapter, "_send", return_value={"ETag": "x", "VersionId": "v"}):
+            self.fails(BucketVersioned, adapter.complete_upload, BUCKET, KEY, "id", [], applied=True)
+        for answer in ({"IsTruncated": True}, {"Uploads": [{}]}, {"Parts": [{}]}):
+            with patch.object(adapter, "_send", return_value=answer):
+                if "Parts" not in answer:
+                    self.fails(UnexpectedAnswer, adapter.list_uploads, BUCKET, KEY)
+                if "Uploads" not in answer:
+                    self.fails(UnexpectedAnswer, adapter.list_parts, BUCKET, KEY, "id")
+        uploads = {"Uploads": [{"Key": KEY, "UploadId": "ours"}, {"Key": KEY + "x", "UploadId": "other"}]}
+        with patch.object(adapter, "_send", return_value=uploads):
+            self.assertEqual(adapter.list_uploads(BUCKET, KEY), ["ours"])
 
     def test_error_inside_a_successful_copy_answer(self):
         def answer(code):

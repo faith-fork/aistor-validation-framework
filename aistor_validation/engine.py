@@ -21,7 +21,7 @@ from .errors import AdapterError, AssertionMismatch, BucketVersioned, ResourceAl
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
-from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
+from .registry import CLEANUP_ACTIONS, OwnershipViolation, ResourceRegistry, new_ownership_marker
 from .reporting import build_report, is_clean_pass, write_reports
 from .runner import REAL_TARGET, SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
 from .scenarios import PROBE_ID, SCENARIO_ID, SCENARIOS
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.7"
+CATALOGUE_REVISION = "2026-12-26.8"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -400,9 +400,7 @@ class RunEngine:
         self._record_policy("bucket", name, "GetBucketPolicy", lambda: self.adapter.read_bucket_policy(name))
         return resource_id
 
-    def _change(self, resource_type: str, name: str, operation: str, action: Callable[[], Any]) -> None:
-        """Change something this run has created. Its marker must survive, or cleanup will not touch it."""
-        self._checkpoint()
+    def _confirmed(self, resource_type: str, name: str) -> str:
         record = self.registry.assert_owned(
             cluster_alias=self.cluster["alias"],
             cluster_identity=self.adapter.cluster_identity,
@@ -411,10 +409,25 @@ class RunEngine:
         )
         if record["state"] != "CREATE_CONFIRMED":
             raise OwnershipViolation("only a confirmed resource of this run may be changed")
+        return record["resource_id"]
+
+    def _change(
+        self, resource_type: str, name: str, operation: str, action: Callable[[], Any], **fields: Any
+    ) -> Any:
+        """Change something this run has created. Its marker must survive, or cleanup will not touch it."""
+        self._checkpoint()
+        resource_id = self._confirmed(resource_type, name)
         # Without an answer it may still take effect, even after our delete. See _deleted.
-        self.registry.set_state(record["resource_id"], "CREATE_CONFIRMED", unanswered_change_utc=utc_now())
-        self._call(operation, name, action, mutation=True)
-        self.registry.set_state(record["resource_id"], "CREATE_CONFIRMED", unanswered_change_utc=None)
+        self.registry.set_state(resource_id, "CREATE_CONFIRMED", unanswered_change_utc=utc_now())
+        response = self._call(operation, name, action, mutation=True, **fields)
+        self.registry.set_state(resource_id, "CREATE_CONFIRMED", unanswered_change_utc=None)
+        return response
+
+    def _complete_upload(self, name: str, action: Callable[[], Any]) -> None:
+        """Turn an upload into an object. This ends the upload, so its absence afterwards is expected."""
+        self._checkpoint()
+        self.registry.set_state(self._confirmed("upload", name), "DELETE_INTENT")
+        self._create("object", name, "CompleteMultipartUpload", action)
 
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
@@ -533,7 +546,7 @@ class RunEngine:
         if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
         self.registry.set_state(record["resource_id"], "DELETE_INTENT")
-        operation = "DeleteBucket" if resource_type == "bucket" else "DeleteObject"
+        operation = CLEANUP_ACTIONS[resource_type].removeprefix("s3:")
         try:
             self._call(operation, name, action, mutation=True, **fields)
         except BucketVersioned:  # only hidden: a later "not found" must not count as deleted
@@ -647,8 +660,7 @@ class RunEngine:
         return (datetime.now(timezone.utc) - then).total_seconds()
 
     def _inspect(self, resource_type: str, name: str) -> dict[str, Any]:
-        operation = "InspectBucket" if resource_type == "bucket" else "InspectObject"
-        return self._call(operation, name, lambda: self.adapter.inspect_resource(resource_type, name))
+        return self._call(f"Inspect{resource_type.capitalize()}", name, lambda: self.adapter.inspect_resource(resource_type, name))
 
     def _presence(self, resource_type: str, name: str) -> str:
         return "present" if self._inspect(resource_type, name)["exists"] else "absent"

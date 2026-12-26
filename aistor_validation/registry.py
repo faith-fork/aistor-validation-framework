@@ -12,7 +12,8 @@ from .atomicio import atomic_write_json, content_sha256
 from .evidence import sanitize
 
 
-CLEANUP_ACTIONS = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject"}
+# An "upload" is an unfinished multipart upload. It takes space but no object listing shows it.
+CLEANUP_ACTIONS = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload"}
 RECORD_FIELDS = {
     "resource_id",
     "run_id",
@@ -181,7 +182,7 @@ class ResourceRegistry:
             raise OwnershipViolation("resource registry record is invalid")
         bucket, separator, key = record["name"].partition("/")
         in_scope = bucket.startswith(self.prefix) and (
-            key.startswith(self.prefix) if record["resource_type"] == "object" else not separator
+            key.startswith(self.prefix) if record["resource_type"] != "bucket" else not separator
         )
         if not in_scope:
             raise OwnershipViolation("resource name is outside this run's scope")

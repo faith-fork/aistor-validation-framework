@@ -30,6 +30,7 @@ RUN_REASONS = {
     "ABORTED": "preflight_refused",
 }
 _HEAD_BUCKET = "aws s3api head-bucket --bucket {bucket}"
+_LIST_UPLOADS = "aws s3api list-multipart-uploads --bucket {bucket} --prefix {key}"
 _HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
 COMMANDS = {
     "CreateBucket": ("aws s3api create-bucket --bucket {bucket}",),
@@ -44,6 +45,15 @@ COMMANDS = {
     "ListObjectsV2": ("aws s3api list-objects-v2 --bucket {bucket}",),
     "ListObjects": ("aws s3api list-objects --bucket {bucket}",),
     "GetBucketPolicy": ("aws s3api get-bucket-policy --bucket {bucket}",),
+    "CreateMultipartUpload": ("aws s3api create-multipart-upload --bucket {bucket} --key {key}",),
+    "UploadPart": ("aws s3api upload-part --bucket {bucket} --key {key} --upload-id ID --part-number N --body FILE",),
+    "CompleteMultipartUpload": (
+        "aws s3api complete-multipart-upload --bucket {bucket} --key {key} --upload-id ID --multipart-upload file://PARTS.json",
+    ),
+    "AbortMultipartUpload": ("aws s3api abort-multipart-upload --bucket {bucket} --key {key} --upload-id ID",),
+    "ListParts": ("aws s3api list-parts --bucket {bucket} --key {key} --upload-id ID",),
+    "ListMultipartUploads": (_LIST_UPLOADS,),
+    "InspectUpload": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}", _LIST_UPLOADS),
     "GetObject": ("aws s3api get-object --bucket {bucket} --key {key} FILE",),
     "HeadObject": (_HEAD_OBJECT,),
     "InspectObject": (_HEAD_OBJECT,),

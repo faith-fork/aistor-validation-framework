@@ -58,7 +58,7 @@ BUSY_CODES = {
     "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
 }
 BUSY_STATUSES = {408, 429, 502, 503, 504}
-SUCCESS_STATUS = {"delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
+SUCCESS_STATUS = {"abort_multipart_upload": {204}, "delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
 OBJECT_OPERATIONS = {
     "copy_object", "delete_object", "delete_object_tagging", "get_object", "get_object_tagging", "head_object",
     "put_object", "put_object_tagging",
@@ -355,6 +355,60 @@ class S3Adapter:
         return {"keys": keys, "prefixes": prefixes, "truncated": answer.get("IsTruncated") is True, "next": following,
                 "count": answer.get("KeyCount")}
 
+    # Upload IDs stay out of the evidence: whoever knows one and may write can add to the upload.
+
+    def create_upload(self, bucket: str, key: str, metadata: dict[str, str]) -> str:
+        _owned(bucket, key)
+        upload_id = self._send("create_multipart_upload", Bucket=bucket, Key=key, Metadata=metadata).get("UploadId")
+        if not upload_id:
+            raise UnexpectedAnswer("the upload was started without an ID")
+        return upload_id
+
+    def upload_part(self, bucket: str, key: str, upload_id: str, number: int, body: bytes) -> dict[str, Any]:
+        """Returns what completing the upload needs to know about this part."""
+        _owned(bucket, key)
+        if len(body) > self.max_object_size_bytes:
+            raise RequestNotSent("the part is larger than the configured limit")
+        answer = self._send("upload_part", Bucket=bucket, Key=key, UploadId=upload_id, PartNumber=number, Body=body)
+        if not answer.get("ETag"):
+            raise UnexpectedAnswer("the part was not confirmed with an ETag")
+        return {"PartNumber": number, "ETag": answer["ETag"]}
+
+    def complete_upload(self, bucket: str, key: str, upload_id: str, parts: list[dict[str, Any]]) -> None:
+        _owned(bucket, key)
+        answer = self._send(
+            "complete_multipart_upload", Bucket=bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts}
+        )
+        if not answer.get("ETag"):
+            raise UnexpectedAnswer("the completion was not confirmed with an ETag")
+        _refuse_versions(answer)
+
+    def abort_upload(self, bucket: str, key: str, upload_id: str) -> None:
+        _owned(bucket, key)
+        self._send("abort_multipart_upload", Bucket=bucket, Key=key, UploadId=upload_id)
+
+    def list_parts(self, bucket: str, key: str, upload_id: str) -> list[tuple[int, int]]:
+        """Number and size of each part."""
+        answer = self._send("list_parts", Bucket=bucket, Key=key, UploadId=upload_id)
+        try:
+            parts = [(part["PartNumber"], part["Size"]) for part in answer.get("Parts", [])]
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the parts could not be understood") from None
+        if answer.get("IsTruncated"):
+            raise UnexpectedAnswer("there are more parts than this run uploaded")
+        return parts
+
+    def list_uploads(self, bucket: str, key: str) -> list[str]:
+        """IDs of the unfinished uploads for exactly this key. An incomplete list must never look like "none"."""
+        answer = self._send("list_multipart_uploads", Bucket=bucket, Prefix=key)
+        try:
+            uploads = [upload["UploadId"] for upload in answer.get("Uploads", []) if upload["Key"] == key]
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the uploads could not be understood") from None
+        if answer.get("IsTruncated"):
+            raise UnexpectedAnswer("the list of uploads is not complete")
+        return uploads
+
     def read_bucket_policy(self, bucket: str) -> dict[str, Any] | None:
         try:
             text = self._send("get_bucket_policy", Bucket=bucket).get("Policy")
@@ -393,6 +447,13 @@ class S3Adapter:
             except ResourceNotFound:
                 return absent
             marker = self._bucket_marker(name)
+        elif resource_type == "upload":
+            # An upload cannot show a marker. It is ours if it is for our key in a bucket with our marker.
+            bucket, _, key = name.partition("/")
+            found = self.inspect_resource("bucket", bucket)
+            if not found["exists"] or not self.list_uploads(bucket, key):
+                return absent
+            marker = found["ownership_marker"]
         else:
             raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}
@@ -426,6 +487,10 @@ class S3Adapter:
         elif resource_type == "object":
             bucket, _, key = name.partition("/")
             self.delete_object(bucket, key)
+        elif resource_type == "upload":
+            bucket, _, key = name.partition("/")
+            for upload_id in self.list_uploads(bucket, key):
+                self.abort_upload(bucket, key, upload_id)
         else:
             raise ValueError("unsupported resource type")
 

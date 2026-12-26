@@ -68,6 +68,7 @@ A name alone does not prove ownership: a delete also requires the run's ownershi
 | `RETAINED_INTENTIONALLY` | Object Lock or another retention rule forbids deletion | Nothing. **Not implemented:** no code sets this state | At the end of retention |
 | `DELETE_CONFIRMED`, `NOT_CREATED`, `NOT_OWNED` | Finished | Nothing | Yes |
 
+- **Unfinished multipart uploads** are registered as `upload`. Completing one sets it to `DELETE_INTENT`, because success makes it disappear.
 - **Operator resolution.** For `MISSING`, or `STATE_UNKNOWN` without a marker, the operator finds out what happened. They then write the resource name, explanation, time and their name in the deletion record. After that the recovery files may be deleted. The framework never changes such a resource by itself.
 - **Retention contract**, required before any scenario may retain a resource: the scenario declares it in its cleanup contract; the registry record gets a reason and a `retain_until_utc` read back from the cluster; the run is not a clean pass; and after that time `reconcile` checks the marker and deletes the resource like any other. Until this is built, such scenarios may not be added.
 

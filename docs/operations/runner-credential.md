@@ -64,7 +64,7 @@ mc -C "$DIR/$CLUSTER-mc" admin user list "avf-$CLUSTER"                         
 
 ## Change the policy
 
-When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26.
+When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26. The example also contains the three multipart upload permissions, which are not on the cluster yet.
 
 ```sh
 ( set -C; mc admin policy info "$CLUSTER" "$NAME" --json > "$DIR/$CLUSTER-policy.before.json" )   # a copy to go back to

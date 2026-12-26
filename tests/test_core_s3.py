@@ -3,8 +3,11 @@
 import json
 import tempfile
 import unittest
+from hashlib import md5
 from pathlib import Path
+from unittest.mock import patch
 
+from aistor_validation import scenarios
 from aistor_validation.atomicio import content_sha256
 from aistor_validation.engine import RunConflict
 from aistor_validation.errors import PermissionDenied, ResponseLost, StorageFull
@@ -16,16 +19,30 @@ from aistor_validation.scenarios import OBJECT_ID, SCENARIOS
 from tests.s3_stub import error, send
 from tests.test_fake_execution import RUN_ID, new_engine
 from tests.test_s3_adapter import drop
-from tests.test_s3_engine import EngineTests
+from tests.test_s3_engine import LIMITS, EngineTests
 
 
 CORE = ("S3-OBJ-002", "S3-OBJ-004", "S3-OBJ-006", "S3-OBJ-008", "S3-OBJ-010")
-CHANGES = {"create_bucket", "put_bucket_tagging", "put_object", "copy_object", "put_object_tagging",
+MULTIPART = ("S3-MPU-001", "S3-MPU-002", "S3-MPU-003", "S3-MPU-005")
+CHANGES = {"create_multipart_upload", "upload_part", "complete_multipart_upload", "abort_multipart_upload", "create_bucket", "put_bucket_tagging", "put_object", "copy_object", "put_object_tagging",
            "delete_object_tagging", "delete_object", "delete_bucket"}
 
 
 class CoreTestCase(EngineTests):
     """Reuses the helpers of EngineTests, not its tests."""
+
+    def setUp(self):
+        super().setUp()
+        limits = patch.dict(LIMITS, max_object_size_bytes=6 * 1024 * 1024)
+        limits.start()
+        self.addCleanup(limits.stop)
+
+    def small_parts(self):
+        """Same steps with parts of 2 kB instead of 5 MiB."""
+        size = patch.object(scenarios, "PART_SIZE", 2000)
+        size.start()
+        self.addCleanup(size.stop)
+        self.stub.smallest_part = 2000
 
     def core(self, scenario, adapter=None):
         engine = self.engine(adapter, scenario_id=scenario)
@@ -43,16 +60,16 @@ for _name in [name for name in dir(EngineTests) if name.startswith("test_")]:
 
 class ScenarioTests(CoreTestCase):
     def test_each_scenario_passes_and_leaves_nothing(self):
-        for scenario in CORE:
+        for scenario in CORE + MULTIPART:  # with parts of the real size
             with self.subTest(scenario):
                 self.in_new_directory()
                 _, result = self.core(scenario)
                 report = self.check_files()
                 self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"))
                 self.assertTrue(report["clean_pass"])
-                self.assertEqual((self.stub.buckets, self.stub.objects), ({}, {}))
+                self.assertEqual((self.stub.buckets, self.stub.objects, self.stub.uploads), ({}, {}, {}))
                 used = {e["operation"] for e in report["evidence"]} - {
-                    "Assertion", "InspectBucket", "InspectObject", "ReadUserPolicy", "GetBucketPolicy"}
+                    "Assertion", "InspectBucket", "InspectObject", "InspectUpload", "ReadUserPolicy", "GetBucketPolicy"}
                 self.assertEqual(used, set(SCENARIOS[scenario].operations))
                 self.assertIsNotNone(SCENARIOS[scenario].aws_reference)
 
@@ -95,6 +112,26 @@ class ScenarioTests(CoreTestCase):
                 send(handler, 412, error("PreconditionFailed"))
                 return "handled"
 
+        def complete_wrongly(handler):
+            bucket, key = handler.path.partition("?")[0].strip("/").split("/", 1)
+            marker = next(iter(stub.uploads.values()))["metadata"]["x-amz-meta-avf-ownership-marker"]
+            stub.objects[(bucket, key)] = (b"other", {"x-amz-meta-avf-ownership-marker": marker})
+            send(handler, 200, b"<R><ETag>x</ETag></R>")
+            return "handled"
+
+        def pretend_to_abort(handler):
+            if stub.operations().count("AbortMultipartUpload") == 1:
+                bucket = handler.path.strip("/").partition("/")[0]
+                stub.objects[(bucket, "surprise")] = (b"", {})
+                send(handler, 204)
+                return "handled"
+
+        def ignore_replacement(handler):
+            if stub.operations().count("UploadPart") == 3:
+                stub.smallest_part = 0  # or the old, small part is refused at the end
+                send(handler, 200, headers={"ETag": f'"{md5(b"old " + scenarios.SMALL_PART).hexdigest()}"'})
+                return "handled"
+
         def names(scenario):
             return {check.name for check in SCENARIOS[scenario].checks}
 
@@ -112,6 +149,15 @@ class ScenarioTests(CoreTestCase):
             ("S3-OBJ-010", {"PutObjectTagging": acknowledge(200)}, {"object_tags_are_stored", "object_tags_are_replaced_as_a_set"}),
             ("S3-OBJ-010", {"DeleteObjectTagging": acknowledge(204)}, {"object_tags_are_removed"}),
         )
+        self.small_parts()
+        no_uploads = listing("<IsTruncated>false</IsTruncated>")
+        cases += (
+            ("S3-MPU-001", {"CompleteMultipartUpload": complete_wrongly}, names("S3-MPU-001")),
+            ("S3-MPU-002", {"AbortMultipartUpload": pretend_to_abort}, names("S3-MPU-002") - {"unfinished_upload_is_listed"}),
+            ("S3-MPU-002", {"ListMultipartUploads": no_uploads}, {"unfinished_upload_is_listed"}),
+            ("S3-MPU-003", {"UploadPart": ignore_replacement}, names("S3-MPU-003")),
+            ("S3-MPU-005", {"CompleteMultipartUpload": complete_wrongly}, names("S3-MPU-005")),
+        )
         seen = set()
         for number, (scenario, answers, expected) in enumerate(cases):
             with self.subTest(number, scenario=scenario):
@@ -124,7 +170,7 @@ class ScenarioTests(CoreTestCase):
                 failed = {a["name"] for a in result["assertions"] if not a["passed"]}
                 self.assertEqual(failed, expected)
                 seen |= failed
-        self.assertEqual(seen, set().union(*(names(scenario) for scenario in CORE)))
+        self.assertEqual(seen, set().union(*(names(scenario) for scenario in CORE + MULTIPART)))
 
     def test_only_reviewed_scenarios_may_use_a_real_cluster(self):
         self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE})
@@ -306,12 +352,14 @@ class ChangeTests(CoreTestCase):
 class FaultTests(CoreTestCase):
     """One fault at every changing request, then recovery."""
 
-    def sweep(self, scenario):
+    def sweep(self, scenario, faults=(ResponseLost, PermissionDenied, StorageFull, SimulatedInterruption)):
+        self.small_parts()
         foreign = {("someone-elses-bucket", "file"): (b"keep", {})}
 
         def attempt(fault, at):
             self.in_new_directory()
             self.stub.buckets, self.stub.objects = {"someone-elses-bucket": {}}, dict(foreign)
+            self.stub.uploads = {}
             adapter, calls = self.adapter(), []
             original = adapter._send
 
@@ -336,7 +384,7 @@ class FaultTests(CoreTestCase):
         _, result, calls = attempt(None, 0)
         self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
         for at, operation in enumerate(calls, start=1):
-            for fault in (ResponseLost, PermissionDenied, StorageFull, SimulatedInterruption):
+            for fault in faults:
                 with self.subTest(at=at, operation=operation, fault=fault.__name__):
                     _, result, _ = attempt(fault, at)
                     left = set(self.stub.buckets) - {"someone-elses-bucket"}
@@ -351,6 +399,7 @@ class FaultTests(CoreTestCase):
                                     if r["state"] not in ("DELETE_CONFIRMED", "NOT_CREATED")}
                     left = set(self.stub.buckets) - {"someone-elses-bucket"}
                     left |= {"/".join(name) for name in self.stub.objects if name not in foreign}
+                    left |= {"/".join(upload["name"]) for upload in self.stub.uploads.values()}
                     self.assertLessEqual(left, open_records)
                     if operation not in ("create_bucket", "put_bucket_tagging"):  # those leave an unmarked bucket
                         self.assertEqual(left, set())
@@ -370,6 +419,101 @@ class FaultTests(CoreTestCase):
 
     def test_tags(self):
         self.sweep("S3-OBJ-010")
+
+    def test_multipart(self):
+        self.sweep("S3-MPU-001")
+
+    def test_multipart_abort(self):
+        self.sweep("S3-MPU-002")
+
+    def test_multipart_replace(self):
+        self.sweep("S3-MPU-003")
+
+    def test_multipart_refused_with_lost_replies(self):
+        self.sweep("S3-MPU-005", (ResponseLost,))
+
+    def test_multipart_refused_with_denials(self):
+        self.sweep("S3-MPU-005", (PermissionDenied,))
+
+    def test_multipart_refused_with_full_storage(self):
+        self.sweep("S3-MPU-005", (StorageFull,))
+
+    def test_multipart_refused_with_interruptions(self):
+        self.sweep("S3-MPU-005", (SimulatedInterruption,))
+
+
+class UploadTests(CoreTestCase):
+    """What could leave an unfinished upload behind, where no object listing shows it."""
+
+    def setUp(self):
+        super().setUp()
+        self.small_parts()
+
+    def states(self):
+        return {r["resource_type"]: r["state"] for r in self.check_files()["resource_registry"]}
+
+    def test_upload_whose_id_was_lost_is_found_and_aborted(self):
+        def start_then_drop(handler):
+            bucket, key = handler.path.partition("?")[0].strip("/").split("/", 1)
+            self.stub.uploads["lost"] = {"name": (bucket, key), "metadata": {}, "parts": {}}
+            return drop(handler)
+
+        self.stub.answers = {"CreateMultipartUpload": start_then_drop}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual((result["reason"], result["cleanup_outcome"]), ("connectivity_failure", "SUCCEEDED"))
+        self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_nothing_starts_if_uploads_cannot_be_listed(self):
+        self.stub.answers = {"ListMultipartUploads": (403, "AccessDenied", None)}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual((result["reason"], result["cleanup_outcome"]), ("authorization_failure", "SUCCEEDED"))
+        self.assertNotIn("CreateMultipartUpload", self.stub.operations())
+
+    def test_abort_that_does_nothing_is_noticed(self):
+        def pretend(handler):
+            send(handler, 204)
+            return "handled"
+
+        self.stub.answers = {"AbortMultipartUpload": pretend}
+        _, result = self.core("S3-MPU-002")
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertEqual(self.states()["upload"], "CLEANUP_FAILED")
+        self.stub.answers = {}
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertEqual(self.stub.uploads, {})
+
+    def test_upload_in_a_bucket_that_is_no_longer_ours_is_left(self):
+        def take_over(handler):
+            self.stub.buckets = {name: {} for name in self.stub.buckets}
+            return drop(handler)
+
+        self.stub.answers = {"UploadPart": take_over}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("AbortMultipartUpload", self.stub.operations())
+        self.assertEqual(len(self.stub.uploads), 1)
+
+    def test_completion_that_lands_late_is_still_removed(self):
+        late = []
+
+        def lose(handler):
+            late.append(tuple(handler.path.partition("?")[0].strip("/").split("/", 1)))
+            return drop(handler)
+
+        def land(handler):
+            if late:
+                self.stub.objects[late.pop()] = (b"late", {"x-amz-meta-avf-ownership-marker": engine.registry.marker})
+
+        self.stub.answers = {"CompleteMultipartUpload": lose, "DeleteBucket": land}
+        engine = self.engine(scenario_id="S3-MPU-001")
+        self.assertEqual(engine.run()["cleanup_errors"], ["BucketNotEmpty"])
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertEqual((self.stub.buckets, self.stub.objects, self.stub.uploads), ({}, {}, {}))
+
+    def test_upload_ids_are_not_recorded(self):
+        self.core("S3-MPU-003")
+        for path in (self.dir / RUN_ID).iterdir():
+            self.assertNotRegex(path.read_text(), r"upload-\d", path.name)
 
 
 class PolicyTests(CoreTestCase):

@@ -10,7 +10,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
-from .errors import AssertionMismatch, ResourceAlreadyExists
+from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists
 
 if TYPE_CHECKING:
     from .engine import RunEngine
@@ -20,6 +20,8 @@ SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
 PROBE_ID = "S3-BKT-PROBE-002"
 OBJECT_ID = "S3-OBJ-CRUD-001"
 PAYLOAD = b"aistor-validation CRUD payload\n"
+PART_SIZE = 5 * 1024 * 1024  # the smallest that AWS accepts for every part but the last
+SMALL_PART = b"small part\n" * 90
 SOURCES_READ_ON = "2026-12-26"
 _API = "https://docs.aws.amazon.com/AmazonS3/latest/API/API_"
 _GUIDE = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/"
@@ -299,7 +301,129 @@ def _object_tags(run: RunEngine) -> None:
     run._assert("object_tags_are_removed", name, "none", tags(), stop=False)
 
 
+# -- large uploads in parts ------------------------------------------------------
+
+
+def _block(label: str) -> bytes:
+    """A full-size part whose content shows which part it is."""
+    line = f"part {label}\n".encode()
+    return (line * (PART_SIZE // len(line) + 1))[:PART_SIZE]
+
+
+def _listed(run: RunEngine, bucket: str, key: str, upload_id: str) -> str:
+    uploads = run._call("ListMultipartUploads", f"{bucket}/{key}", lambda: run.adapter.list_uploads(bucket, key))
+    return "listed" if upload_id in uploads else "not listed"
+
+
+def _start_upload(run: RunEngine, bucket: str, key: str, **labels: str) -> str:
+    # Cleanup finds uploads by listing them. If that is not allowed, stop before there is anything to find.
+    _listed(run, bucket, key, "")
+    answer: list[str] = []
+    run._create("upload", f"{bucket}/{key}", "CreateMultipartUpload",
+                lambda: answer.append(run.adapter.create_upload(bucket, key, _labels(run, **labels))))
+    return answer[0]
+
+
+def _part(run: RunEngine, bucket: str, key: str, upload_id: str, number: int, body: bytes) -> dict[str, Any]:
+    return run._change("upload", f"{bucket}/{key}", "UploadPart",
+                       lambda: run.adapter.upload_part(bucket, key, upload_id, number, body), content_length=len(body))
+
+
+def _complete(run: RunEngine, bucket: str, key: str, upload_id: str, parts: list[dict[str, Any]]) -> None:
+    run._complete_upload(f"{bucket}/{key}", lambda: run.adapter.complete_upload(bucket, key, upload_id, parts))
+
+
+def _refusal(action: Callable[[], Any]) -> str:
+    """The error code of a request that must be refused."""
+    try:
+        action()
+    except ProductError as exc:
+        return exc.code
+    return "accepted"
+
+
+def _multipart(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, key = f"{prefix}parts", f"{prefix}large.bin"
+    name, first = f"{bucket}/{key}", _block("one")
+
+    run._create_bucket(bucket)
+    upload = _start_upload(run, bucket, key, color="blue")
+    parts = [_part(run, bucket, key, upload, 1, first), _part(run, bucket, key, upload, 2, SMALL_PART)]
+    _complete(run, bucket, key, upload, parts)
+
+    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    run._assert("multipart_content_matches", name, _sha256(first + SMALL_PART), _sha256(body), stop=False)
+    head = run._call("HeadObject", name, lambda: run.adapter.head_object(bucket, key))
+    run._assert("multipart_size_matches", name, len(first + SMALL_PART), head["content_length"], stop=False)
+    run._assert("multipart_metadata_is_kept", name, "blue", head["metadata"].get("color"), stop=False)
+    run._assert("multipart_upload_is_finished", name, "not listed", _listed(run, bucket, key, upload), stop=False)
+
+
+def _multipart_abort(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, key = f"{prefix}abort", f"{prefix}cancelled.bin"
+    name = f"{bucket}/{key}"
+
+    run._create_bucket(bucket)
+    upload = _start_upload(run, bucket, key)
+    _part(run, bucket, key, upload, 1, SMALL_PART)
+    run._assert("unfinished_upload_is_listed", name, "listed", _listed(run, bucket, key, upload), stop=False)
+
+    run._checkpoint()
+    run._delete_owned("upload", name, run._inspect("upload", name), lambda: run.adapter.abort_upload(bucket, key, upload))
+    run._assert("aborted_upload_is_not_listed", name, "not listed", _listed(run, bucket, key, upload), stop=False)
+    # The record stays open, so cleanup looks again in case this part is accepted after all.
+    run._checkpoint()
+    observed = _refusal(lambda: run._call(
+        "UploadPart", name, lambda: run.adapter.upload_part(bucket, key, upload, 2, SMALL_PART), mutation=True))
+    run._assert("aborted_upload_accepts_no_part", name, "NoSuchUpload", observed, stop=False)
+    page = run._call("ListObjectsV2", bucket, lambda: run.adapter.list_objects(bucket))
+    run._assert("aborted_upload_leaves_no_object", bucket, 0, len(page["keys"]), stop=False)
+
+
+def _multipart_replace(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, key = f"{prefix}replace", f"{prefix}large.bin"
+    name, new = f"{bucket}/{key}", _block("new")
+
+    run._create_bucket(bucket)
+    upload = _start_upload(run, bucket, key)
+    last = _part(run, bucket, key, upload, 3, SMALL_PART)  # not in order, and there is no part 2
+    _part(run, bucket, key, upload, 1, b"old " + SMALL_PART)
+    first = _part(run, bucket, key, upload, 1, new)
+    parts = run._call("ListParts", name, lambda: run.adapter.list_parts(bucket, key, upload))
+    observed = ", ".join(f"{number}: {size} bytes" for number, size in sorted(parts))
+    run._assert("parts_are_listed", name, f"1: {len(new)} bytes, 3: {len(SMALL_PART)} bytes", observed, stop=False)
+
+    _complete(run, bucket, key, upload, [first, last])
+    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    run._assert("replaced_part_is_used", name, _sha256(new + SMALL_PART), _sha256(body), stop=False)
+
+
+def _multipart_refused(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket = f"{prefix}refused"
+    run._create_bucket(bucket)
+    for check, bodies, change, expected in (
+        ("wrong_etag_is_refused", [SMALL_PART], lambda parts: [{**parts[0], "ETag": f'"{"0" * 32}"'}], "InvalidPart"),
+        # Both have full size, so that only the order is wrong.
+        ("wrong_order_is_refused", [_block("one"), _block("two")], lambda parts: parts[::-1], "InvalidPartOrder"),
+        ("too_small_part_is_refused", [SMALL_PART, SMALL_PART], lambda parts: parts, "EntityTooSmall"),
+    ):
+        key = f"{prefix}{check.replace('_', '-')}.bin"
+        upload = _start_upload(run, bucket, key)
+        parts = [_part(run, bucket, key, upload, number, body) for number, body in enumerate(bodies, start=1)]
+        observed = _refusal(lambda: _complete(run, bucket, key, upload, change(parts)))
+        run._assert(check, f"{bucket}/{key}", expected, observed, stop=False)
+    page = run._call("ListObjectsV2", bucket, lambda: run.adapter.list_objects(bucket))
+    run._assert("refused_uploads_leave_no_object", bucket, 0, len(page["keys"]), stop=False)
+
+
 _BUCKET = ("CreateBucket", "PutBucketTagging")
+_UPLOAD = (*_BUCKET, "ListMultipartUploads", "CreateMultipartUpload", "UploadPart")
+_UPLOAD_PERMISSIONS = frozenset({"s3:AbortMultipartUpload", "s3:ListBucketMultipartUploads"})
+_MULTIPART, _COMPLETE, _ABORT = f"{_GUIDE}mpuoverview.html", f"{_API}CompleteMultipartUpload.html", f"{_API}AbortMultipartUpload.html"
 _CLEANUP = ("DeleteObject", "DeleteBucket")
 _CONSISTENCY, _TAGGING = f"{_GUIDE}Welcome.html", f"{_GUIDE}object-tagging.html"
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
@@ -416,5 +540,62 @@ SCENARIOS = {
         _object_tags,
         permissions=frozenset({"s3:DeleteObjectTagging", "s3:GetObjectTagging", "s3:PutObjectTagging"}),
         on_real_cluster=True,
+    ),
+    "S3-MPU-001": Scenario(
+        "Upload a large file in parts",
+        "Can an application upload a large file in several parts and get one correct file? The test uploads one part of "
+        "5 MiB and one small part, completes the upload, and checks the content, the size and the metadata.",
+        "It does not cover many parts, parallel parts, checksums, encryption or very large files.",
+        ("S3-MULTIPART",), (*_UPLOAD, "CompleteMultipartUpload", "GetObject", "HeadObject", *_CLEANUP),
+        (
+            Check("multipart_content_matches", "The file is the parts in order (SHA-256)", _COMPLETE),
+            Check("multipart_size_matches", "The reported size is right", _COMPLETE),
+            Check("multipart_metadata_is_kept", "The metadata given at the start is on the file", _MULTIPART),
+            Check("multipart_upload_is_finished", "The upload is no longer listed as unfinished", f"{_API}ListMultipartUploads.html"),
+        ),
+        _multipart, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART),
+    ),
+    "S3-MPU-002": Scenario(
+        "Cancel an upload in parts",
+        "Can an application cancel a large upload without leaving anything behind? The test uploads one part, cancels, "
+        "and checks that the upload is gone, takes no more parts and left no file.",
+        "It does not show that the space on the drives is free again, or what happens to parts that are still being sent.",
+        ("S3-MULTIPART",), (*_UPLOAD, "AbortMultipartUpload", "ListObjectsV2", "DeleteBucket"),
+        (
+            Check("unfinished_upload_is_listed", "The unfinished upload is listed", f"{_API}ListMultipartUploads.html"),
+            Check("aborted_upload_is_not_listed", "After cancelling, it is not listed", f"{_API}ListMultipartUploads.html"),
+            Check("aborted_upload_accepts_no_part", "After cancelling, another part is refused", _ABORT),
+            Check("aborted_upload_leaves_no_object", "No file was created", _MULTIPART),
+        ),
+        _multipart_abort, permissions=_UPLOAD_PERMISSIONS, largest_object=len(SMALL_PART),
+    ),
+    "S3-MPU-003": Scenario(
+        "Replace a part of an upload",
+        "If a part is sent again, is the new version used? The test uploads part 1 twice with different content, and a "
+        "part 3 without a part 2, lists the parts, completes the upload and checks the file.",
+        "It does not cover long lists of parts, or part numbers with gaps when checksums are used.",
+        ("S3-MULTIPART",), (*_UPLOAD, "ListParts", "CompleteMultipartUpload", "GetObject", *_CLEANUP),
+        (
+            Check("parts_are_listed", "Each part is listed once, with the size of its last version", f"{_API}ListParts.html"),
+            Check("replaced_part_is_used", "The file contains the new version (SHA-256)", f"{_API}UploadPart.html"),
+        ),
+        _multipart_replace, permissions=_UPLOAD_PERMISSIONS | {"s3:ListMultipartUploadParts"},
+        largest_object=PART_SIZE + len(SMALL_PART),
+    ),
+    "S3-MPU-005": Scenario(
+        "Refuse a wrong completion",
+        "Does the cluster refuse to build a file from wrong parts? The test completes three uploads wrongly: with a "
+        "wrong ETag, with the parts in the wrong order, and with a first part that is too small. Each must be refused "
+        "with the documented error, and no file may appear.",
+        "It does not check whether the upload can still be completed correctly afterwards.",
+        ("S3-MULTIPART",),
+        (*_UPLOAD, "CompleteMultipartUpload", "ListObjectsV2", "AbortMultipartUpload", "DeleteBucket"),
+        (
+            Check("wrong_etag_is_refused", "A wrong ETag is refused (InvalidPart)", _COMPLETE),
+            Check("wrong_order_is_refused", "The wrong order is refused (InvalidPartOrder)", _COMPLETE),
+            Check("too_small_part_is_refused", "A first part that is too small is refused (EntityTooSmall)", _COMPLETE),
+            Check("refused_uploads_leave_no_object", "No file was created", _MULTIPART),
+        ),
+        _multipart_refused, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE,
     ),
 }

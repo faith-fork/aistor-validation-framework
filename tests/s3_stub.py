@@ -20,6 +20,8 @@ class Stub:
         self.buckets = {}
         self.objects = {}
         self.tags = {}
+        self.uploads = {}  # ID: bucket, key, metadata and parts
+        self.smallest_part = 5 * 1024 * 1024
         self.bucket_policy = None
         self.user_policy = {"Version": "2012-10-17", "Statement": []}
         self.requests = []
@@ -67,9 +69,10 @@ class Stub:
     def handle(self, handler):
         url = urlsplit(handler.path)
         bucket, _, key = unquote(url.path).lstrip("/").partition("/")
+        query = handler.query = dict(parse_qsl(url.query, keep_blank_values=True))
         body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
         kind = "Object" if key else "Bucket"
-        operation = {"PUT": "Put" if key or "tagging" in url.query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
+        operation = {"POST": "Post", "PUT": "Put" if key or "tagging" in url.query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
             handler.command
         ] + kind + ("Tagging" if "tagging" in url.query else "")
         if url.path == "/minio/admin/v4/info":
@@ -78,10 +81,11 @@ class Stub:
             operation = "ScopeCheck"
         elif url.path == "/minio/admin/v4/accountinfo":
             operation = "AccountInfo"
+        elif "uploadId" in query or "uploads" in query:
+            operation = {"GET": "ListParts" if key else "ListMultipartUploads", "PUT": "UploadPart", "DELETE": "AbortMultipartUpload",
+                         "POST": "CreateMultipartUpload" if "uploads" in query else "CompleteMultipartUpload"}[handler.command]
         elif operation == "GetBucket":
-            query = dict(parse_qsl(url.query, keep_blank_values=True))
             operation = "GetBucketPolicy" if "policy" in query else "ListObjectsV2" if "list-type" in query else "ListObjects"
-            handler.query = query
         elif operation == "PutObject" and handler.headers.get("x-amz-copy-source"):
             operation = "CopyObject"
         self.requests.append((operation, dict(handler.headers)))
@@ -159,6 +163,59 @@ class Stub:
         self.tags.pop((bucket, key), None)
         send(handler, 204)
 
+    def CreateMultipartUpload(self, handler, bucket, key, body):
+        if bucket not in self.buckets:
+            return send(handler, 404, error("NoSuchBucket"))
+        upload_id = f"upload-{len(self.requests)}"
+        self.uploads[upload_id] = {"name": (bucket, key), "metadata": sent_metadata(handler), "parts": {}}
+        send(handler, 200, f"<R><UploadId>{upload_id}</UploadId></R>".encode())
+
+    def upload(self, handler, bucket, key):
+        found = self.uploads.get(handler.query["uploadId"])
+        if found is None or found["name"] != (bucket, key):
+            send(handler, 404, error("NoSuchUpload"))
+            return None
+        return found
+
+    def UploadPart(self, handler, bucket, key, body):
+        if upload := self.upload(handler, bucket, key):
+            upload["parts"][int(handler.query["partNumber"])] = body
+            send(handler, 200, headers={"ETag": f'"{md5(body).hexdigest()}"'})
+
+    def ListParts(self, handler, bucket, key, body):
+        if upload := self.upload(handler, bucket, key):
+            xml = "".join(f"<Part><PartNumber>{n}</PartNumber><Size>{len(b)}</Size></Part>" for n, b in sorted(upload["parts"].items()))
+            send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode())
+
+    def ListMultipartUploads(self, handler, bucket, key, body):
+        xml = "".join(
+            f"<Upload><Key>{upload['name'][1]}</Key><UploadId>{upload_id}</UploadId></Upload>"
+            for upload_id, upload in self.uploads.items()
+            if upload["name"][0] == bucket and upload["name"][1].startswith(handler.query.get("prefix", ""))
+        )
+        send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode())
+
+    def AbortMultipartUpload(self, handler, bucket, key, body):
+        if self.upload(handler, bucket, key):
+            del self.uploads[handler.query["uploadId"]]
+            send(handler, 204)
+
+    def CompleteMultipartUpload(self, handler, bucket, key, body):
+        if not (upload := self.upload(handler, bucket, key)):
+            return
+        text = re.sub(r'\sxmlns="[^"]+"', "", body.decode())
+        wanted = [(int(p.findtext("PartNumber")), p.findtext("ETag")) for p in ElementTree.fromstring(text).iter("Part")]
+        numbers, parts = [number for number, _ in wanted], upload["parts"]
+        if numbers != sorted(set(numbers)):
+            return send(handler, 400, error("InvalidPartOrder"))
+        if any(n not in parts or etag.strip('"') != md5(parts[n]).hexdigest() for n, etag in wanted):
+            return send(handler, 400, error("InvalidPart"))
+        if any(len(parts[n]) < self.smallest_part for n in numbers[:-1]):
+            return send(handler, 400, error("EntityTooSmall"))
+        self.objects[(bucket, key)] = (b"".join(parts[n] for n in numbers), upload["metadata"])
+        del self.uploads[handler.query["uploadId"]]
+        send(handler, 200, b'<R><ETag>"stub-2"</ETag></R>', self.version())
+
     def ScopeCheck(self, handler, bucket, key, body):
         send(handler, 403)
 
@@ -189,7 +246,7 @@ class Stub:
     def DeleteBucket(self, handler, bucket, key, body):
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
-        if any(name == bucket for name, _ in self.objects):
+        if any(name == bucket for name, _ in [*self.objects, *(upload["name"] for upload in self.uploads.values())]):
             return send(handler, 409, error("BucketNotEmpty"))
         del self.buckets[bucket]
         send(handler, 204)

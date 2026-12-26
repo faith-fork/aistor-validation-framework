@@ -108,6 +108,7 @@ If cleanup is `UNKNOWN`, or `FAILED` again after a reconcile:
 
   In both cases check that the bucket is empty and that its name and creation time match the run. Then delete it with a plain bucket delete, which fails if it is not empty.
 - **An object is left, and cleanup says `OwnershipViolation` or `BucketVersioned`:** reconciling again does not help. In `run.json` find the object's exact bucket and key. Check that its size and time match the run and that the bucket holds nothing else. Delete that one object by its exact name, then the bucket with a plain delete. If the bucket keeps versions, an administrator must delete every version and delete marker of that key. **Never use a forced or recursive delete.**
+- **An `upload` is left:** it is an unfinished upload, which `mc ls` shows only with `--incomplete`. Reconcile first. If that does not help, abort that one upload by its exact bucket, key and upload ID.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
 After removing something by hand, reconcile once more. The resource usually becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not remove it. If the framework had already sent its own delete and that failed, absence counts as `DELETE_CONFIRMED`. Record the removal by hand in both cases.
