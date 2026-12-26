@@ -554,7 +554,7 @@ SCENARIOS = {
             Check("multipart_metadata_is_kept", "The metadata given at the start is on the file", _MULTIPART),
             Check("multipart_upload_is_finished", "The upload is no longer listed as unfinished", f"{_API}ListMultipartUploads.html"),
         ),
-        _multipart, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART),
+        _multipart, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
     ),
     "S3-MPU-002": Scenario(
         "Cancel an upload in parts",
@@ -568,7 +568,7 @@ SCENARIOS = {
             Check("aborted_upload_accepts_no_part", "After cancelling, another part is refused (NoSuchUpload)", f"{_API}UploadPart.html"),
             Check("aborted_upload_leaves_no_object", "No file was created", _MULTIPART),
         ),
-        _multipart_abort, permissions=_UPLOAD_PERMISSIONS, largest_object=len(SMALL_PART),
+        _multipart_abort, permissions=_UPLOAD_PERMISSIONS, largest_object=len(SMALL_PART), on_real_cluster=True,
     ),
     "S3-MPU-003": Scenario(
         "Replace a part of an upload",
@@ -581,7 +581,7 @@ SCENARIOS = {
             Check("replaced_part_is_used", "The file contains the new version (SHA-256)", f"{_API}UploadPart.html"),
         ),
         _multipart_replace, permissions=_UPLOAD_PERMISSIONS | {"s3:ListMultipartUploadParts"},
-        largest_object=PART_SIZE + len(SMALL_PART),
+        largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
     ),
     "S3-MPU-005": Scenario(
         "Refuse a wrong completion",
@@ -597,6 +597,6 @@ SCENARIOS = {
             Check("too_small_part_is_refused", "A first part that is too small is refused (EntityTooSmall)", _COMPLETE),
             Check("refused_uploads_leave_no_object", "No file was created", _MULTIPART),
         ),
-        _multipart_refused, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE,
+        _multipart_refused, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE, on_real_cluster=True,
     ),
 }

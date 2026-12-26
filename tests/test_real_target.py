@@ -271,6 +271,12 @@ class ObjectTests(RealTargetTestCase):
                 self.assertEqual((code, report["clean_pass"], report["scenarios"][0]["aws_parity"]), (0, True, "SAME"))
                 self.assertEqual(errors(report, RUN_V2), [])
 
+    def test_multipart_scenario_end_to_end(self):
+        code, _ = self.cli("run", "--scenario", "S3-MPU-002", "--probe-run", "probe")
+        report = self.report()
+        self.assertEqual((code, report["clean_pass"], report["scenarios"][0]["aws_parity"]), (0, True, "SAME"))
+        self.assertEqual(self.stub.uploads, {})
+
     def test_unreviewed_scenario_is_refused_even_with_a_passing_probe(self):
         for number, scenario in enumerate(sorted(n for n, s in SCENARIOS.items() if s.steps and not s.on_real_cluster)):
             with self.subTest(scenario):

@@ -16,12 +16,12 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 ## Batch B, before it runs
 
-`S3-MPU-001`, `S3-MPU-002`, `S3-MPU-003` and `S3-MPU-005` are built and tested only against the local stand-in. The framework refuses them on a real cluster. Before they run:
+`S3-MPU-001`, `S3-MPU-002`, `S3-MPU-003` and `S3-MPU-005` are built and tested only against the local stand-in. Before they run:
 
 1. *Done at `35851dd`.* An independent review, also of the fixes made after `dc52f2c`. The fixes that followed were checked only by their author.
 2. *Done on 2026-12-26.* The owner approves three more permissions for the runner's user: `s3:AbortMultipartUpload`, `s3:ListBucketMultipartUploads` and `s3:ListMultipartUploadParts` ([steps](../operations/runner-credential.md#change-the-policy)).
 3. *Done on 2026-12-26.* The owner approves the larger object size and attests the changed profile.
-4. The owner authorizes the run. `S3-MPU-002` goes first: it is the smallest, and it shows whether cancelling is allowed, which cleanup depends on.
+4. *Done on 2026-12-26.* The owner authorizes the run. `S3-MPU-002` goes first: it is the smallest, and it shows whether cancelling is allowed, which cleanup depends on.
 
 The AWS pages read on 2026-12-26 do not state what listing the parts of a cancelled upload returns, or whether an upload can be completed correctly after a refused attempt. Those are not checked.
 
