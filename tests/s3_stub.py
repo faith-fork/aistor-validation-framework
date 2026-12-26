@@ -21,6 +21,7 @@ class Stub:
         self.objects = {}
         self.tags = {}
         self.uploads = {}  # ID: bucket, key, metadata and parts
+        self.uploads_block_delete = False  # whether a bucket with an unfinished upload can be deleted
         self.smallest_part = 5 * 1024 * 1024
         self.bucket_policy = None
         self.user_policy = {"Version": "2012-10-17", "Statement": []}
@@ -246,7 +247,9 @@ class Stub:
     def DeleteBucket(self, handler, bucket, key, body):
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
-        if any(name == bucket for name, _ in [*self.objects, *(upload["name"] for upload in self.uploads.values())]):
+        if any(name == bucket for name, _ in [
+            *self.objects, *(upload["name"] for upload in self.uploads.values() if self.uploads_block_delete)
+        ]):
             return send(handler, 409, error("BucketNotEmpty"))
         del self.buckets[bucket]
         send(handler, 204)

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.8"
+CATALOGUE_REVISION = "2026-12-26.9"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -400,34 +400,48 @@ class RunEngine:
         self._record_policy("bucket", name, "GetBucketPolicy", lambda: self.adapter.read_bucket_policy(name))
         return resource_id
 
-    def _confirmed(self, resource_type: str, name: str) -> str:
+    def _owned_in_state(self, resource_type: str, name: str, state: str) -> str:
         record = self.registry.assert_owned(
             cluster_alias=self.cluster["alias"],
             cluster_identity=self.adapter.cluster_identity,
             resource_type=resource_type,
             name=name,
         )
-        if record["state"] != "CREATE_CONFIRMED":
+        if record["state"] != state:
             raise OwnershipViolation("only a confirmed resource of this run may be changed")
         return record["resource_id"]
 
     def _change(
-        self, resource_type: str, name: str, operation: str, action: Callable[[], Any], **fields: Any
+        self, resource_type: str, name: str, operation: str, action: Callable[[], Any],
+        *, state: str = "CREATE_CONFIRMED", **fields: Any
     ) -> Any:
-        """Change something this run has created. Its marker must survive, or cleanup will not touch it."""
+        """Change something this run has created. Its marker must survive, or cleanup will not touch it.
+
+        ``state="DELETE_INTENT"`` is for a request that must fail because this run has ended the resource.
+        """
         self._checkpoint()
-        resource_id = self._confirmed(resource_type, name)
+        resource_id = self._owned_in_state(resource_type, name, state)
         # Without an answer it may still take effect, even after our delete. See _deleted.
-        self.registry.set_state(resource_id, "CREATE_CONFIRMED", unanswered_change_utc=utc_now())
-        response = self._call(operation, name, action, mutation=True, **fields)
-        self.registry.set_state(resource_id, "CREATE_CONFIRMED", unanswered_change_utc=None)
+        self.registry.set_state(resource_id, state, unanswered_change_utc=utc_now())
+        try:
+            response = self._call(operation, name, action, mutation=True, **fields)
+        except AdapterError as exc:
+            if exc.had_no_effect:
+                self.registry.set_state(resource_id, state, unanswered_change_utc=None)
+            raise
+        self.registry.set_state(resource_id, state, unanswered_change_utc=None)
         return response
 
     def _complete_upload(self, name: str, action: Callable[[], Any]) -> None:
-        """Turn an upload into an object. This ends the upload, so its absence afterwards is expected."""
-        self._checkpoint()
-        self.registry.set_state(self._confirmed("upload", name), "DELETE_INTENT")
-        self._create("object", name, "CompleteMultipartUpload", action)
+        """Turn an upload into an object. Only success ends the upload; after a refusal it must still be there."""
+        upload_id = self._owned_in_state("upload", name, "CREATE_CONFIRMED")
+        self.registry.set_state(upload_id, "DELETE_INTENT")
+        try:
+            self._create("object", name, "CompleteMultipartUpload", action)
+        except AdapterError as exc:
+            if exc.had_no_effect:
+                self.registry.set_state(upload_id, "CREATE_CONFIRMED")
+            raise
 
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
@@ -473,7 +487,7 @@ class RunEngine:
             return "FAILED", errors
         if states <= {"NOT_CREATED", "NOT_OWNED"}:
             return "NOT_REQUIRED", []
-        if states & {"STATE_UNKNOWN", "MISSING"}:
+        if states & {"STATE_UNKNOWN", "MISSING", "DELETE_INTENT"}:
             return "UNKNOWN", []
         if "RETAINED_INTENTIONALLY" in states:
             return "RETAINED_INTENTIONALLY", []
@@ -507,7 +521,7 @@ class RunEngine:
             elif owned["state"] in {"CREATE_CONFIRMED", "MISSING"}:
                 self.registry.set_state(resource_id, "MISSING")
             else:
-                self._deleted(owned)
+                self._deleted(owned, settle_seconds)
             return
         if observed["ownership_marker"] != self.registry.marker:
             if uncertain:
@@ -518,19 +532,34 @@ class RunEngine:
                 return
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
 
+        if resource_type == "bucket" and self._has_open_uploads(name):
+            return  # a bucket can be deleted with an unfinished upload in it, and then nobody could find that
+        if resource_type == "upload":
+            delete = lambda: self.adapter.abort_uploads(name, observed["upload_ids"])  # noqa: E731
+        else:
+            delete = lambda: self.adapter.delete_resource(resource_type, name)  # noqa: E731
         try:
-            self._delete_owned(resource_type, name, observed,
-                               lambda: self.adapter.delete_resource(resource_type, name), cleanup=True)
+            self._delete_owned(resource_type, name, observed, delete, cleanup=True)
             if self._presence(resource_type, name) != "absent":
                 raise AdapterError("resource still exists after delete")
         except Exception:
             self.registry.set_state(resource_id, "CLEANUP_FAILED")
             raise
-        self._deleted(owned)
+        self._deleted(owned, settle_seconds)
 
-    def _deleted(self, record: dict[str, Any]) -> None:
-        """An unanswered change could still bring an object back. That is ruled out once its bucket is gone."""
-        final = "unanswered_change_utc" not in record
+    def _has_open_uploads(self, bucket: str) -> bool:
+        return any(
+            r["resource_type"] == "upload" and r["name"].partition("/")[0] == bucket
+            and r["state"] not in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED"}
+            for r in self.registry.ordered_records()
+        )
+
+    def _deleted(self, record: dict[str, Any], settle_seconds: float) -> None:
+        """An unanswered change could still take effect. For an object that is ruled out once its bucket is
+        gone. A bucket waits for its uploads instead, so for an upload the settle period decides.
+        """
+        since = record.get("unanswered_change_utc")
+        final = since is None or (record["resource_type"] == "upload" and self._age_seconds(since) >= settle_seconds)
         self.registry.set_state(record["resource_id"], "DELETE_CONFIRMED" if final else "DELETE_INTENT")
 
     def _delete_owned(

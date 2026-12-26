@@ -132,6 +132,24 @@ class OperationTests(AdapterTestCase):
         with patch.object(self.adapter, "_send", return_value={}):
             self.fails(UnexpectedAnswer, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
 
+    def test_only_a_clear_no_counts_as_refused(self):
+        def inside_success(handler):
+            send(handler, 200, error(code))
+            return "handled"
+
+        for status, code, refused in ((400, "InvalidPart", True), (404, "NoSuchUpload", True), (500, "InvalidPart", False),
+                                      (503, "SlowDown", False), (403, "AccessDenied", False), (200, "InvalidPart", True),
+                                      (200, "InternalError", False)):
+            with self.subTest(status=status, code=code):
+                self.stub.answers["CompleteMultipartUpload"] = inside_success if status == 200 else (status, code, None)
+                with self.assertRaises(AdapterError) as caught:
+                    self.adapter.complete_upload(BUCKET, KEY, "id", [])
+                self.assertEqual((caught.exception.refused, caught.exception.code), (refused, code))
+
+    def test_abort_needs_its_own_success_status(self):
+        self.stub.answers["AbortMultipartUpload"] = lambda handler: send(handler, 200) or "handled"
+        self.fails(UnexpectedAnswer, self.adapter.abort_upload, BUCKET, KEY, "id", applied=True)
+
     def test_upload_answers_that_prove_nothing(self):
         adapter = self.adapter
         with patch.object(adapter, "_send", return_value={}):
@@ -140,13 +158,13 @@ class OperationTests(AdapterTestCase):
             self.fails(UnexpectedAnswer, adapter.complete_upload, BUCKET, KEY, "id", [], applied=True)
         with patch.object(adapter, "_send", return_value={"ETag": "x", "VersionId": "v"}):
             self.fails(BucketVersioned, adapter.complete_upload, BUCKET, KEY, "id", [], applied=True)
-        for answer in ({"IsTruncated": True}, {"Uploads": [{}]}, {"Parts": [{}]}):
+        for answer in ({}, {"IsTruncated": True}, {"Uploads": [{}]}, {"Parts": [{}]}):
             with patch.object(adapter, "_send", return_value=answer):
                 if "Parts" not in answer:
                     self.fails(UnexpectedAnswer, adapter.list_uploads, BUCKET, KEY)
                 if "Uploads" not in answer:
                     self.fails(UnexpectedAnswer, adapter.list_parts, BUCKET, KEY, "id")
-        uploads = {"Uploads": [{"Key": KEY, "UploadId": "ours"}, {"Key": KEY + "x", "UploadId": "other"}]}
+        uploads = {"IsTruncated": False, "Uploads": [{"Key": KEY, "UploadId": "ours"}, {"Key": KEY + "x", "UploadId": "other"}]}
         with patch.object(adapter, "_send", return_value=uploads):
             self.assertEqual(adapter.list_uploads(BUCKET, KEY), ["ours"])
 
@@ -161,6 +179,12 @@ class OperationTests(AdapterTestCase):
             self.stub.answers["CopyObject"] = answer(code)
             self.fails(kind, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
             self.assertEqual(self.adapter.last_answer["http_status"], 200)
+        for code, kind in (("XMinioStorageFull", StorageFull), ("SlowDown", ServiceBusy)):
+            self.stub.answers["CopyObject"] = answer(code)
+            self.fails(kind, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+        for body in (b"<html>ok</html", b"  <?xml version='1.0'?><CopyObjectResult/>"):  # not an error, but unreadable
+            self.stub.answers["CopyObject"] = lambda handler, body=body: send(handler, 200, body) or "handled"
+            self.fails(UnexpectedAnswer, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
         self.stub.answers["CopyObject"] = (500, "AccessDenied", None)  # a real server fault
         self.fails(ProductError, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
         self.assertEqual(self.adapter.last_answer["http_status"], 500)

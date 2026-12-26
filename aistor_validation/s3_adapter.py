@@ -59,6 +59,9 @@ BUSY_CODES = {
 }
 BUSY_STATUSES = {408, 429, 502, 503, 504}
 SUCCESS_STATUS = {"abort_multipart_upload": {204}, "delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
+# Documented refusals that S3 may send inside a 200 answer to a completion.
+REFUSED_COMPLETIONS = {"EntityTooSmall", "InvalidPart", "InvalidPartOrder", "NoSuchUpload"}
+ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9]{2,63}")
 OBJECT_OPERATIONS = {
     "copy_object", "delete_object", "delete_object_tagging", "get_object", "get_object_tagging", "head_object",
     "put_object", "put_object_tagging",
@@ -387,6 +390,12 @@ class S3Adapter:
         _owned(bucket, key)
         self._send("abort_multipart_upload", Bucket=bucket, Key=key, UploadId=upload_id)
 
+    def abort_uploads(self, name: str, upload_ids: list[str]) -> None:
+        """Cleanup primitive, with the IDs that the ownership check has just seen."""
+        bucket, _, key = name.partition("/")
+        for upload_id in upload_ids:
+            self.abort_upload(bucket, key, upload_id)
+
     def list_parts(self, bucket: str, key: str, upload_id: str) -> list[tuple[int, int]]:
         """Number and size of each part."""
         answer = self._send("list_parts", Bucket=bucket, Key=key, UploadId=upload_id)
@@ -394,8 +403,8 @@ class S3Adapter:
             parts = [(part["PartNumber"], part["Size"]) for part in answer.get("Parts", [])]
         except (KeyError, TypeError):
             raise UnexpectedAnswer("the parts could not be understood") from None
-        if answer.get("IsTruncated"):
-            raise UnexpectedAnswer("there are more parts than this run uploaded")
+        if answer.get("IsTruncated") is not False:
+            raise UnexpectedAnswer("there may be more parts than this run uploaded")
         return parts
 
     def list_uploads(self, bucket: str, key: str) -> list[str]:
@@ -405,8 +414,8 @@ class S3Adapter:
             uploads = [upload["UploadId"] for upload in answer.get("Uploads", []) if upload["Key"] == key]
         except (KeyError, TypeError):
             raise UnexpectedAnswer("the uploads could not be understood") from None
-        if answer.get("IsTruncated"):
-            raise UnexpectedAnswer("the list of uploads is not complete")
+        if answer.get("IsTruncated") is not False:  # it must say so; an empty answer proves nothing
+            raise UnexpectedAnswer("the list of uploads may not be complete")
         return uploads
 
     def read_bucket_policy(self, bucket: str) -> dict[str, Any] | None:
@@ -451,9 +460,8 @@ class S3Adapter:
             # An upload cannot show a marker. It is ours if it is for our key in a bucket with our marker.
             bucket, _, key = name.partition("/")
             found = self.inspect_resource("bucket", bucket)
-            if not found["exists"] or not self.list_uploads(bucket, key):
-                return absent
-            marker = found["ownership_marker"]
+            upload_ids = self.list_uploads(bucket, key) if found["exists"] else []
+            return {**(found if upload_ids else absent), "upload_ids": upload_ids}
         else:
             raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}
@@ -487,10 +495,6 @@ class S3Adapter:
         elif resource_type == "object":
             bucket, _, key = name.partition("/")
             self.delete_object(bucket, key)
-        elif resource_type == "upload":
-            bucket, _, key = name.partition("/")
-            for upload_id in self.list_uploads(bucket, key):
-                self.abort_upload(bucket, key, upload_id)
         else:
             raise ValueError("unsupported resource type")
 
@@ -498,18 +502,16 @@ class S3Adapter:
 
     def _send(self, operation: str, accept: set[int] | None = None, /, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
-        self.last_answer, self._sent_status = {}, None
+        self.last_answer = {}
         with _transport_errors():
             try:
                 answer = getattr(self._client, operation)(**parameters)
             except sdk.ClientError as exc:
                 metadata = exc.response.get("ResponseMetadata", {})
                 error = _service_error(operation, exc.response)
-                if self._sent_status == 200:
+                if self._sent_status == 200 and _from_s3(metadata):
                     metadata = {**metadata, "HTTPStatusCode": 200}
-                    if exc.response.get("Error", {}).get("Code") in AUTHORIZATION_CODES:
-                        error = PermissionDenied("the service refused the credential or permission")
-                        error.may_have_applied = True  # it had already begun to answer with a success
+                    error = _error_in_success(str(exc.response.get("Error", {}).get("Code", "")))
                 self._remember(metadata)
                 raise error from None
         metadata = answer["ResponseMetadata"]
@@ -555,6 +557,24 @@ def _from_s3(metadata: dict[str, Any]) -> bool:
     return bool(metadata.get("HTTPHeaders", {}).get("x-amz-request-id"))
 
 
+def _error_in_success(code: str) -> AdapterError:
+    """An error in the body of a 200 answer. The service had begun to report success, so the result is open."""
+    if not ERROR_CODE.fullmatch(code):  # boto3 also calls a success an error if it cannot read it
+        return UnexpectedAnswer("the answer could not be understood")
+    if code in AUTHORIZATION_CODES:
+        error: AdapterError = PermissionDenied("the service refused the credential or permission")
+    elif code == "XMinioStorageFull":
+        error = StorageFull("the cluster reports that its storage is full")
+    elif code in BUSY_CODES:
+        error = ServiceBusy("the service is busy")
+    else:
+        error = ProductError("the service returned an error")
+        error.refused = code in REFUSED_COMPLETIONS
+    error.may_have_applied = True
+    error.code = code
+    return error
+
+
 def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     metadata = response.get("ResponseMetadata", {})
     status = metadata.get("HTTPStatusCode", 0)
@@ -584,8 +604,9 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     else:
         error = ProductError("the service returned an error")
     # The service controls this text, so keep it only when it looks like an S3 error code.
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,63}", code):
+    if ERROR_CODE.fullmatch(code):
         error.code = code
+    error.refused = isinstance(error, ProductError) and status < 500
     return error
 
 

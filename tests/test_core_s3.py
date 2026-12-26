@@ -463,6 +463,95 @@ class UploadTests(CoreTestCase):
         self.assertEqual((result["reason"], result["cleanup_outcome"]), ("connectivity_failure", "SUCCEEDED"))
         self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
 
+    def hide_uploads(self, after):
+        """Uploads are no longer listed once this operation was sent."""
+        def answer(handler):
+            if after in self.stub.operations():
+                send(handler, 200, b"<R><IsTruncated>false</IsTruncated></R>")
+                return "handled"
+        return answer
+
+    def test_refused_uploads_that_are_not_listed_are_not_called_deleted(self):
+        self.stub.answers = {"ListMultipartUploads": self.hide_uploads("ListObjectsV2")}
+        _, result = self.core("S3-MPU-005")
+        self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("UNKNOWN", "MISSING"))
+        self.assertNotIn("DeleteBucket", self.stub.operations())  # or nobody could find them any more
+        self.assertFalse(self.check_files()["clean_pass"])
+        self.stub.answers = {}
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_cleanup_aborts_every_upload_it_has_seen(self):
+        def start_twice(handler):
+            bucket, key = handler.path.partition("?")[0].strip("/").split("/", 1)
+            self.stub.uploads["extra"] = {"name": (bucket, key), "metadata": {}, "parts": {}}
+
+        self.stub.answers = {"CreateMultipartUpload": start_twice, "UploadPart": (403, "AccessDenied", None)}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual((result["cleanup_outcome"], self.stub.uploads), ("SUCCEEDED", {}))
+        operations = self.stub.operations()
+        self.assertEqual(operations.count("AbortMultipartUpload"), 2)
+        self.assertEqual(operations.count("ListMultipartUploads"), 3)  # before, seen, gone: none in between
+
+    def test_bucket_waits_for_an_upload_that_may_still_appear(self):
+        for blocks in (False, True):
+            with self.subTest(uploads_block_delete=blocks):
+                self.in_new_directory()
+                self.stub.uploads_block_delete = blocks
+                names = []
+
+                def lose(handler):
+                    names.append(tuple(handler.path.partition("?")[0].strip("/").split("/", 1)))
+                    return drop(handler)
+
+                self.stub.answers = {"CreateMultipartUpload": lose}
+                _, result = self.core("S3-MPU-001")
+                self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("UNKNOWN", "STATE_UNKNOWN"))
+                self.stub.uploads["late"] = {"name": names[0], "metadata": {}, "parts": {}}
+                self.assertEqual(self.engine().reconcile_and_cleanup(), ("SUCCEEDED", []))
+                self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_unanswered_part_keeps_the_upload_open_for_the_settle_period(self):
+        for scenario, wanted in (("S3-MPU-001", 1), ("S3-MPU-002", 2)):  # the second is sent after the abort
+            with self.subTest(scenario):
+                self.in_new_directory()
+                self.stub.requests.clear()
+                self.stub.answers = {"UploadPart": lambda handler, wanted=wanted: (
+                    drop(handler) if self.stub.operations().count("UploadPart") == wanted else None)}
+                _, result = self.core(scenario)
+                self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("UNKNOWN", "DELETE_INTENT"))
+                self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+                self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_server_faults_are_not_differences(self):
+        def inside_success(handler):
+            send(handler, 200, error("XMinioStorageFull"))
+            return "handled"
+
+        for answer, reason in (((500, "InternalError", None), "product_error"), ((403, "AccessDenied", None), "authorization_failure"),
+                               (inside_success, "storage_full")):
+            with self.subTest(reason):
+                self.in_new_directory()
+                self.stub.answers = {"CompleteMultipartUpload": answer}
+                _, result = self.core("S3-MPU-005")
+                self.assertEqual((result["reason"], result["assertions"]), (reason, []))
+
+    def test_only_a_confirmed_upload_can_be_completed(self):
+        engine, _ = self.core("S3-MPU-001")
+        name = next(r["name"] for r in engine.registry.ordered_records() if r["resource_type"] == "upload")
+        for target in (name, "avf-other/avf-other"):
+            with self.assertRaises(OwnershipViolation):
+                engine._complete_upload(target, lambda: self.fail("the request was sent"))
+
+    def test_small_object_limit_stops_the_large_scenarios(self):
+        with patch.dict(LIMITS, max_object_size_bytes=1024 * 1024):
+            for scenario in ("S3-MPU-001", "S3-MPU-003", "S3-MPU-005"):
+                with self.subTest(scenario):
+                    self.in_new_directory()
+                    _, result = self.core(scenario)
+                    self.assertEqual(result["observed_test_outcome"], "SKIPPED")
+        self.assertNotIn("CreateBucket", self.stub.operations())
+
     def test_nothing_starts_if_uploads_cannot_be_listed(self):
         self.stub.answers = {"ListMultipartUploads": (403, "AccessDenied", None)}
         _, result = self.core("S3-MPU-001")

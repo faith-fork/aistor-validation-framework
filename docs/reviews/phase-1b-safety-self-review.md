@@ -129,3 +129,17 @@ A fifth review, by a separate Claude agent at `dc52f2c`, covered the fixes in `0
 | - | - | 19 checks without a test | Tests added; one redundant check removed |
 
 These fixes were checked only by their author. The owner asked for the five tests to run on `cl1miniossl` once they were made.
+
+A sixth review, by a separate Claude agent at `35851dd`, covered the fixes above and the multipart tests. It recommended **approving** the changes up to `a07e54b`, found nothing that puts the batch A results in doubt, and requested **changes** to the multipart tests.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | Medium | An unfinished upload could be left behind and reported as deleted, because the stand-in refused to delete such a bucket and a real cluster may not | A list must say that it is complete; a refused completion keeps the upload open; cleanup aborts what it has seen; a bucket is kept until its uploads are resolved |
+| M2 | Medium | A server fault was reported as a difference from AWS | Only a clear refusal is an observation |
+| L1 | Low | A successful answer that could not be read was a product error | An unexpected answer |
+| L2 | Low | The steps to change the policy failed on second use | Corrected, with a restore command |
+| L3 | Low | The permission to cancel is not checked first | Documented; `S3-MPU-002` runs first |
+| L4, L5 | Low | Outdated documents; one citation | Corrected |
+| - | - | 14 changes that no test noticed | Tests added or redundant checks removed. Three are covered by a second check |
+
+These fixes were checked only by their author.

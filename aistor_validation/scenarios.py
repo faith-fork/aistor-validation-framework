@@ -334,10 +334,12 @@ def _complete(run: RunEngine, bucket: str, key: str, upload_id: str, parts: list
 
 
 def _refusal(action: Callable[[], Any]) -> str:
-    """The error code of a request that must be refused."""
+    """The error code of a request that must be refused. A server fault is not a refusal."""
     try:
         action()
     except ProductError as exc:
+        if not exc.refused:
+            raise
         return exc.code
     return "accepted"
 
@@ -370,13 +372,12 @@ def _multipart_abort(run: RunEngine) -> None:
     _part(run, bucket, key, upload, 1, SMALL_PART)
     run._assert("unfinished_upload_is_listed", name, "listed", _listed(run, bucket, key, upload), stop=False)
 
-    run._checkpoint()
     run._delete_owned("upload", name, run._inspect("upload", name), lambda: run.adapter.abort_upload(bucket, key, upload))
     run._assert("aborted_upload_is_not_listed", name, "not listed", _listed(run, bucket, key, upload), stop=False)
     # The record stays open, so cleanup looks again in case this part is accepted after all.
-    run._checkpoint()
-    observed = _refusal(lambda: run._call(
-        "UploadPart", name, lambda: run.adapter.upload_part(bucket, key, upload, 2, SMALL_PART), mutation=True))
+    observed = _refusal(lambda: run._change(
+        "upload", name, "UploadPart", lambda: run.adapter.upload_part(bucket, key, upload, 2, SMALL_PART),
+        state="DELETE_INTENT"))
     run._assert("aborted_upload_accepts_no_part", name, "NoSuchUpload", observed, stop=False)
     page = run._call("ListObjectsV2", bucket, lambda: run.adapter.list_objects(bucket))
     run._assert("aborted_upload_leaves_no_object", bucket, 0, len(page["keys"]), stop=False)
@@ -423,7 +424,7 @@ def _multipart_refused(run: RunEngine) -> None:
 _BUCKET = ("CreateBucket", "PutBucketTagging")
 _UPLOAD = (*_BUCKET, "ListMultipartUploads", "CreateMultipartUpload", "UploadPart")
 _UPLOAD_PERMISSIONS = frozenset({"s3:AbortMultipartUpload", "s3:ListBucketMultipartUploads"})
-_MULTIPART, _COMPLETE, _ABORT = f"{_GUIDE}mpuoverview.html", f"{_API}CompleteMultipartUpload.html", f"{_API}AbortMultipartUpload.html"
+_MULTIPART, _COMPLETE = f"{_GUIDE}mpuoverview.html", f"{_API}CompleteMultipartUpload.html"
 _CLEANUP = ("DeleteObject", "DeleteBucket")
 _CONSISTENCY, _TAGGING = f"{_GUIDE}Welcome.html", f"{_GUIDE}object-tagging.html"
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
@@ -564,7 +565,7 @@ SCENARIOS = {
         (
             Check("unfinished_upload_is_listed", "The unfinished upload is listed", f"{_API}ListMultipartUploads.html"),
             Check("aborted_upload_is_not_listed", "After cancelling, it is not listed", f"{_API}ListMultipartUploads.html"),
-            Check("aborted_upload_accepts_no_part", "After cancelling, another part is refused", _ABORT),
+            Check("aborted_upload_accepts_no_part", "After cancelling, another part is refused (NoSuchUpload)", f"{_API}UploadPart.html"),
             Check("aborted_upload_leaves_no_object", "No file was created", _MULTIPART),
         ),
         _multipart_abort, permissions=_UPLOAD_PERMISSIONS, largest_object=len(SMALL_PART),

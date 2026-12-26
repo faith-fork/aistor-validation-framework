@@ -18,10 +18,10 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 `S3-MPU-001`, `S3-MPU-002`, `S3-MPU-003` and `S3-MPU-005` are built and tested only against the local stand-in. The framework refuses them on a real cluster. Before they run:
 
-1. An independent review, also of the fixes made after `dc52f2c`.
-2. The owner approves three more permissions for the runner's user: `s3:AbortMultipartUpload`, `s3:ListBucketMultipartUploads` and `s3:ListMultipartUploadParts` ([steps](../operations/runner-credential.md#change-the-policy)).
-3. The owner approves the larger object size and attests the changed profile.
-4. The owner authorizes the run.
+1. *Done at `35851dd`.* An independent review, also of the fixes made after `dc52f2c`. The fixes that followed were checked only by their author.
+2. *Done on 2026-12-26.* The owner approves three more permissions for the runner's user: `s3:AbortMultipartUpload`, `s3:ListBucketMultipartUploads` and `s3:ListMultipartUploadParts` ([steps](../operations/runner-credential.md#change-the-policy)).
+3. *Done on 2026-12-26.* The owner approves the larger object size and attests the changed profile.
+4. The owner authorizes the run. `S3-MPU-002` goes first: it is the smallest, and it shows whether cancelling is allowed, which cleanup depends on.
 
 The AWS pages read on 2026-12-26 do not state what listing the parts of a cancelled upload returns, or whether an upload can be completed correctly after a refused attempt. Those are not checked.
 
@@ -65,7 +65,7 @@ Batch A leaves out what the AWS pages read on 2026-12-26 do not state: copying a
 ## New safety work
 
 - **Unfinished uploads are resources.** *Built.* They take space but do not show up in a normal listing. Each is registered before it starts and aborted in cleanup. An upload cannot carry our marker, so it counts as ours only if it is for the registered key in a bucket that carries this run's marker. Cleanup finds it by listing, not by its ID, so a lost reply does not hide it. Each test first checks that it may list uploads.
-- **Size.** Every part except the last must be at least 5 MiB on [AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html). The profile for `cl1miniossl` allows 1 MiB per object, so it refuses `S3-MPU-001`, `S3-MPU-003` and `S3-MPU-005`. They need 6 MiB (`max_object_size_bytes`: 6291456), and changing the profile needs a new attestation by the owner.
+- **Size.** Every part except the last must be at least 5 MiB on [AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html). `S3-MPU-001`, `S3-MPU-003` and `S3-MPU-005` therefore need a profile that allows 6 MiB per object (`max_object_size_bytes`: 6291456). Changing a profile needs a new attestation by the owner.
 - **Unusual names.** The credential and the adapter only allow object names starting with `avf-`. Names that start differently, such as a leading slash, stay out unless the owner widens that rule.
 - **Free space.** Check that every drive has room before a run. The first object test failed because the cluster was full.
 

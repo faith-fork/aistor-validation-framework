@@ -64,20 +64,29 @@ mc -C "$DIR/$CLUSTER-mc" admin user list "avf-$CLUSTER"                         
 
 ## Change the policy
 
-When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26. The example also contains the three multipart upload permissions, which are not on the cluster yet.
+When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26. The multipart upload permissions followed the same day.
+
+First keep a copy, and look at it:
 
 ```sh
-( set -C; mc admin policy info "$CLUSTER" "$NAME" --json > "$DIR/$CLUSTER-policy.before.json" )   # a copy to go back to
-mc admin policy entities "$CLUSTER" --policy "$NAME"          # stop unless only avf-runner uses it
-diff "$DIR/$CLUSTER-policy.json" examples/runner-policy.json   # stop unless only the approved lines differ
+CLUSTER=cl1miniossl
+NAME=avf-runner
+DIR=/root/.config/aistor-validation
+umask 077
+BEFORE="$DIR/$CLUSTER-policy.before-$(date -u +%Y%m%dT%H%M%SZ).json"
+mc admin policy info "$CLUSTER" "$NAME" --json | jq -e .policyInfo.Policy > "$BEFORE" &&
+mc admin policy entities "$CLUSTER" --policy "$NAME" &&
+diff <(jq -S . "$BEFORE") <(jq -S . examples/runner-policy.json)
 ```
 
-Compare the saved copy with `$CLUSTER-policy.json` too, in case someone changed the cluster's policy by hand. Then replace it, and repeat [the checks above](#check-it):
+**Stop unless** only `avf-runner` uses the policy, and the difference is exactly what the owner approved. The order of a list may differ. Then replace the policy, and repeat [the checks above](#check-it):
 
 ```sh
-mc admin policy create "$CLUSTER" "$NAME" examples/runner-policy.json &&
+test -s "$BEFORE" && mc admin policy create "$CLUSTER" "$NAME" examples/runner-policy.json &&
 cat examples/runner-policy.json > "$DIR/$CLUSTER-policy.json"
 ```
+
+To go back, use the copy: `mc admin policy create "$CLUSTER" "$NAME" "$BEFORE"`. This has not been tried on a cluster.
 
 ## Remove it
 

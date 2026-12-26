@@ -68,7 +68,7 @@ A name alone does not prove ownership: a delete also requires the run's ownershi
 | `RETAINED_INTENTIONALLY` | Object Lock or another retention rule forbids deletion | Nothing. **Not implemented:** no code sets this state | At the end of retention |
 | `DELETE_CONFIRMED`, `NOT_CREATED`, `NOT_OWNED` | Finished | Nothing | Yes |
 
-- **Unfinished multipart uploads** are registered as `upload`. Completing one sets it to `DELETE_INTENT`, because success makes it disappear.
+- **Unfinished multipart uploads** are registered as `upload`. Completing one sets it to `DELETE_INTENT`, because success makes it disappear; after a refusal it is `CREATE_CONFIRMED` again. Its bucket is not deleted while an upload in it is unresolved, because the upload could then no longer be found. After an unanswered part, an upload stays `DELETE_INTENT` for the settle period.
 - **Operator resolution.** For `MISSING`, or `STATE_UNKNOWN` without a marker, the operator finds out what happened. They then write the resource name, explanation, time and their name in the deletion record. After that the recovery files may be deleted. The framework never changes such a resource by itself.
 - **Retention contract**, required before any scenario may retain a resource: the scenario declares it in its cleanup contract; the registry record gets a reason and a `retain_until_utc` read back from the cluster; the run is not a clean pass; and after that time `reconcile` checks the marker and deletes the resource like any other. Until this is built, such scenarios may not be added.
 
@@ -182,8 +182,8 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, first used by the probe runs | Done |
 | Dedicated runner credential | Created on the first lab cluster; read-only checks passed on 2026-12-26. Not created on the second. Used by the probe runs | Done for the first cluster |
 | Terminal redaction of resolved credentials | Implemented. The credential is read from its private file and registered before anything is printed. Tested with synthetic values and used by the probe runs | Done |
-| Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; later changes were [reviewed](../reviews/phase-1b-safety-self-review.md) up to `b6a86b8` | Owner's decision on the later changes |
-| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only the probe or, after it passes there, the small object test. Used by the probe runs | Owner's decision on the later changes |
+| Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; later changes were [reviewed](../reviews/phase-1b-safety-self-review.md) up to `35851dd` | Owner's decision on the later changes |
+| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only scenarios with `on_real_cluster` set, after the probe has passed there. Used by all real runs | Owner's decision on the later changes |
 | Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |
