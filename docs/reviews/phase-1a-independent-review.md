@@ -24,7 +24,7 @@
 | M7 | Assertion evidence always `SUCCESS` | Records the actual result and both values |
 | M8 | HTML incomplete; files not tagged | Notice, all fields, `FAKE_ADAPTER` in every run file |
 | M9 | Identity check could not fail in the CLI | Fake cluster has its own stored identity; `--simulated-identity` |
-| M10 | Attestation bound to a label only | Separate per cluster; bound to its identity and a content digest; future times refused |
+| M10 | Attestation bound to a label only | Separate per cluster; bound to its identity and a content digest; times more than five minutes ahead refused |
 | M11 | Missing run metadata | Profile, catalogue and framework revisions, attempt |
 | L1–L6 | Names, exit codes, lost assertions, rewritten history, end times, scope | Fixed |
 | L7 | Portability undeclared | `pyproject.toml` and docs state Linux and Python 3.9+ |
@@ -47,4 +47,16 @@ A design-level assessment by ChatGPT on 2026-12-26 supported the direction. It w
 
 | Reviewer | Commit | Decision | Date |
 |---|---|---|---|
-| *pending* | | | |
+| Codex | `09eefb120723056732cd111821f68f1dddc703f1` | REQUEST CHANGES | 2026-12-26 |
+| *pending re-review* | | | |
+
+## Codex findings and resolution
+
+Claims 1–4 and 6 held within the limits in the developer guide. Claim 5 did not.
+
+| Severity | Finding | Resolution |
+|---|---|---|
+| Medium | An access-key-shaped run ID was printed in error output | Refused before anything is created. All command output, including argument errors, now passes through `sanitize` |
+| Low | The five-minute clock allowance was undocumented | Documented, and tested on both sides |
+
+Fixing the first finding also corrected two related defects: `--simulated-identity` accepted the same values, and interrupting `profile-digest` caused a traceback.

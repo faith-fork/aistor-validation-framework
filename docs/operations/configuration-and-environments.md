@@ -63,7 +63,7 @@ environment:
         no_customer_data_or_preservation_workloads: true
 ```
 
-The example is illustrative and is not an attestation for the current clusters. One cluster's attestation never applies to the other. The digest covers the whole profile except the attestations, so any later edit invalidates it. The time must be UTC and not in the future.
+The example is illustrative and is not an attestation for the current clusters. One cluster's attestation never applies to the other. The digest covers the whole profile except the attestations, so any later edit invalidates it. The time must be UTC. Times up to five minutes ahead are accepted, to allow for clock differences between machines; anything later is refused.
 
 The Phase 1A validator accepts JSON only. It refuses unknown fields, duplicate fields and any credential reference that is not a plain `fake://` or `secretref://` path.
 

@@ -119,12 +119,17 @@ class EnvironmentProfileTests(unittest.TestCase):
         self.environment["name"] = "edited"
         self.assertIn("content", self.rejected())
 
+    def test_attestation_allows_small_clock_skew(self):
+        self.attest(attested_at_utc=(datetime.now(timezone.utc) + timedelta(minutes=4)).isoformat())
+        validate_profile(self.profile)
+
     def test_attestation_rejects_bad_values(self):
         future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         for overrides in (
             {"attested_at_utc": future},
             {"attested_at_utc": "2026-01-01T00:00:00"},
             {"attested_at_utc": "2026-01-01T00:00:00+05:30"},
+            {"attested_at_utc": (datetime.now(timezone.utc) + timedelta(minutes=6)).isoformat()},
             {"attested_by": True},
             {"profile_revision": "older"},
             {"no_customer_data_or_preservation_workloads": "yes"},
@@ -662,6 +667,17 @@ class ReportTests(TemporaryDirectoryTestCase):
 
 
 class CommandLineTests(TemporaryDirectoryTestCase):
+    KEY = "AKIA" + "SYNTHETIC0000000"  # synthetic, access-key-shaped
+
+    def run_captured(self, command, *extra):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        arguments = [command, "--profile", str(PROFILE_PATH), "--output-dir", str(self.dir), *extra]
+        if command == "reconcile" and "--run-id" not in extra:
+            arguments += ["--run-id", "a"]
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli.main(arguments)
+        return code, json.loads(stdout.getvalue()), stdout.getvalue() + stderr.getvalue()
+
     def run_cli(self, command, *extra):
         stdout = io.StringIO()
         arguments = [command, "--profile", str(PROFILE_PATH), *extra]
@@ -694,6 +710,37 @@ class CommandLineTests(TemporaryDirectoryTestCase):
                          (0, "SUCCEEDED", "INCONCLUSIVE"))
         self.assertEqual(self.run_cli("reconcile", "--run-id", "nope")[0], 2)
         self.assertFalse((self.dir / "nope").exists())
+
+    def test_credential_shaped_input_is_refused_before_anything_is_created(self):
+        for command, option in (("run", "--run-id"), ("reconcile", "--run-id"), ("run", "--simulated-identity")):
+            for value in (self.KEY, f"x-{self.KEY}-y"):
+                with self.subTest(command=command, option=option, value=value):
+                    code, output, text = self.run_captured(command, option, value)
+                    self.assertEqual(code, 2)
+                    self.assertNotIn(self.KEY, text)
+                    self.assertEqual(list(self.dir.iterdir()), [])
+        with self.assertRaises(InvalidRunId):
+            new_engine(self.dir, run_id=self.KEY)
+
+    def test_error_and_interruption_output_is_sanitized(self):
+        # Bypass validation to prove that output is safe on its own.
+        for error, expected in ((OSError("raw"), 3), (KeyboardInterrupt(), 130)):
+            with self.subTest(error=type(error).__name__), patch.object(cli, "_dispatch", side_effect=error):
+                code, output, text = self.run_captured("run", "--run-id", self.KEY)
+                self.assertEqual((code, output["run_id"]), (expected, "[REDACTED]"))
+                self.assertNotIn(self.KEY, text)
+
+    def test_interrupted_profile_digest_exits_cleanly(self):
+        with patch.object(cli, "_dispatch", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.run_cli("profile-digest")[0], 130)
+
+    def test_argument_errors_are_sanitized(self):
+        for extra in (["--settle-seconds", self.KEY], ["--run-id", "a", self.KEY]):
+            stderr = io.StringIO()
+            with self.subTest(extra=extra), redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+                cli.main(["reconcile", "--profile", "p", "--output-dir", "o", "--run-id", "a", *extra])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertNotIn(self.KEY, stderr.getvalue())
 
     def test_framework_error_hides_raw_message(self):
         with patch.object(cli.RunEngine, "run", side_effect=OSError("raw-detail")):

@@ -58,6 +58,15 @@ class AssertionMismatch(Exception):
     """An observed value did not match the scenario contract."""
 
 
+def validate_run_id(run_id: str) -> str:
+    """Accept only a safe directory name that does not look like credential material."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", run_id):
+        raise InvalidRunId("run ID must be 1-64 letters, digits, underscores or hyphens")
+    if sanitize(run_id) != run_id:
+        raise InvalidRunId("run ID looks like credential material")
+    return run_id
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -78,9 +87,7 @@ class RunEngine:
         validate_profile(profile)
         if getattr(adapter, "execution_target", None) != "FAKE_ADAPTER":
             raise ValueError("Phase 1A accepts fake adapters only")
-        self.run_id = uuid.uuid4().hex if run_id is None else run_id
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", self.run_id):
-            raise InvalidRunId("run ID must be 1-64 letters, digits, underscores or hyphens")
+        self.run_id = uuid.uuid4().hex if run_id is None else validate_run_id(run_id)
         self.profile = profile
         self.profile_sha256 = profile_sha256
         self.adapter = adapter

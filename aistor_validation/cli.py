@@ -11,13 +11,21 @@ import json
 import sys
 import uuid
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NoReturn, Sequence
 
-from .config import ProfileError, load_profile, profile_content_sha256, read_profile
-from .engine import DEFAULT_SETTLE_SECONDS, InvalidRunId, RunConflict, RunEngine
+from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
+from .engine import DEFAULT_SETTLE_SECONDS, InvalidRunId, RunConflict, RunEngine, validate_run_id
 from .errors import AdapterError
+from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
 from .reporting import is_clean_pass
+
+
+class _SafeArgumentParser(argparse.ArgumentParser):
+    """argparse echoes rejected values, so sanitize its message. Subparsers inherit this class."""
+
+    def error(self, message: str) -> NoReturn:
+        super().error(sanitize(message))
 
 
 def _non_negative(value: str) -> float:
@@ -28,7 +36,7 @@ def _non_negative(value: str) -> float:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the AIStor framework's fake-adapter vertical slice")
+    parser = _SafeArgumentParser(description="Run the AIStor framework's fake-adapter vertical slice")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run S3-OBJ-CRUD-FAKE-001 against a simulated cluster")
     reconcile = commands.add_parser("reconcile", help="finish cleanup for an interrupted or uncleaned run")
@@ -53,7 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _emit(document: dict[str, Any]) -> None:
-    print(json.dumps(document, sort_keys=True))
+    """The only place that writes command output, so everything printed is sanitized."""
+    print(json.dumps(sanitize(document), sort_keys=True))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -67,7 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit({"error": "run_refused", "reason": str(exc)})
         return 2
     except KeyboardInterrupt:
-        _emit({"error": "interrupted", "run_id": args.run_id, "reason": "use the reconcile command"})
+        _emit({"error": "interrupted", "run_id": getattr(args, "run_id", None), "reason": "reconcile the run if one started"})
         return 130
     except Exception as exc:  # message withheld: it may carry unsanitized detail
         _emit({"error": "framework_error", "run_id": getattr(args, "run_id", None), "type": type(exc).__name__})
@@ -79,6 +88,14 @@ def _dispatch(args: argparse.Namespace) -> int:
         _emit({"profile_content_sha256": profile_content_sha256(read_profile(args.profile)[0])})
         return 0
 
+    # Check identifiers before anything is created on disk.
+    if args.run_id is not None:
+        validate_run_id(args.run_id)
+    simulated_identity = getattr(args, "simulated_identity", None)
+    if simulated_identity is not None and (
+        not LABEL_PATTERN.fullmatch(simulated_identity) or sanitize(simulated_identity) != simulated_identity
+    ):
+        raise RunConflict("simulated identity must be a plain label, not credential material")
     profile, profile_sha256 = load_profile(args.profile)
     target = profile["environment"]["clusters"][0]
     if args.run_id is None:
@@ -87,7 +104,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     try:
         adapter = PersistentFakeS3Adapter(
             args.output_dir / f"fake-cluster.{target['alias']}.json",
-            cluster_identity=getattr(args, "simulated_identity", None) or target["expected_identity"],
+            cluster_identity=simulated_identity or target["expected_identity"],
             must_exist=args.command == "reconcile",
         )
     except AdapterError as exc:
