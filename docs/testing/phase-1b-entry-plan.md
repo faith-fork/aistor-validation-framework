@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and has run only locally. This document does not authorize a run.
+**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). This document does not authorize a run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -43,7 +43,7 @@ A lost create reply is tested only locally. The server sees a normal create, so 
 | Tag ignored or rejected, repeat create conflicts | Tag straight after a confirmed create. An unanswered create stays `UNKNOWN` for operator review |
 | Repeat create succeeds | A success reply alone is not ownership. Stop and redesign before any cleanup is automated |
 
-The first run gave the second row, and the framework now follows it. `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
+The runs gave the second row, and the framework follows it ([ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md)). `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
 
 A random bucket name makes a collision unlikely. It is supporting evidence, not proof.
 
@@ -58,6 +58,18 @@ A random bucket name makes a collision unlikely. It is supporting evidence, not 
 | Create without seeing the reply, delete by marker | Not reached |
 
 This matches the second row above. It is one observation, not proof that AIStor never supports this; a missing permission that AIStor does not report is also possible. The run left one empty bucket, because the framework does not delete without a marker. It was deleted by hand the same day, with the owner's approval.
+
+### Result of the second run
+
+Same cluster, release, credential and day, with `S3-BKT-PROBE-002`. One run, clean pass:
+
+| Step | Observed |
+|---|---|
+| Create, then tag in a second request | 200 and 200; the tag was read back correctly |
+| Repeat the create | 409 `BucketAlreadyOwnedByYou` |
+| Delete by tag | 204, then 404 when looked up |
+
+Every answer carried a request ID. No bucket was left.
 
 ## Scope
 

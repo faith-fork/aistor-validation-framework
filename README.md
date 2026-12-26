@@ -5,7 +5,7 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 ## Project status
 
 **Current milestone:** Phase 1B, preparing the first small run on a lab cluster; the Phase 0C review gate remains open
-**Implementation status:** Phase 1A fake-adapter slice independently approved ([record](docs/reviews/phase-1a-independent-review.md)); the S3 adapter is approved. One small probe can run on a real cluster behind [several checks](docs/guides/operator-guide.md#run-the-probe-on-a-real-cluster); it ran once ([result](docs/testing/phase-1b-entry-plan.md#result-of-the-first-run))
+**Implementation status:** Phase 1A fake-adapter slice independently approved ([record](docs/reviews/phase-1a-independent-review.md)); the S3 adapter is approved. One small probe can run on a real cluster behind [several checks](docs/guides/operator-guide.md#run-the-probe-on-a-real-cluster); it passed on one cluster ([result](docs/testing/phase-1b-entry-plan.md#result-of-the-second-run))
 **Target platform:** MinIO AIStor on Linux bare metal
 **Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 

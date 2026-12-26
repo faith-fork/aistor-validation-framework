@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval and is not reviewed. It was reviewed and corrected, and the owner authorized one probe run on `cl1miniossl` on 2026-12-26 ([result](../testing/phase-1b-entry-plan.md#result-of-the-first-run)).
+- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval and is not reviewed. It was reviewed and corrected, and the owner authorized two probe runs on `cl1miniossl` on 2026-12-26; the second passed ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-run)).
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
@@ -69,7 +69,7 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 ## Immediate implementation order
 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
-2. Review the real-cluster path, then run `check-target` and the [probe](../guides/operator-guide.md#run-the-probe-on-a-real-cluster) on one cluster, each with the owner's authorization.
+2. Independently review the changes made after `250f246` and [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md). Then allow one small object put, get, head and delete on `cl1miniossl`, with the owner's authorization.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
 5. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
