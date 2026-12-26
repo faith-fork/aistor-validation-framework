@@ -722,6 +722,17 @@ class CommandLineTests(TemporaryDirectoryTestCase):
         with self.assertRaises(InvalidRunId):
             new_engine(self.dir, run_id=self.KEY)
 
+    def test_report_paths_are_printed_as_given_except_recognized_credentials(self):
+        # The redaction contract for paths: shapes are removed, ordinary labels are not detectable.
+        for name, printed in (("private-looking-label", "private-looking-label"), (f"x-{self.KEY}-y", "x-[REDACTED]-y")):
+            with self.subTest(name=name):
+                code, output, text = self.run_captured("run", "--run-id", "a", "--output-dir", str(self.dir / name))
+                self.assertEqual(code, 0)
+                self.assertEqual(output["report_json"], str(self.dir / printed / "a" / "run.json"))
+                self.assertEqual(output["report_html"], str(self.dir / printed / "a" / "report.html"))
+                self.assertNotIn(self.KEY, text)
+                self.assertTrue((self.dir / name / "a" / "run.json").is_file())
+
     def test_error_and_interruption_output_is_sanitized(self):
         # Bypass validation to prove that output is safe on its own.
         for error, expected in ((OSError("raw"), 3), (KeyboardInterrupt(), 130)):

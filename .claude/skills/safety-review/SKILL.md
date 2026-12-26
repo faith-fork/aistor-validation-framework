@@ -26,7 +26,7 @@ Read-only: report findings and do not fix them unless asked. Do not contact a cl
 - Does an unexpected exception skip other cleanup or the report?
 
 **Secrets**
-- Does every new output pass through `sanitize`?
+- Does every new output pass through `sanitize`, with the known secret values when real credentials are in use?
 - Can a raw exception, header, URL or profile value reach a file or the terminal?
 
 **Claims**

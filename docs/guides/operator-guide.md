@@ -10,7 +10,7 @@ python3 -m aistor_validation run \
   --output-dir .local/runs
 ```
 
-The run ID is printed to stderr when generated. Use `--run-id` to choose one; IDs cannot be reused. Never put a credential in a run ID: ones shaped like AWS access keys are refused, but other secrets have no recognizable shape. `--simulated-identity NAME` makes a **newly created** fake cluster report another identity, to see the identity check refuse. Use a fresh `--output-dir` for that: an existing fake cluster keeps its identity.
+The run ID is printed to stderr when generated. Use `--run-id` to choose one; IDs cannot be reused. Never put a secret in a run ID, `--output-dir` or any other argument. Report paths are printed as given; only recognized credential shapes are refused or redacted. If a path contains `[REDACTED]`, the real directory still has its original name. `--simulated-identity NAME` makes a **newly created** fake cluster report another identity, to see the identity check refuse. Use a fresh `--output-dir` for that: an existing fake cluster keeps its identity.
 
 ## Exit codes
 

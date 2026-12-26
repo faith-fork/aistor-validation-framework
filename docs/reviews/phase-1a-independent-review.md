@@ -40,7 +40,11 @@ Inspect the code independently; do not rely on the table above. Try to disprove 
 2. PASS is impossible with a missing or false assertion.
 3. Reconciling repeatedly is safe and never widens what may be deleted.
 4. A process death at any point ends in verified cleanup or an honest `UNKNOWN`.
-5. No secret, raw exception or signed URL reaches a file or the terminal.
+5. Redaction meets this contract, and no more:
+   - Recognized credential shapes, sensitive fields and signed-URL query credentials are removed from run files and terminal output.
+   - Secret values given to the engine are also removed from run files.
+   - Raw text from unexpected exceptions is never written or printed.
+   - Labels and paths chosen by the operator are otherwise shown as given. A secret in one of them is **not** detected unless it has a recognized shape.
 6. One cluster's attestation cannot be used for the other.
 
 A design-level assessment by ChatGPT on 2026-12-26 supported the direction. It was based on a summary, not the code, so it is not the independent review.
@@ -48,15 +52,17 @@ A design-level assessment by ChatGPT on 2026-12-26 supported the direction. It w
 | Reviewer | Commit | Decision | Date |
 |---|---|---|---|
 | Codex | `09eefb120723056732cd111821f68f1dddc703f1` | REQUEST CHANGES | 2026-12-26 |
+| Codex | `e254c850775ddc8f9c484e9bee0b80a21a03f7da` | REQUEST CHANGES | 2026-12-26 |
 | *pending re-review* | | | |
 
 ## Codex findings and resolution
 
-Claims 1–4 and 6 held within the limits in the developer guide. Claim 5 did not.
+In the first review, claims 1–4 and 6 held within the limits in the developer guide. Claim 5 did not.
 
 | Severity | Finding | Resolution |
 |---|---|---|
 | Medium | An access-key-shaped run ID was printed in error output | Refused before anything is created. All command output, including argument errors, now passes through `sanitize` |
 | Low | The five-minute clock allowance was undocumented | Documented, and tested on both sides |
+| Low (second review) | Claim 5 was absolute, but an arbitrary sensitive label in `--output-dir` is printed in the report paths | Claim 5 narrowed to what redaction guarantees; paths stay visible because operators need them. Both sides of the contract are tested |
 
 Fixing the first finding also corrected two related defects: `--simulated-identity` accepted the same values, and interrupting `profile-digest` caused a traceback.

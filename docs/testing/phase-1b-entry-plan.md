@@ -10,6 +10,7 @@ Phase 1B proves that the safety model holds on a real cluster. It is not a featu
 2. The Phase 0B review decision is recorded.
 3. Each cluster has its own recorded attestation, and its expected identity is matched to an authoritative source.
 4. The owner authorizes the run, naming the cluster and the credential alias.
+5. Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
 
 ## The bucket ownership question
 

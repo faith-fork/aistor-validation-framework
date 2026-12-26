@@ -53,6 +53,7 @@ python3 -m unittest tests.test_fake_execution.OwnershipTests   # one group
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
-- **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label cannot be detected.
+- **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
+- **Terminal output does not know secret values.** `_emit` in `cli.py` recognizes shapes only; run files also remove the values given to the engine. Before Phase 1B resolves a real credential, `_emit` must receive those values too.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.
 - **Power loss is untested.** Files are fsynced, but only process death is exercised.
