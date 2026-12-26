@@ -123,7 +123,7 @@ def error(code):
 
 
 def send(handler, status, body=b"", headers=None):
-    headers = {"x-amz-request-id": "stub-request", **(headers or {})}
+    headers = {"x-amz-request-id": "stub-request", "x-avf-test-stand-in": "yes", **(headers or {})}
     handler.send_response(status)
     for name, value in headers.items():
         if value is not None:

@@ -14,7 +14,8 @@ from typing import Any, Iterable, Iterator
 MACHINE_ID_PATH = Path("/etc/machine-id")
 # Deliberately not configurable: another output directory or profile must not bypass the lock.
 HOST_LOCK_DIRECTORY = Path("/run/lock/aistor-validation")
-FAKE_TARGET = "FAKE_ADAPTER"
+# Neither can reach a cluster. LOCAL_STAND_IN is the boto3 adapter against a test server on this machine.
+SIMULATED_TARGETS = frozenset({"FAKE_ADAPTER", "LOCAL_STAND_IN"})
 
 
 class RunnerRefused(RuntimeError):
@@ -36,7 +37,7 @@ def verify_runner(profile: dict[str, Any], execution_target: str) -> None:
     """Real targets must name this host. A simulation may leave the field out, never get it wrong."""
     permitted = profile["environment"].get("runner_id_sha256")
     if permitted is None:
-        if execution_target == FAKE_TARGET:
+        if execution_target in SIMULATED_TARGETS:
             return
         raise RunnerRefused("the profile does not name a permitted runner host")
     if permitted != runner_id_sha256():
@@ -45,7 +46,7 @@ def verify_runner(profile: dict[str, Any], execution_target: str) -> None:
 
 def lock_directory(execution_target: str, output_root: Path) -> Path:
     """A simulated cluster lives in the output directory, so its lock does too."""
-    return output_root / ".cluster-locks" if execution_target == FAKE_TARGET else HOST_LOCK_DIRECTORY
+    return output_root / ".cluster-locks" if execution_target in SIMULATED_TARGETS else HOST_LOCK_DIRECTORY
 
 
 @contextmanager

@@ -42,7 +42,10 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 
 ## The S3 adapter
 
-`s3_adapter.py` uses `boto3`. It is **not connected** to the engine or command line, and has only run against `tests/s3_stub.py` on this machine. The engine still refuses real targets.
+`s3_adapter.py` uses `boto3`. The engine accepts it only against `tests/s3_stub.py`, a test server on this machine; those runs are tagged `LOCAL_STAND_IN`. **Real targets (`AISTOR`) are refused in code**, and no command creates the adapter.
+
+- A stand-in uses plain `http` on a loopback address. A local port could be a tunnel to a real cluster, so the server must also identify itself with a header before anything is written.
+- The engine refuses the adapter if its credentials are not registered for redaction, or its limits differ from the profile's.
 
 - It sends each request once. Retries and region redirects are blocked, because either could repeat a write without the framework knowing.
 - It ignores `~/.aws`, `AWS_*` variables and proxy settings. Endpoint, credential and certificate bundle are passed in.
@@ -50,7 +53,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 - An answer without an S3 request ID proves nothing, so a load balancer's 404 is not taken as "gone".
 - Error text from the service is dropped. Only a plain error code is kept.
 
-`boto3` is pinned exactly because two of these guards depend on its internals. After changing the version, run `tests.test_s3_adapter`.
+`boto3` is pinned exactly because two of these guards depend on its internals. After changing the version, run `tests.test_s3_adapter` and `tests.test_s3_engine`.
 
 ## Tests
 
@@ -58,7 +61,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python -m unittest tests.test_fake_execution.OwnershipTests   # one group
 .venv/bin/python -m unittest tests.test_run_safety                      # cancellation, locks, evidence, secrets
-.venv/bin/python -m unittest tests.test_s3_adapter                      # boto3 adapter against a local stand-in
+.venv/bin/python -m unittest tests.test_s3_adapter tests.test_s3_engine  # boto3 adapter, alone and with the engine
 ```
 
 When you change a report field, update the schema in `schemas/`; `tests/test_schemas.py` compares the two. `FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
@@ -72,6 +75,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
+- **Before a real run, code must still be written for:** the endpoint in the profile, resolving credentials, checking the cluster's identity, and refusing writes without a valid [restriction record](../design/execution-and-dependencies.md#one-runner-host-per-cluster).
 - **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
 - **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.

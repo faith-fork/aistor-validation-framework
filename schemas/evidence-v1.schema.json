@@ -20,7 +20,10 @@
       "minLength": 1
     },
     "execution_target": {
-      "const": "FAKE_ADAPTER"
+      "enum": [
+        "FAKE_ADAPTER",
+        "LOCAL_STAND_IN"
+      ]
     },
     "records": {
       "type": "array",
@@ -136,6 +139,15 @@
         },
         "assertion": {
           "$ref": "#/$defs/assertion"
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "http_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
         }
       }
     }

@@ -30,7 +30,7 @@ Read-only: report findings and do not fix them unless asked. Do not contact a cl
 - Can a raw exception, header, URL or profile value reach a file or the terminal?
 
 **Claims**
-- Is every fake result tagged `FAKE_ADAPTER`?
+- Is every fake result tagged `FAKE_ADAPTER` or `LOCAL_STAND_IN`, with the simulation notice?
 - Do the docs claim more than the tests prove?
 
 3. Run the full suite. For each new safety check, disable it in a scratch copy and confirm that a test fails.

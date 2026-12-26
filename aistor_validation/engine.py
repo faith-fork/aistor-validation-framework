@@ -1,4 +1,4 @@
-"""First deterministic execution path, intentionally bound to fake adapters."""
+"""Run lifecycle, scenario, cleanup and recovery. Accepts simulated targets only."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
@@ -24,7 +24,10 @@ from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
 from .reporting import build_report, write_reports
-from .runner import RunnerRefused, cluster_locks, lock_directory, verify_runner
+from .runner import SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
+
+if TYPE_CHECKING:
+    from .s3_adapter import S3Adapter
 
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
@@ -92,14 +95,21 @@ class RunEngine:
         *,
         profile: dict[str, Any],
         profile_sha256: str,
-        adapter: FakeS3Adapter,
+        adapter: FakeS3Adapter | S3Adapter,
         output_root: str | Path,
         run_id: str | None = None,
         known_secrets: tuple[str, ...] = (),
     ):
         validate_profile(profile)
-        if getattr(adapter, "execution_target", None) != "FAKE_ADAPTER":
-            raise ValueError("Phase 1A accepts fake adapters only")
+        target = getattr(adapter, "execution_target", None)
+        if target not in SIMULATED_TARGETS:
+            raise ValueError("real targets are refused until every Phase 1B entry gate is met")
+        if target != "FAKE_ADAPTER":
+            limits = profile["environment"]["limits"]
+            if any(getattr(adapter, name) != limits[name] for name in ("request_timeout_seconds", "max_object_size_bytes")):
+                raise ValueError("the adapter must use the profile's limits")
+            if not set(adapter.secret_values()) <= set(known_secrets):
+                raise ValueError("the adapter's credentials must be registered for redaction")
         self.run_id = uuid.uuid4().hex if run_id is None else validate_run_id(run_id, known_secrets)
         self.profile = profile
         self.profile_sha256 = profile_sha256
@@ -195,7 +205,10 @@ class RunEngine:
 
         if not identity_matches:
             return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
-        missing = self.adapter.missing_permissions()
+        try:
+            missing = self.adapter.missing_permissions()
+        except AdapterError:
+            return self._finish(run_status="ABORTED", reason="target_check_failed")
         if missing:
             return self._finish(
                 run_status="COMPLETED",
@@ -215,7 +228,8 @@ class RunEngine:
         self.registry.initialize(marker)
         self.evidence.initialize()
         self._persist_state(
-            permission_preflight="PASSED_FAKE_SIMULATION",
+            # None: S3 cannot list its own permissions, so a denial shows up as a scenario result.
+            permission_preflight="NOT_RUN" if missing is None else "PASSED_FAKE_SIMULATION",
             cleanup_outcome="UNKNOWN",
             scenario_started_at_utc=utc_now(),
             stage="RUNNING",
@@ -246,7 +260,7 @@ class RunEngine:
         assertions = self.state["assertions"]
         if [a["name"] for a in assertions] != list(REQUIRED_ASSERTIONS) or not all(a["passed"] for a in assertions):
             return "ERROR", "required_assertions_incomplete"
-        return "PASS", "scenario_assertions_passed_against_fake_adapter_only"
+        return "PASS", "scenario_assertions_passed_in_simulation_only"
 
     def _crud_scenario(self) -> None:
         prefix = self.registry.prefix
@@ -527,9 +541,11 @@ class RunEngine:
     ) -> Any:
         if not mutation:
             self._checkpoint()
-        fields["simulated_request_id"] = uuid.uuid4().hex
+        if self.adapter.execution_target == "FAKE_ADAPTER":
+            fields["simulated_request_id"] = uuid.uuid4().hex
         if mutation:  # leaves a trace even if the process dies during the request
             self._evidence(operation, resource, "STARTED", **fields)
+        self.adapter.last_answer = {}  # the S3 adapter fills in request ID and HTTP status
         started = time.perf_counter_ns()
 
         def elapsed() -> float:
@@ -539,9 +555,9 @@ class RunEngine:
             response = action()
         except Exception as exc:
             code = str(getattr(exc, "code", type(exc).__name__))
-            self._evidence(operation, resource, "ERROR", elapsed_ms=elapsed(), error_code=code, **fields)
+            self._evidence(operation, resource, "ERROR", elapsed_ms=elapsed(), error_code=code, **self.adapter.last_answer, **fields)
             raise
-        self._evidence(operation, resource, "SUCCESS", elapsed_ms=elapsed(), **fields)
+        self._evidence(operation, resource, "SUCCESS", elapsed_ms=elapsed(), **self.adapter.last_answer, **fields)
         return response
 
     def _finish(self, **changes: Any) -> dict[str, Any]:

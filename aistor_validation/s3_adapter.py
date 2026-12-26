@@ -1,4 +1,4 @@
-"""Real S3 adapter built on boto3. Not connected to the engine or the command line yet.
+"""Real S3 adapter built on boto3. The engine accepts it only against a stand-in on this machine.
 
 boto3 is configured to send each request once, to one endpoint, with only the credentials given
 here. Retries, redirects, proxies, ~/.aws files and AWS_* variables could each hide what was sent.
@@ -36,6 +36,7 @@ from .errors import (
 
 OWNED_PREFIX = "avf-"
 MARKER_TAG = "avf-ownership-marker"
+STAND_IN_HEADER = "x-avf-test-stand-in"
 AUTHORIZATION_CODES = {
     "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
 }
@@ -66,7 +67,6 @@ class Credentials:
 
 
 class S3Adapter:
-    execution_target = "AISTOR"
     REQUIRED_PERMISSIONS = frozenset(
         {
             "s3:CreateBucket",
@@ -92,7 +92,10 @@ class S3Adapter:
         ca_bundle: str | None = None,
     ):
         """``cluster_identity`` must come from a check of the cluster, never from the profile."""
-        _check_endpoint(endpoint)
+        # Only a test server may use plain http, and only on this machine.
+        self.execution_target = "LOCAL_STAND_IN" if _is_local_http(endpoint) else "AISTOR"
+        self.last_answer: dict[str, Any] = {}
+        self.secret_values = credentials.secret_values
         self.cluster_identity = cluster_identity
         self.request_timeout_seconds = request_timeout_seconds
         self.max_object_size_bytes = max_object_size_bytes
@@ -126,6 +129,28 @@ class S3Adapter:
         events = self._client.meta.events
         events.register_first("needs-retry.s3", _never_retry)
         events.register_first("before-call.s3", _never_redirect)
+
+    def missing_permissions(self) -> None:
+        """S3 cannot list its own permissions, so this returns None for "unknown".
+
+        A local port may be a tunnel to a real cluster, so a stand-in must first identify itself.
+        """
+        if self.execution_target != "LOCAL_STAND_IN":
+            return
+        answers: list[Any] = []
+
+        def remember(http_response: Any, **_: Any) -> None:
+            answers.append(http_response.headers.get(STAND_IN_HEADER))
+
+        self._client.meta.events.register("after-call.s3.HeadBucket", remember, unique_id="stand-in")
+        try:
+            self._send("head_bucket", Bucket=f"{OWNED_PREFIX}stand-in-check")
+        except ResourceNotFound:
+            pass
+        finally:
+            self._client.meta.events.unregister("after-call.s3.HeadBucket", unique_id="stand-in")
+        if answers != ["yes"]:
+            raise UnexpectedAnswer("the local server is not the test stand-in")
 
     # -- operations --------------------------------------------------------------
 
@@ -218,6 +243,7 @@ class S3Adapter:
         try:
             answer = getattr(self._client, operation)(**parameters)
         except sdk.ClientError as exc:
+            self._remember(exc.response.get("ResponseMetadata", {}))
             raise _service_error(exc.response) from None
         except (sdk.ConnectTimeoutError, sdk.EndpointConnectionError):
             raise RequestNotSent("no connection was made") from None
@@ -230,9 +256,17 @@ class S3Adapter:
         except sdk.BotoCoreError:
             raise UnexpectedAnswer("the answer could not be understood") from None
         metadata = answer["ResponseMetadata"]
+        self._remember(metadata)
         if not _from_s3(metadata) or not 200 <= metadata["HTTPStatusCode"] < 300:
             raise UnexpectedAnswer("the answer did not come from S3")
         return answer
+
+    def _remember(self, metadata: dict[str, Any]) -> None:
+        """Facts about the last answer, for evidence. The server controls the ID, so check its form."""
+        request_id = str(metadata.get("HTTPHeaders", {}).get("x-amz-request-id", ""))
+        self.last_answer = {"http_status": metadata["HTTPStatusCode"]} if metadata.get("HTTPStatusCode") else {}
+        if re.fullmatch(r"[A-Za-z0-9._:+/=-]{1,128}", request_id):
+            self.last_answer["request_id"] = request_id
 
 
 def _from_s3(metadata: dict[str, Any]) -> bool:
@@ -276,7 +310,8 @@ def _owned(bucket: str, key: str | None = None) -> None:
         raise _rejected_locally()
 
 
-def _check_endpoint(endpoint: str) -> None:
+def _is_local_http(endpoint: str) -> bool:
+    """Refuse unsafe endpoints; say whether this one can only be a test server."""
     parts = urlsplit(endpoint)
     try:
         loopback = ipaddress.ip_address(parts.hostname or "").is_loopback
@@ -286,6 +321,7 @@ def _check_endpoint(endpoint: str) -> None:
         raise ValueError("the endpoint must use https")
     if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
         raise ValueError("the endpoint must be only a scheme, host and optional port")
+    return parts.scheme == "http"
 
 
 def _never_retry(**_: Any) -> bool:

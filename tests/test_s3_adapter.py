@@ -24,7 +24,6 @@ from aistor_validation.errors import (
 from aistor_validation.evidence import sanitize
 from aistor_validation.s3_adapter import Credentials, S3Adapter, ServiceBusy, UnexpectedAnswer
 from tests.s3_stub import Stub, send
-from tests.test_fake_execution import PROFILE, PROFILE_HASH, RunEngine
 
 
 BUCKET = "avf-test-bucket"
@@ -301,10 +300,6 @@ class ConfigurationTests(AdapterTestCase):
             self.assertNotIn("synthetic-", text)
         cleaned = sanitize({"m": " ".join(CREDENTIALS.secret_values())}, CREDENTIALS.secret_values())
         self.assertNotIn("synthetic", cleaned["m"])
-
-    def test_engine_still_refuses_a_real_target(self):
-        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
-            RunEngine(profile=PROFILE, profile_sha256=PROFILE_HASH, adapter=self.adapter, output_root=directory)
 
 
 if __name__ == "__main__":

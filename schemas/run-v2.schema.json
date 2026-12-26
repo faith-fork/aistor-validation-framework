@@ -70,7 +70,10 @@
             ],
             "properties": {
               "execution_target": {
-                "const": "FAKE_ADAPTER"
+                "enum": [
+                  "FAKE_ADAPTER",
+                  "LOCAL_STAND_IN"
+                ]
               }
             }
           }
@@ -423,6 +426,7 @@
         "execution_target": {
           "enum": [
             "FAKE_ADAPTER",
+            "LOCAL_STAND_IN",
             "AISTOR"
           ]
         },

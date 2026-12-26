@@ -21,7 +21,10 @@
       "minLength": 1
     },
     "execution_target": {
-      "const": "FAKE_ADAPTER"
+      "enum": [
+        "FAKE_ADAPTER",
+        "LOCAL_STAND_IN"
+      ]
     },
     "ownership_marker": {
       "type": "string",

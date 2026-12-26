@@ -11,10 +11,12 @@ from .evidence import sanitize
 
 
 CLEAN_CLEANUP_OUTCOMES = {"SUCCEEDED", "NOT_REQUIRED"}
-FAKE_NOTICE = (
-    "SIMULATION ONLY. This run used an in-process fake. "
-    "It is not evidence of AIStor compatibility, support or behavior."
-)
+NOTICES = {
+    "FAKE_ADAPTER": "SIMULATION ONLY. This run used an in-process fake. "
+    "It is not evidence of AIStor compatibility, support or behavior.",
+    "LOCAL_STAND_IN": "SIMULATION ONLY. This run used a test server on this machine. "
+    "It is not evidence of AIStor compatibility, support or behavior.",
+}
 
 
 RUN_REASONS = {
@@ -51,7 +53,7 @@ def build_report(
     records = [_evidence_record(number, state, record) for number, record in enumerate(evidence, start=1)]
     return {
         "schema_version": 2,
-        "notice": FAKE_NOTICE if state["execution_target"] == "FAKE_ADAPTER" else None,
+        "notice": NOTICES.get(state["execution_target"]),
         "clean_pass": is_clean_pass(state),
         "run": {
             **{
