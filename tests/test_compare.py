@@ -72,6 +72,18 @@ class VerdictTests(unittest.TestCase):
             with self.subTest(change=change, old=old["observed_test_outcome"], new=new["observed_test_outcome"]):
                 self.check(summary(old), after(new), change, verdict)
 
+    def test_new_failure_in_a_test_that_already_failed(self):
+        def failing(*names, passed=1, planned=3):
+            return {**run(outcome="FAIL", failed=names), "checks_passed": passed, "checks_planned": planned}
+
+        old, new = failing("a_check", passed=2), failing("a_check", "b_check")
+        self.check(summary(old), after(new), "REGRESSION", "BLOCKED")
+        self.check(summary(new), after(old), "STILL_NOT_PASSING", "REVIEW")
+        self.check(summary(old), after(failing("b_check", passed=2)), "REGRESSION", "BLOCKED")
+        self.check(summary(failing("a_check")), after(new), "STILL_NOT_PASSING", "REVIEW")  # b_check was perhaps never made
+        lost = failing("a_check", "stored_object_is_found", passed=1)  # an extra check that is not planned
+        self.check(summary(lost), after(new), "STILL_NOT_PASSING", "REVIEW")
+
     def test_wrong_data_blocks_without_a_baseline(self):
         for name in DATA_CHECKS:
             broken = run(outcome="FAIL", failed=(name,))

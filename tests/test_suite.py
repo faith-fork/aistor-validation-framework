@@ -8,7 +8,7 @@ import signal
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aistor_validation import cli
 from aistor_validation.engine import RunEngine
@@ -123,6 +123,19 @@ class RunAllTests(test_real_target.RealTargetTestCase):
                 self.assertEqual((code, output["ran"], output["not_run"], output["all_passed"]), (130, 2, 1, False))
                 self.assertEqual(output["stopped_because"], "cancelled by the operator")
                 self.assertEqual(self.stub.buckets, {})
+
+    def test_cancel_before_the_first_test(self):
+        with patch.object(cli._Sequence, "cancel_requested", True, create=True), \
+                patch.object(cli._Sequence, "__init__", lambda sequence: setattr(sequence, "engine", None)):
+            code, output = self.run_all()
+        self.assertEqual((code, output["error"], self.stub.requests), (130, "interrupted", []))
+        self.assertFalse((self.output / "all").exists())
+
+    def test_cancel_just_before_a_test_starts_reaches_it(self):
+        sequence, engine = cli._Sequence(), Mock()
+        sequence.request_cancel()
+        sequence.execute(engine)
+        self.assertEqual([call[0] for call in engine.method_calls], ["request_cancel", "run"])
 
     def test_cancel_between_two_tests(self):
         real = RunEngine.finished_report

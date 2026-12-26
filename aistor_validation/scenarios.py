@@ -9,8 +9,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
@@ -51,7 +52,7 @@ DATA_CHECKS = frozenset({
     "copy_leaves_source_content", "range_returns_no_wrong_bytes", "partial_reads_return_the_content",
     "multipart_content_matches", "replaced_part_is_used", LOST.name, "multi_delete_keeps_other_files",
     "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content", "damaged_uploads_change_nothing",
-    "link_returns_the_content", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
+    "linked_file_is_intact", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
 })
 
 
@@ -131,6 +132,19 @@ def _get(run: RunEngine, name: str, read: Callable[[], Any]) -> Any:
     except ResourceNotFound:
         run._assert(LOST.name, name, "found", "not found", stop=False)
         raise
+
+
+@contextmanager
+def _content_check(run: RunEngine, check: str, resource: str, expected: str) -> Iterator[list[str]]:
+    """One check for many reads. Wrong content that was seen is recorded even if a later request fails."""
+    wrong: list[str] = []
+    try:
+        yield wrong
+    finally:
+        if wrong:
+            run._assert(check, resource, expected, "wrong: " + " | ".join(wrong), stop=False)
+    if not wrong:
+        run._assert(check, resource, expected, expected, stop=False)
 
 
 # -- one small object ------------------------------------------------------------
@@ -289,32 +303,36 @@ def _partial_reads(run: RunEngine) -> None:
     prefix = run.registry.prefix
     bucket, key = f"{prefix}read", f"{prefix}file.txt"
     name = f"{bucket}/{key}"
-    whole: set[str] = set()  # what came back whenever the answer was the whole file
-
-    def read(**conditions: str) -> dict[str, Any]:
-        answer = _get(run, name, lambda: run.adapter.read_object(bucket, key, **conditions))
-        if answer["status"] == 200:
-            whole.add(_sha256(answer["body"]))
-        return answer
+    content, whole = _sha256(PAYLOAD), []
 
     run._create_bucket(bucket)
     _put(run, bucket, key, PAYLOAD, _labels(run))
 
-    part = read(byte_range="bytes=5-14")
-    run._assert("range_returns_only_those_bytes", name, PAYLOAD[5:15].decode(), part["body"].decode("latin-1"), stop=False)
-    ignored = part["status"] == 200 and part["body"] == PAYLOAD  # a difference, but not wrong data
-    run._assert("range_returns_no_wrong_bytes", name, True, ignored or part["body"] == PAYLOAD[5:15], stop=False)
-    observed = f"{part['status']}, {part['content_range']}"
-    run._assert("range_is_reported", name, f"206, bytes 5-14/{len(PAYLOAD)}", observed, stop=False)
-    etag, other = read()["etag"], '"00000000000000000000000000000000"'
-    for check, conditions, expected in (
-        ("if_match_same_returns_object", {"if_match": etag}, "200"),
-        ("if_match_other_is_refused", {"if_match": other}, "412"),
-        ("if_none_match_same_is_not_modified", {"if_none_match": etag}, "304"),
-        ("if_none_match_other_returns_object", {"if_none_match": other}, "200"),
-    ):
-        run._assert(check, name, expected, str(read(**conditions)["status"]), stop=False)
-    run._assert("partial_reads_return_the_content", name, _sha256(PAYLOAD), ", ".join(sorted(whole)), stop=False)
+    with _content_check(run, "partial_reads_return_the_content", name, content) as wrong:
+        def read(**conditions: str) -> dict[str, Any]:
+            answer = _get(run, name, lambda: run.adapter.read_object(bucket, key, **conditions))
+            if answer["status"] == 200:  # then the answer is the whole file
+                whole.append(name)
+                if answer["body"] != PAYLOAD:
+                    wrong.append(_sha256(answer["body"]))
+            return answer
+
+        part = read(byte_range="bytes=5-14")
+        run._assert("range_returns_only_those_bytes", name, PAYLOAD[5:15].decode(), part["body"].decode("latin-1"), stop=False)
+        ignored = part["status"] == 200 and part["body"] == PAYLOAD  # a difference, but not wrong data
+        run._assert("range_returns_no_wrong_bytes", name, True, ignored or part["body"] == PAYLOAD[5:15], stop=False)
+        observed = f"{part['status']}, {part['content_range']}"
+        run._assert("range_is_reported", name, f"206, bytes 5-14/{len(PAYLOAD)}", observed, stop=False)
+        etag, other = read()["etag"], '"00000000000000000000000000000000"'
+        for check, conditions, expected in (
+            ("if_match_same_returns_object", {"if_match": etag}, "200"),
+            ("if_match_other_is_refused", {"if_match": other}, "412"),
+            ("if_none_match_same_is_not_modified", {"if_none_match": etag}, "304"),
+            ("if_none_match_other_returns_object", {"if_none_match": other}, "200"),
+        ):
+            run._assert(check, name, expected, str(read(**conditions)["status"]), stop=False)
+        if not whole:
+            wrong.append("the whole file was never returned")
 
 
 def _object_tags(run: RunEngine) -> None:
@@ -466,9 +484,11 @@ def _all_keys(run: RunEngine, bucket: str) -> list[str]:
         page = run._call("ListObjectsV2", bucket, lambda: run.adapter.list_objects(bucket, position=position))
         keys += page["keys"]
         position = page["next"]
-        if not page["truncated"] or not position:
+        if not page["truncated"]:
+            return keys
+        if not position:
             break
-    return keys
+    return [*keys, "(did not finish)"]
 
 
 def _delete_many(run: RunEngine) -> None:
@@ -494,7 +514,7 @@ def _names(run: RunEngine) -> None:
     bucket = f"{prefix}names"
     keys = [f"{prefix}{name}" for name in NAMES]
     keys = [key.ljust(1024, "z") if key.endswith("/") else key for key in keys]
-    stored, refused, wrong = [], [], []
+    stored, refused = [], []
 
     run._create_bucket(bucket)
     for key in keys:
@@ -504,11 +524,11 @@ def _names(run: RunEngine) -> None:
             stored.append(key)
         else:
             refused.append(f"{name}: {observed}")
-    for key in stored:  # only now, so that two names that are mixed up show the wrong content
-        if _get(run, f"{bucket}/{key}", lambda: run.adapter.get_object(bucket, key)) != key.encode():
-            wrong.append(key.removeprefix(prefix)[:40])
     run._assert("unusual_names_are_accepted", bucket, "none refused", " | ".join(refused) or "none refused", stop=False)
-    run._assert("unusual_names_keep_their_content", bucket, "none wrong", " | ".join(wrong) or "none wrong", stop=False)
+    with _content_check(run, "unusual_names_keep_their_content", bucket, "none wrong") as wrong:
+        for key in stored:  # only now, so that two names that are mixed up show the wrong content
+            if _get(run, f"{bucket}/{key}", lambda: run.adapter.get_object(bucket, key)) != key.encode():
+                wrong.append(key.removeprefix(prefix)[:40])
 
     listed, expected = _all_keys(run, bucket), sorted(stored, key=str.encode)
     observed = "as stored" if listed == expected else "different: " + " | ".join(key.removeprefix(prefix)[:40] for key in listed)
@@ -523,12 +543,12 @@ def _names(run: RunEngine) -> None:
 def _conditional_writes(run: RunEngine) -> None:
     prefix = run.registry.prefix
     bucket, key = f"{prefix}condition", f"{prefix}file.txt"
-    name, current, wrong = f"{bucket}/{key}", b"first\n", []
+    name, current = f"{bucket}/{key}", b"first\n"
 
     def read(after: str) -> str:
         answer = _get(run, name, lambda: run.adapter.read_object(bucket, key))
         if answer["body"] != current:
-            wrong.append(after)
+            wrong.append(f"after {after}")
         return answer["etag"]
 
     def replace(body: bytes, **condition: str) -> str:
@@ -544,18 +564,17 @@ def _conditional_writes(run: RunEngine) -> None:
     observed = _refusal(lambda: run._create("object", name, "PutObject", lambda: run.adapter.put_object(
         bucket, key, current, _labels(run), IfNoneMatch="*")))
     run._assert("write_if_absent_works", name, "accepted", observed)
-    read("first write")
-    observed = replace(b"second\n", IfNoneMatch="*")
-    run._assert("write_if_absent_is_refused_if_present", name, "PreconditionFailed", observed, stop=False)
-    read("write if absent")
-    observed = replace(b"third\n", IfMatch='"00000000000000000000000000000000"')
-    run._assert("write_with_old_etag_is_refused", name, "PreconditionFailed", observed, stop=False)
-    etag = read("write with an old ETag")
-    observed = replace(b"fourth\n", IfMatch=etag)
-    run._assert("write_with_current_etag_works", name, "accepted", observed, stop=False)
-    read("write with the current ETag")
-    run._assert("conditional_writes_keep_the_right_content", name, "always right",
-                "wrong after: " + ", ".join(wrong) if wrong else "always right", stop=False)
+    with _content_check(run, "conditional_writes_keep_the_right_content", name, "always right") as wrong:
+        read("first write")
+        observed = replace(b"second\n", IfNoneMatch="*")
+        run._assert("write_if_absent_is_refused_if_present", name, "PreconditionFailed", observed, stop=False)
+        read("write if absent")
+        observed = replace(b"third\n", IfMatch='"00000000000000000000000000000000"')
+        run._assert("write_with_old_etag_is_refused", name, "PreconditionFailed", observed, stop=False)
+        etag = read("write with an old ETag")
+        observed = replace(b"fourth\n", IfMatch=etag)
+        run._assert("write_with_current_etag_works", name, "accepted", observed, stop=False)
+        read("write with the current ETag")
 
 
 def _checksums(run: RunEngine) -> None:
@@ -575,7 +594,6 @@ def _checksums(run: RunEngine) -> None:
     run._assert("checksum_is_kept", name, good, stored, stop=False)
     observed = damaged(ChecksumSHA256=good)
     run._assert("damaged_upload_is_refused", name, "refused", observed if observed == "accepted" else "refused", stop=False)
-    run._assert("damaged_upload_error_is_bad_digest", name, "BadDigest", observed, stop=False)
     observed = damaged(ContentMD5=base64.b64encode(hashlib.md5(PAYLOAD, usedforsecurity=False).digest()).decode())
     run._assert("damaged_upload_with_md5_is_refused", name, "refused", observed if observed == "accepted" else "refused", stop=False)
     body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
@@ -587,8 +605,9 @@ def _links(run: RunEngine) -> None:
     bucket, key, other, uploaded = f"{prefix}links", f"{prefix}file.txt", f"{prefix}other.txt", f"{prefix}uploaded.txt"
     name = f"{bucket}/{key}"
 
-    def read(target: str, signature: str) -> dict[str, Any]:
-        return run._call("PresignedGetObject", f"{bucket}/{target}", lambda: run.adapter.use_link("GET", bucket, target, signature))
+    def read(target: str, signature: str, labels: dict[str, str] | None = None) -> dict[str, Any]:
+        return run._call("PresignedGetObject", f"{bucket}/{target}",
+                         lambda: run.adapter.use_link("GET", bucket, target, signature, metadata=labels))
 
     run._create_bucket(bucket)
     _put(run, bucket, key, PAYLOAD, _labels(run))
@@ -598,16 +617,21 @@ def _links(run: RunEngine) -> None:
     reading = link("GET", bucket, key, LINK_SECONDS)
     answer = read(key, reading)
     run._assert("link_opens_the_file", name, 200, answer["status"], stop=False)
-    # A refusal is no wrong data; the check before this one covers it.
-    content = _sha256(answer["body"]) if answer["status"] == 200 else _sha256(PAYLOAD)
-    run._assert("link_returns_the_content", name, _sha256(PAYLOAD), content, stop=False)
+    # If the link does not open, look at the file itself: is it intact, or is that why?
+    body = answer["body"] if answer["status"] == 200 else _get(run, name, lambda: run.adapter.get_object(bucket, key))
+    run._assert("linked_file_is_intact", name, _sha256(PAYLOAD), _sha256(body), stop=False)
     run._assert("link_does_not_open_another_file", f"{bucket}/{other}", 403, read(other, reading)["status"], stop=False)
-    # With this run's marker, so that cleanup still works if the write is accepted.
+    # With this run's marker, so that cleanup still works if the write is accepted. The marker's headers are part of
+    # this link, and it opens the file with them, so a refusal can only be about writing.
+    labels = _labels(run)
+    reading = link("GET", bucket, key, LINK_SECONDS, labels)
+    opened = read(key, reading, labels)["status"]
     answer = run._change("object", name, "PresignedPutObject", lambda: run.adapter.use_link(
-        "PUT", bucket, key, reading, b"written with a link for reading\n", _labels(run)))
-    run._assert("link_for_reading_cannot_write", name, 403, answer["status"], stop=False)
+        "PUT", bucket, key, reading, b"written with a link for reading\n", labels))
+    observed = answer["status"] if opened == 200 else f"proves nothing: the link does not open the file ({opened})"
+    run._assert("link_for_reading_cannot_write", name, 403, observed, stop=False)
 
-    name, labels = f"{bucket}/{uploaded}", _labels(run)
+    name = f"{bucket}/{uploaded}"
     writing = link("PUT", bucket, uploaded, LINK_SECONDS, labels)
     run._create("object", name, "PresignedPutObject",
                 lambda: run.adapter.put_with_link(bucket, uploaded, writing, b"uploaded with a link\n", labels))
@@ -655,6 +679,7 @@ def _upload_listing(run: RunEngine) -> None:
             if not page["truncated"] or not position:
                 break
         note = "" if longest <= options.get("page_size", 1000) else " (a page is too long)"
+        note += " (did not finish)" if page["truncated"] else ""
         return (", ".join(key.removeprefix(prefix) for key in keys) or "none") + note
 
     run._create_bucket(bucket)
@@ -900,12 +925,12 @@ SCENARIOS = {
         "Does the cluster notice when a file is damaged on its way? The test sends content that does not match the "
         "checksum sent with it, once with SHA-256 and once with MD5. Both must be refused, and the stored file must not change.",
         "It covers small files and SHA-256 and MD5 only: no other algorithms, uploads in parts or GetObjectAttributes. "
+        "Any refusal counts; the error code is only shown with the request. "
         "It cannot show what happens when a disk damages stored data.",
         ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "HeadObject", "GetObject", *_CLEANUP),
         (
             Check("checksum_is_kept", "The checksum sent with the file is returned later", f"{_API}HeadObject.html"),
             Check("damaged_upload_is_refused", "Content that does not match its checksum is refused", _INTEGRITY),
-            Check("damaged_upload_error_is_bad_digest", "The error is BadDigest", f"{_API}PutObject.html"),
             Check("damaged_upload_with_md5_is_refused", "Content that does not match its MD5 is refused", f"{_API}PutObject.html"),
             Check("damaged_uploads_change_nothing", "The stored file is unchanged (SHA-256)", _INTEGRITY),
         ),
@@ -923,7 +948,7 @@ SCENARIOS = {
         (
             Check("read_without_a_link_is_refused", "Without a link the file cannot be read (403)"),
             Check("link_opens_the_file", "The link opens the file (200)", f"{_GUIDE}ShareObjectPreSignedURL.html"),
-            Check("link_returns_the_content", "If it opens, what comes back is the file (SHA-256)", f"{_GUIDE}ShareObjectPreSignedURL.html"),
+            Check("linked_file_is_intact", "The file is intact, read with the link or, if that is refused, without it (SHA-256)", f"{_GUIDE}ShareObjectPreSignedURL.html"),
             Check("link_does_not_open_another_file", "The same link does not open another file (403)"),
             Check("link_for_reading_cannot_write", "A link for reading cannot overwrite the file (403)"),
             Check("link_upload_stores_the_content", "A file uploaded with a link is stored correctly (SHA-256)", f"{_GUIDE}PresignedUrlUploadObject.html"),

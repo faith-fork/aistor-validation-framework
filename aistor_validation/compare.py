@@ -19,7 +19,7 @@ from .engine import CATALOGUE_REVISION, InvalidRunId, RunConflict, validate_run_
 from .evidence import sanitize
 from .package import MANIFEST, PackageError, is_sha256, verify_package
 from .reporting import PARITY, STYLE, check_text, outcome_html
-from .scenarios import DATA_CHECKS
+from .scenarios import DATA_CHECKS, LOST
 from .suite import SUMMARY_VERSION, add_facts, common_facts, completeness, now, run_entry
 
 
@@ -30,7 +30,7 @@ CONTEXT = ("execution_target", "framework_version", "catalogue_revision", "envir
 # What happened to one test, worst first: its meaning, and whether it blocks or needs review.
 CHANGES = {
     "DATA_FAILURE": ("stored data came back wrong or not at all", "BLOCKED"),
-    "REGRESSION": ("passed before, fails now", "BLOCKED"),
+    "REGRESSION": ("passed before, or one of its checks did, and fails now", "BLOCKED"),
     "NO_LONGER_VERIFIED": ("passed before, no clear result now", "REVIEW"),
     "STILL_NOT_PASSING": ("did not pass before or now", "REVIEW"),
     "NOT_CLEAN": ("passes, but the run was not clean", "REVIEW"),
@@ -139,12 +139,21 @@ def _test(name: str, old: dict[str, Any] | None, new: dict[str, Any] | None, lef
     elif passed_before:
         change = "REGRESSION" if new and new["observed_test_outcome"] == "FAIL" else "NO_LONGER_VERIFIED"
     else:
-        change = "STILL_NOT_PASSING"
+        change = "REGRESSION" if old and new and _fails_more(old, new) else "STILL_NOT_PASSING"
     known = new or old or left_out[1].get(name) or left_out[0][name]
     return {
         "scenario_id": name, "title": known["title"], "change": change,
         "before": _result(old, left_out[0].get(name)), "after": _result(new, left_out[1].get(name)),
     }
+
+
+def _fails_more(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether a check fails now that certainly passed before, in a test that failed before too."""
+    if not old["observed_test_outcome"] == new["observed_test_outcome"] == "FAIL":
+        return False
+    failed, fails = ({check["name"] for check in run["failed_checks"]} for run in (old, new))
+    every_check_was_made = old["checks_passed"] + len(failed - {LOST.name}) == old["checks_planned"]
+    return every_check_was_made and bool(fails - failed)
 
 
 def _result(run: dict[str, Any] | None, skipped: dict[str, Any] | None) -> dict[str, Any]:

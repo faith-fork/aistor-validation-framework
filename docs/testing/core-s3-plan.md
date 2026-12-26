@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and tried only against the local stand-in; it may not run on a cluster before an independent review and the owner's approval. Another run needs the owner's request.
+**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built, [reviewed](../reviews/phase-1b-safety-self-review.md) and tried only against the local stand-in; it may not run on a cluster before the owner's approval. Another run needs the owner's request.
 
 ## Goal
 
@@ -122,7 +122,7 @@ Built on 2026-12-26, **never run on a cluster**. Expected results come from the 
 | `S3-OBJ-005` | Does one request delete several files, and only those? | Files that may not be deleted (needs a second policy), large batches |
 | `S3-OBJ-007` | Do 13 unusual names and an empty file work? | Names that do not start with `avf-`, control characters, backslash, `.` and `..` |
 | `S3-OBJ-009` | Are writes refused if the file exists or has changed? | Two writes at the same moment; conditional copies |
-| `S3-OBJ-011` | Is an upload refused if it does not match its checksum? | Algorithms other than SHA-256 and MD5; `GetObjectAttributes`, which needs a new permission |
+| `S3-OBJ-011` | Is an upload refused if it does not match its checksum? | The error code, which the AWS pages read do not name for this case; algorithms other than SHA-256 and MD5; `GetObjectAttributes`, which needs a new permission |
 | `S3-OBJ-012` | Do links work, and only for one file, one kind of request and a limited time? | Policies that restrict links |
 | `S3-MPU-004` | Can a file be copied in parts? | Conditions, wrong ranges, other buckets |
 | `S3-MPU-006` | Can unfinished uploads be found? | Several uploads of one file |
@@ -133,7 +133,7 @@ Built on 2026-12-26, **never run on a cluster**. Expected results come from the 
 
 ## New safety work
 
-- **Deleting several files.** *Built.* The request names only registered files that carried this run's marker just before, plus one name of this run that did not exist just before. Each is marked for deletion first, and cleanup confirms each separately.
+- **Deleting several files.** *Built.* The request names only registered files that carried this run's marker just before, plus one name of this run that did not exist just before. Each registered file is marked for deletion first, and cleanup confirms each separately. The extra name is not registered: an object that someone else wrote at exactly that name in this run's own bucket, in the moment before the request, would be deleted. Whether to accept this exception to safety rule 2 is the owner's decision.
 
 - **Unfinished uploads are resources.** *Built.* They take space but do not show up in a normal listing. Each is registered before it starts and aborted in cleanup. An upload cannot carry our marker, so it counts as ours only if it is for the registered key in a bucket that carries this run's marker. Cleanup finds it by listing, not by its ID, so a lost reply does not hide it. Each test first checks that it may list uploads.
 - **Size.** Every part except the last must be at least 5 MiB on [AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html). `S3-MPU-001`, `S3-MPU-003` and `S3-MPU-005` therefore need a profile that allows 6 MiB per object (`max_object_size_bytes`: 6291456). Changing a profile needs a new attestation by the owner.

@@ -477,11 +477,12 @@ class S3Adapter:
     # Presigned links stay out of the evidence too: whoever knows one can use it until it expires.
 
     def presign(self, method: str, bucket: str, key: str, seconds: int, metadata: dict[str, str] | None = None) -> str:
-        """The signature part of a link. Sends nothing."""
+        """The signature part of a link. Sends nothing. With ``metadata``, the link needs exactly these headers."""
         _owned(bucket, key)
         parameters: dict[str, Any] = {"Bucket": bucket, "Key": key, **({"Metadata": metadata} if metadata else {})}
-        operation = {"GET": "get_object", "PUT": "put_object"}[method]
-        return self._client.generate_presigned_url(operation, Params=parameters, ExpiresIn=seconds).partition("?")[2]
+        operation = "put_object" if metadata else "get_object"  # only decides which headers can be signed
+        link = self._client.generate_presigned_url(operation, Params=parameters, ExpiresIn=seconds, HttpMethod=method)
+        return link.partition("?")[2]
 
     def use_link(
         self, method: str, bucket: str, key: str, signature: str, body: bytes = b"", metadata: dict[str, str] | None = None
@@ -505,17 +506,20 @@ class S3Adapter:
             raise UnexpectedAnswer("the answer did not come from S3")
         if response.headers.get("x-amz-version-id"):
             raise BucketVersioned("the bucket keeps versions")
-        return {"status": response.status_code, "body": content}
+        return {"status": response.status_code, "body": content, "etag": response.headers.get("ETag")}
 
     def put_with_link(self, bucket: str, key: str, signature: str, body: bytes, metadata: dict[str, str]) -> None:
         """An upload that must work, so a refusal is an error."""
-        status = self.use_link("PUT", bucket, key, signature, body, metadata)["status"]
+        answer = self.use_link("PUT", bucket, key, signature, body, metadata)
+        status = answer["status"]
         if status in (401, 403):
             raise PermissionDenied("the service refused the link")
         if status != 200:
             error = ProductError("the service refused the upload")
             error.refused = True
             raise error
+        if not answer["etag"]:
+            raise UnexpectedAnswer("the write was not confirmed with an ETag")
 
     def inspect_resource(self, resource_type: str, name: str) -> dict[str, Any]:
         """Existence and marker. Only a "not found" answer to HEAD means absent; anything unclear raises."""

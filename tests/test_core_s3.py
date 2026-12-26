@@ -7,7 +7,7 @@ from dataclasses import replace
 from hashlib import md5
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from aistor_validation import scenarios
 from aistor_validation.atomicio import content_sha256
@@ -255,8 +255,8 @@ class ScenarioTests(CoreTestCase):
             ("S3-OBJ-012", links, {"read_without_a_link_is_refused", "link_does_not_open_another_file", "link_for_reading_cannot_write",
                                    "expired_link_is_refused", "link_upload_stores_the_content"}),
             ("S3-OBJ-012", {"PresignedGetObject": wrong_content},
-             {"read_without_a_link_is_refused", "link_does_not_open_another_file", "expired_link_is_refused", "link_returns_the_content"}),
-            ("S3-OBJ-012", {"PresignedGetObject": (403, "AccessDenied", None)}, {"link_opens_the_file"}),
+             {"read_without_a_link_is_refused", "link_does_not_open_another_file", "expired_link_is_refused", "linked_file_is_intact"}),
+            ("S3-OBJ-012", {"PresignedGetObject": (403, "AccessDenied", None)}, {"link_opens_the_file", "link_for_reading_cannot_write"}),
             ("S3-MPU-004", {"CompleteMultipartUpload": complete_and_damage}, names("S3-MPU-004")),
             ("S3-MPU-006", {"ListMultipartUploads": no_uploads}, names("S3-MPU-006")),
             ("S3-MPU-006", {"ListMultipartUploads": exact_name_only}, names("S3-MPU-006") - {"uploads_are_found_by_full_name"}),
@@ -276,6 +276,171 @@ class ScenarioTests(CoreTestCase):
         self.assertEqual(failed["observed"], "folder//file.txt: XMinioInvalidObjectName")
         self.assertFalse(failed["name"] in DATA_CHECKS)
 
+    # -- wrong data must be recorded even if a later request fails
+
+    def broken_checks(self, scenario, **answers):
+        self.in_new_directory()
+        self.stub.requests.clear()
+        self.stub.answers = answers
+        _, result = self.core(scenario)
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "assertion_failed"))
+        self.assertEqual((result["cleanup_outcome"], self.stub.buckets), ("SUCCEEDED", {}))
+        return {a["name"] for a in result["assertions"] if not a["passed"]}
+
+    def test_wrong_data_is_kept_if_a_later_request_fails(self):
+        def on_call(number, action, operation="GetObject", then=(503, "SlowDown", None)):
+            def answer(handler):
+                count = self.stub.operations().count(operation)
+                if count == number:
+                    return action(handler)
+                if count > number:
+                    send(handler, then[0], error(then[1]))
+                    return "handled"
+            return answer
+
+        def wrong(handler):
+            send(handler, 200, b"WRONG", {"ETag": '"x"'})
+            return "handled"
+
+        for scenario, number, check in (("S3-OBJ-007", 1, "unusual_names_keep_their_content"),
+                                        ("S3-OBJ-009", 2, "conditional_writes_keep_the_right_content"),
+                                        ("S3-OBJ-008", 2, "partial_reads_return_the_content")):
+            with self.subTest(scenario):
+                self.assertEqual(self.broken_checks(scenario, GetObject=on_call(number, wrong)), {check})
+                self.assertIn(check, DATA_CHECKS)
+
+    def test_whole_file_that_never_comes_is_not_called_seen(self):
+        def part(handler):
+            send(handler, 206, scenarios.PAYLOAD[5:15], {"ETag": '"x"', "Content-Range": f"bytes 5-14/{len(scenarios.PAYLOAD)}"})
+            return "handled"
+
+        self.assertIn("partial_reads_return_the_content", self.broken_checks("S3-OBJ-008", GetObject=part))
+
+    # -- links
+
+    def test_link_that_does_not_open_leads_to_a_look_at_the_file(self):
+        gone = {"PresignedGetObject": (404, "NoSuchKey", None), "GetObject": (404, "NoSuchKey", None)}
+        self.assertIn("stored_object_is_found", self.broken_checks("S3-OBJ-012", **gone))
+        refused = {"PresignedGetObject": (403, "AccessDenied", None)}
+        self.assertNotIn("linked_file_is_intact", self.broken_checks("S3-OBJ-012", **refused))
+        self.assertIn("GetObject", self.stub.operations())
+
+    def test_link_for_reading_is_refused_only_because_it_would_write(self):
+        def any_method(handler):
+            """Refuses headers that the link does not name, but not another kind of request."""
+            query = dict(part.partition("=")[::2] for part in handler.path.partition("?")[2].split("&"))
+            named = unquote(query["X-Amz-SignedHeaders"]).split(";")
+            sent = [name.lower() for name in handler.headers if name.lower().startswith("x-amz-meta-")]
+            if "uploaded" in handler.path or not set(sent) <= set(named):
+                return None
+            self.stub.PutObject(handler, *unquote(handler.path.partition("?")[0]).lstrip("/").split("/", 1), b"by link")
+            return "handled"
+
+        self.assertEqual(self.broken_checks("S3-OBJ-012", PresignedPutObject=any_method), {"link_for_reading_cannot_write"})
+
+    def test_upload_link_without_a_confirmation_is_not_lost_data(self):
+        def unconfirmed(handler):
+            if "uploaded" in handler.path:
+                send(handler, 200)
+                return "handled"
+
+        self.stub.answers = {"PresignedPutObject": unconfirmed}
+        _, result = self.core("S3-OBJ-012")
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "connectivity_failure"))
+        self.assertEqual([a["name"] for a in result["assertions"] if not a["passed"]], [])
+
+    def test_accepted_wrong_writes_are_cleaned_up(self):
+        def accept(handler):
+            for header in ("x-amz-checksum-sha256", "Content-MD5"):
+                del handler.headers[header]
+
+        self.assertIn("damaged_upload_is_refused", self.broken_checks("S3-OBJ-011", PutObject=accept))
+        self.assertEqual(self.stub.objects, {})
+
+    # -- listings
+
+    def test_listings_that_never_end_or_ignore_the_page_size(self):
+        def rewrite(old, new):
+            """The stand-in's own answer with one change."""
+            def answer(handler):
+                bucket, _, _ = handler.path.partition("?")[0].strip("/").partition("/")
+                body = []
+                with patch("tests.s3_stub.send", lambda h, status, content=b"", headers=None: body.append((status, content))):
+                    getattr(self.stub, self.stub.operations()[-1])(handler, bucket, "", b"")
+                send(handler, body[0][0], body[0][1].replace(old, new))
+                return "handled"
+            return answer
+
+        more, last = b"<IsTruncated>true</IsTruncated>", b"<IsTruncated>false</IsTruncated>"
+        self.assertEqual(self.broken_checks("S3-OBJ-007", ListObjectsV2=rewrite(last, more)), {"unusual_names_are_listed_unchanged"})
+
+        def by_page(handler):
+            if "max-uploads" in handler.query:
+                del handler.query["max-uploads"]
+        self.assertEqual(self.broken_checks("S3-MPU-006", ListMultipartUploads=by_page), {"uploads_are_listed_in_pages"})
+
+        def endless_uploads(handler):
+            if handler.query.get("prefix", "").endswith(".bin"):
+                return None  # what cleanup asks
+            return rewrite(last, more)(handler)
+        self.assertLessEqual({"uploads_are_found_by_start_of_name", "uploads_of_a_bucket_are_listed"},
+                             self.broken_checks("S3-MPU-006", ListMultipartUploads=endless_uploads))
+
+        def reverse(handler):
+            listed = sorted((n[1] for n in self.stub.objects), reverse=True)
+            xml = "".join(f"<Contents><Key>{quote(name)}</Key></Contents>" for name in listed)
+            send(handler, 200, f"<R><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated><KeyCount>{len(listed)}</KeyCount>{xml}</R>".encode())
+            return "handled"
+        self.assertEqual(self.broken_checks("S3-OBJ-007", ListObjectsV2=reverse), {"unusual_names_are_listed_unchanged"})
+
+    # -- a refused question proves nothing about a bucket or an upload
+
+    def test_bucket_or_upload_is_never_called_absent_by_a_refusal(self):
+        def create_then_refuse(operation):
+            def answer(handler):
+                bucket, _, key = handler.path.partition("?")[0].strip("/").partition("/")
+                with patch("tests.s3_stub.send"):
+                    getattr(self.stub, operation)(handler, bucket, key, b"")
+                send(handler, 400, error("InvalidRequest"))
+                return "handled"
+            return answer
+
+        def refuse_after_the_create(handler):
+            if "CreateMultipartUpload" in self.stub.operations():
+                send(handler, 400, error("InvalidRequest"))
+                return "handled"
+
+        for scenario, answers in (
+            ("S3-OBJ-005", {"CreateBucket": create_then_refuse("CreateBucket"), "HeadBucket": (400, "InvalidRequest", None)}),
+            ("S3-MPU-002", {"CreateMultipartUpload": create_then_refuse("CreateMultipartUpload"),
+                            "ListMultipartUploads": refuse_after_the_create}),
+        ):
+            with self.subTest(scenario):
+                self.in_new_directory()
+                self.stub.requests.clear()
+                self.stub.answers = answers
+                _, result = self.core(scenario)
+                self.assertNotIn(result["cleanup_outcome"], ("SUCCEEDED", "NOT_REQUIRED"))
+                self.assertIn("STATE_UNKNOWN", [r["state"] for r in self.check_files()["resource_registry"]])
+                self.stub.buckets.clear(), self.stub.uploads.clear()
+
+    def test_object_wrongly_called_absent_keeps_its_bucket(self):
+        def store_then_refuse(handler):
+            if "//" in handler.path:
+                self.stub.objects[tuple(unquote(handler.path).lstrip("/").split("/", 1))] = (b"", sent_metadata(handler))
+            return self.refuse_double_slash(handler)
+
+        self.stub.answers = {"PutObject": store_then_refuse, "HeadObject": self.refuse_double_slash}
+        _, result = self.core("S3-OBJ-007")
+        self.assertNotEqual(result["cleanup_outcome"], "SUCCEEDED")
+        self.assertEqual(len(self.stub.buckets), 1)
+
+    def test_command_for_a_listing_of_the_whole_bucket(self):
+        record = {"operation": "ListMultipartUploads", "resource_reference": "avf-b"}
+        self.assertEqual(_command(record), "aws s3api list-multipart-uploads --bucket avf-b")
+        record["resource_reference"] = "avf-b/avf-k"
+        self.assertTrue(_command(record).endswith("--prefix avf-k"))
+
     def test_known_difference_in_listing_uploads_is_cleaned_up(self):
         def exact(handler):
             if not any(upload["name"][1] == handler.query.get("prefix") for upload in self.stub.uploads.values()):
@@ -290,7 +455,7 @@ class ScenarioTests(CoreTestCase):
     def test_links_are_not_recorded(self):
         self.core("S3-OBJ-012")
         sent = [headers for operation, headers in self.stub.requests if operation.startswith("Presigned")]
-        self.assertEqual(len(sent), 6)
+        self.assertEqual(len(sent), 7)
         self.assertFalse(any("Authorization" in headers for headers in sent))
         for path in (self.dir / RUN_ID).iterdir():
             self.assertNotRegex(path.read_text(), r"X-Amz-|[0-9a-f]{64}[^\"]*Expires", path.name)
@@ -810,6 +975,15 @@ class UploadTests(CoreTestCase):
         _, result = self.core("S3-MPU-001")
         self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("SUCCEEDED", "DELETE_CONFIRMED"))
         self.assertEqual((self.stub.uploads, self.stub.objects, self.stub.buckets), ({}, {}, {}))
+
+    def test_answered_completion_no_longer_counts_as_unanswered(self):
+        for answer in (None, (400, "InvalidPart", None)):
+            with self.subTest(answer):
+                self.in_new_directory()
+                self.stub.answers = {"CompleteMultipartUpload": answer} if answer else {}
+                self.core("S3-MPU-001")
+                records = json.loads((self.dir / RUN_ID / "run.json").read_text())["resource_registry"]
+                self.assertFalse([r for r in records if "completion_unanswered_utc" in r])
 
     def test_only_a_confirmed_upload_can_be_completed(self):
         engine, _ = self.core("S3-MPU-001")

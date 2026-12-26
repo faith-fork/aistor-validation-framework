@@ -68,6 +68,8 @@ def run_all(
 
     while waiting:
         if cancelled():  # between two tests, or while the last one was cleaning up
+            if not summary["runs"]:
+                raise KeyboardInterrupt  # nothing ran, so there is nothing to sum up
             save(CANCELLED)
             break
         scenario_id = waiting[0]

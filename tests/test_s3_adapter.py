@@ -93,6 +93,40 @@ class OperationTests(AdapterTestCase):
         self.fails(BucketVersioned, self.adapter.delete_object, BUCKET, KEY, applied=True)
         self.fails(BucketVersioned, self.adapter.inspect_resource, "object", f"{BUCKET}/{KEY}")
 
+    def test_new_requests_refuse_names_that_are_not_ours(self):
+        adapter = self.adapter
+        for action, arguments in (
+            (adapter.delete_objects, (BUCKET, [KEY, "other"])),
+            (adapter.delete_objects, ("other", [KEY])),
+            (adapter.use_link, ("GET", BUCKET, "other", "")),
+            (adapter.use_link, ("PUT", "other", KEY, "")),
+            (adapter.presign, ("GET", BUCKET, "other", 1)),
+            (adapter.copy_part, (BUCKET, "other", KEY, "id", 1, 0, 1)),
+            (adapter.copy_part, (BUCKET, KEY, "other", "id", 1, 0, 1)),
+        ):
+            with self.subTest(action.__name__, arguments=arguments):
+                self.fails(AdapterError, action, *arguments, applied=False)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_links_respect_the_limits(self):
+        self.fails(RequestNotSent, self.adapter.use_link, "PUT", BUCKET, KEY, "", b"x" * 1025, applied=False)
+        self.assertEqual(self.stub.requests, [])
+        self.stub.answers["PresignedGetObject"] = lambda handler: send(handler, 200, b"x" * 1025) or "handled"
+        with self.assertRaises(AdapterError):
+            self.adapter.use_link("GET", BUCKET, KEY, "")
+        for status in (408, 429, 502, 503, 504):
+            self.stub.answers["PresignedGetObject"] = (status, "SlowDown", None)
+            with self.subTest(status), self.assertRaises(AdapterError) as caught:
+                self.adapter.use_link("GET", BUCKET, KEY, "")
+            self.assertEqual(caught.exception.category, "connectivity")
+
+    def test_unclear_answers_to_a_copied_part_and_a_multi_delete(self):
+        self.stub.answers["UploadPartCopy"] = lambda handler: send(handler, 200, b"<R></R>") or "handled"
+        self.fails(UnexpectedAnswer, self.adapter.copy_part, BUCKET, KEY, KEY, "id", 1, 0, 1)
+        body = f"<R><Error><Key>{KEY}</Key><Code>not a code: secret text</Code></Error></R>".encode()
+        self.stub.answers["DeleteObjects"] = lambda handler: send(handler, 200, body) or "handled"
+        self.assertEqual(self.adapter.delete_objects(BUCKET, [KEY]), {"deleted": [], "errors": {KEY: "unknown"}})
+
     def test_only_failed_conditions_are_answers_to_a_read(self):
         for status, code, kind in ((403, "AccessDenied", PermissionDenied), (404, "NoSuchKey", ResourceNotFound),
                                    (416, "InvalidRange", ProductError)):

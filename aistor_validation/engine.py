@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.11"
+CATALOGUE_REVISION = "2026-12-26.12"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -477,8 +477,9 @@ class RunEngine:
         try:
             return not self._inspect(resource_type, name)["exists"]
         except Exception as exc:
-            # Asking may be refused for the same reason, such as a name that the service does not accept.
-            return isinstance(exc, ProductError) and exc.refused
+            # Asking may be refused for the same reason, such as a name that the service does not accept. Only for
+            # objects: if this is wrong, their bucket cannot be deleted, and that shows. Nothing would show a bucket or upload.
+            return resource_type == "object" and isinstance(exc, ProductError) and exc.refused
 
     # -- cleanup and recovery ----------------------------------------------------
 

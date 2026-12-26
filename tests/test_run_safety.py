@@ -15,6 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from aistor_validation import engine as engine_module
 from aistor_validation import cli, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.engine import InvalidRunId, RunConflict
@@ -546,6 +547,18 @@ class TerminalSecretTests(SafetyTestCase):
         with patch.object(cli, "RunEngine", side_effect=RunConflict("stop")) as engine:
             self.run_cli()
         self.assertEqual(engine.call_args.kwargs["known_secrets"], (self.SECRET,))
+
+
+class FrameworkVersionTests(unittest.TestCase):
+    def test_version_changes_with_any_line_of_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for path in Path(engine_module.__file__).parent.glob("*.py"):
+                (Path(directory) / path.name).write_bytes(path.read_bytes())
+            with patch.object(engine_module, "__file__", str(Path(directory) / "engine.py")):
+                self.assertTrue(engine_module.FRAMEWORK_VERSION.endswith(f"+{engine_module._code_digest()}"))
+                with (Path(directory) / "scenarios.py").open("a") as file:
+                    file.write("#")
+                self.assertFalse(engine_module.FRAMEWORK_VERSION.endswith(engine_module._code_digest()))
 
 
 if __name__ == "__main__":

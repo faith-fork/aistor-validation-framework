@@ -161,3 +161,22 @@ A seventh review, by a separate Claude agent at `376a0cd`, covered these fixes, 
 | 11 | Low | Outdated documents | Corrected |
 
 These fixes were checked only by their author.
+
+An eighth review, by a separate Claude agent at `929419a`, covered the fixes for the seventh review and the seven edge-case tests (batch C). It recommended **approving both after fixes** and found no case that deletes something in a bucket this run does not own.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | High | A bucket or upload could be left behind and called "not created" if the service refused both the create and the question about it | Only an object may be called absent by a refusal, because its bucket then cannot be deleted; a bucket or upload stays unknown |
+| M1 | Medium | Wrong data that was seen was not recorded if a later request failed | Recorded in every case, in three tests |
+| M2 | Medium | The report said that a link returned the right content although it had not opened | The file itself is then read, and that is what is reported |
+| M3 | Medium | Writing with a reading link could be refused for its extra headers only | The link names these headers, and must open the file with them |
+| M4 | Medium | Several new checks, and three from the last fixes, had no test | Tests added |
+| M5 | Medium | A test that failed before hid new failures in a comparison | A newly failing check blocks, if it certainly passed before |
+| L1 | Low | A cancel before the first test ended in an error | Exit code 130, nothing written |
+| L2 | Low | Listings that never end were accepted | They fail |
+| L3 | Low | An unconfirmed upload with a link counted as lost data | An unexpected answer |
+| L4 | Low | The extra name in a multi-delete is not registered | Text corrected; **the owner has not decided yet** |
+| L5 | Low | The source for the error code of a damaged upload was doubtful | The check was removed |
+| L6 | Low | The report showed a wrong command for bucket-wide listings | Corrected |
+
+These fixes were checked only by their author. Open for the owner: L4, and how a known difference such as `S3-MPU-006` should count, because one failing test keeps every comparison at `REVIEW`.

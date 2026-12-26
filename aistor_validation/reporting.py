@@ -239,6 +239,8 @@ def _command(record: dict[str, Any]) -> str:
     if not templates:
         return ""
     bucket, _, key = str(record.get("resource_reference", "")).partition("/")
+    if not key:  # a listing of the whole bucket
+        templates = [t.removesuffix(" --prefix {key}") for t in templates]
     return "\n".join(t.format(bucket=shlex.quote(bucket), key=shlex.quote(key)) for t in templates)
 
 
