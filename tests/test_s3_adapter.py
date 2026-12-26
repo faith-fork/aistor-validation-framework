@@ -16,6 +16,7 @@ from aistor_validation.errors import (
     AdapterError,
     BucketNotEmpty,
     BucketVersioned,
+    StorageFull,
     PermissionDenied,
     ProductError,
     RequestNotSent,
@@ -132,6 +133,8 @@ class ErrorTests(AdapterTestCase):
             (400, "ExpiredToken", PermissionDenied, False),
             (503, "SlowDown", ServiceBusy, True),
             (500, "InternalError", ProductError, True),
+            (507, "XMinioStorageFull", StorageFull, True),
+            (507, "SomethingElse", StorageFull, True),
             (501, "NotImplemented", ProductError, True),
         ):
             with self.subTest(code=code):

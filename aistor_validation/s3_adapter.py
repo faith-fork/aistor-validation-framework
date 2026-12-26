@@ -32,6 +32,7 @@ from .errors import (
     AdapterError,
     BucketNotEmpty,
     BucketVersioned,
+    StorageFull,
     PermissionDenied,
     ProductError,
     RequestNotSent,
@@ -384,9 +385,11 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
         return UnexpectedAnswer("the answer did not come from S3")
     if metadata.get("HTTPHeaders", {}).get("x-amz-delete-marker") == "true":
         return BucketVersioned("the object is hidden by a delete marker, not gone")
-    if status >= 500:  # whatever the code says, a server fault leaves the result open
+    if status == 507:
+        error: AdapterError = StorageFull("the cluster reports that its storage is full")
+    elif status >= 500:  # whatever the code says, a server fault leaves the result open
         busy = code in BUSY_CODES or status in BUSY_STATUSES
-        error: AdapterError = ServiceBusy("the service is busy") if busy else ProductError("the service returned an error")
+        error = ServiceBusy("the service is busy") if busy else ProductError("the service returned an error")
     elif code in {"BucketAlreadyExists", "BucketAlreadyOwnedByYou"}:
         error = ResourceAlreadyExists("the bucket already exists")
     elif code == "BucketNotEmpty":

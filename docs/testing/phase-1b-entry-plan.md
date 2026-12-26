@@ -73,6 +73,19 @@ Same cluster, release, credential and day, with `S3-BKT-PROBE-002`. One run, cle
 
 Every answer carried a request ID. No bucket was left.
 
+### Result of the first object run
+
+Same cluster, release, credential and day, with `S3-OBJ-CRUD-001`. One run, not a pass:
+
+| Step | Observed |
+|---|---|
+| Create and tag the bucket | 200 and 200 |
+| Store the object (about 30 bytes) | 507 `XMinioStorageFull` |
+| Get, head and delete the object | Not reached |
+| Cleanup | The object was absent; the bucket was deleted, then 404 when looked up |
+
+AIStor said that its storage is full. The cause is not known. This says nothing about whether object operations work. The report of that run says `FAIL / product_error`; the framework now reports this answer as `INCONCLUSIVE / storage_full`.
+
 ## Scope
 
 In: one cluster, one tenant-scoped credential, the probe above, then one small object put, get, head and delete.

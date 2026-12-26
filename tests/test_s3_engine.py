@@ -118,6 +118,7 @@ class EngineTests(unittest.TestCase):
             (403, "AccessDenied", "INCONCLUSIVE", "authorization_failure"),
             (503, "SlowDown", "INCONCLUSIVE", "connectivity_failure"),
             (500, "InternalError", "FAIL", "product_error"),
+            (507, "XMinioStorageFull", "INCONCLUSIVE", "storage_full"),
         ):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
                 self.dir = Path(directory)

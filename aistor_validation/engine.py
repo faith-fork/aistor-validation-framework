@@ -63,6 +63,7 @@ OUTCOME_BY_CATEGORY = {
     "authorization": ("INCONCLUSIVE", "authorization_failure"),
     "connectivity": ("INCONCLUSIVE", "connectivity_failure"),
     "versioned": ("INCONCLUSIVE", "bucket_is_versioned"),
+    "capacity": ("INCONCLUSIVE", "storage_full"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
 STATE_VERSION = 1

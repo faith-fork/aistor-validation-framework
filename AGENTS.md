@@ -6,7 +6,7 @@ These rules apply to every coding agent and contributor. Keep them short; detail
 
 A framework that tests MinIO AIStor's S3 API and platform features on two lab clusters, compares the behavior with AWS documentation, and is rerun for each AIStor release before production is upgraded. Direction: `docs/testing/qualification-plan.md`. Current state: `docs/handoff/engineering-handoff.md`.
 
-**Only the [ownership probe](docs/testing/phase-1b-entry-plan.md#result-of-the-second-run) has run on a real cluster.** Every other result is simulated and is not evidence about AIStor. Only `S3-BKT-PROBE-002` and, after it passes there, `S3-OBJ-CRUD-001` may run on a real cluster, and only when the owner asks for it.
+**Only the [ownership probe](docs/testing/phase-1b-entry-plan.md#result-of-the-second-run) has passed on a real cluster.** The first object test [could not store its object](docs/testing/phase-1b-entry-plan.md#result-of-the-first-object-run). Every other result is simulated and is not evidence about AIStor. Only `S3-BKT-PROBE-002` and, after it passes there, `S3-OBJ-CRUD-001` may run on a real cluster, and only when the owner asks for it.
 
 ## Commands
 

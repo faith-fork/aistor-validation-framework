@@ -68,3 +68,10 @@ class BucketVersioned(AdapterError):
 
     code = "BucketVersioned"
     category = "versioned"
+
+
+class StorageFull(AdapterError):
+    """The cluster reports no room for the write. That is its condition, not a wrong answer."""
+
+    code = "StorageFull"
+    category = "capacity"
