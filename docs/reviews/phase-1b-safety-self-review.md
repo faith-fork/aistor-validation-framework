@@ -46,7 +46,18 @@ At `d078ed0`, covering the fixes above, the S3 adapter and its connection. It ag
 | L-1, L-2, L-4 to L-9 | Low | Error classification, odd successes, directory sync, damaged settled runs, more credential shapes, missing tests, record formats | Fixed |
 | L-3 | Low | No total limit on slow or large error bodies | **Not fixed**; documented as a known limit |
 
-These latest fixes have not been reviewed by anyone else.
+## Final review by a separate Claude agent
+
+At `1546210`. No Critical or High finding. It recommended **approving** the safety code and Phase 0D, and **changes** to the S3 adapter.
+
+| Severity | Finding | Result |
+|---|---|---|
+| Medium | A create that worked but was answered with a refusal was recorded as never created | After a refusal, the framework looks; anything unclear stays `STATE_UNKNOWN`. A server fault never counts as a refusal |
+| Medium | The credential steps could not produce the restriction record | Command added that shows only the status and request ID |
+| Low | Setup commands did not stop; secrets left after removal; record allowed two different operations; access key name redacted ordinary text; stray file | Fixed |
+| Low | Some credential shapes pass redaction; deleted objects in versioned buckets count as gone | Documented as known limits |
+
+The changes made after `1546210` have been checked only by their author.
 
 ## Decision
 

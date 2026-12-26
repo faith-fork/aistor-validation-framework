@@ -27,7 +27,7 @@
     {
       "Sid": "NoExtraAccessKeys",
       "Effect": "Deny",
-      "Action": ["admin:CreateServiceAccount", "admin:UpdateServiceAccount"]
+      "Action": ["admin:CreateServiceAccount", "admin:CreateUser", "admin:UpdateServiceAccount"]
     },
     {
       "Sid": "S3OnlyFromTheRunner",

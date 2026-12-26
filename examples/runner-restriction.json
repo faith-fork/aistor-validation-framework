@@ -6,18 +6,17 @@
   "runner_id_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "policy_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "allowed_request": {
-    "operation": "ServerInfo",
     "at_utc": "2026-01-01T00:00:00Z",
     "http_status": 200,
     "request_id": "EXAMPLE1"
   },
   "denied_request": {
-    "operation": "ServerInfo",
     "at_utc": "2026-01-01T00:00:00Z",
     "http_status": 403,
     "request_id": "EXAMPLE2",
     "from_another_host": true
   },
   "recorded_by": "operator-label",
-  "recorded_at_utc": "2026-01-01T00:00:00Z"
+  "recorded_at_utc": "2026-01-01T00:00:00Z",
+  "operation": "ServerInfo"
 }

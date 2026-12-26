@@ -29,7 +29,8 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 |---|---|---|
 | Success | `CREATE_CONFIRMED` | Delete if the marker matches |
 | Already exists | `STATE_UNKNOWN` | It may be our own create whose answer was lost: delete only if the marker matches; another marker means `NOT_OWNED` |
-| Certainly not applied | `NOT_CREATED` | Nothing to do |
+| Never sent | `NOT_CREATED` | Nothing to do |
+| Refused by the service | `NOT_CREATED` only if a look right after shows it is absent, else `STATE_UNKNOWN` | As for that state |
 | Anything else | `STATE_UNKNOWN` | Inspect; delete only if the marker matches |
 
 Inspecting a bucket takes two requests. Evidence stores the ID and status of the last one.
@@ -73,6 +74,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 
 - **Ownership marker on buckets.** The fake stores a marker atomically with the bucket. Phase 1B must establish how AIStor can do this. Without it, an unanswered bucket create must stop for operator review.
 - **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
+- **Versioned buckets.** A 404 for a deleted object counts as gone, although older versions may remain. Handle this before adding a versioning scenario.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
@@ -80,7 +82,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
 - **Before a real run, code must still be written for:** the endpoint in the profile, resolving credentials, checking the cluster's identity, and refusing writes without a valid [restriction record](../design/execution-and-dependencies.md#one-runner-host-per-cluster).
 - **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
-- **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
+- **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. Recognized shapes also have gaps, such as nested JSON lists, percent-encoded or `&quot;` JSON, and quoted command-line values with spaces. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.
 - **The host-wide lock is untested in real use.** Simulations lock beside their simulated cluster.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.

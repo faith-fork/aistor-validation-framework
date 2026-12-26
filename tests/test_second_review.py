@@ -10,11 +10,11 @@ from unittest.mock import patch
 
 from aistor_validation import atomicio, engine as engine_module
 from aistor_validation.engine import RunConflict
-from aistor_validation.errors import AdapterError, ProductError, RequestTimeout, ResponseLost
+from aistor_validation.errors import AdapterError, ProductError, RequestTimeout, ResponseLost, RequestNotSent
 from aistor_validation.evidence import sanitize
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.package import PackageError
-from aistor_validation.s3_adapter import ServiceBusy, UnexpectedAnswer
+from aistor_validation.s3_adapter import Credentials, ServiceBusy, UnexpectedAnswer
 from tests.schema_check import errors
 from tests.s3_stub import send
 from tests.test_fake_execution import ROOT, RUN_ID, TemporaryDirectoryTestCase, fake, new_engine, read_json, states
@@ -58,6 +58,67 @@ class AbsenceInRunTests(test_s3_engine.EngineTests):
         engine, result = self.run_and_check()
         self.assertEqual(len(self.stub.buckets), 1)
         self.assertEqual((result["cleanup_outcome"], states(engine)["bucket"]), ("FAILED", "CLEANUP_FAILED"))
+
+    def test_refused_create_that_was_applied_is_cleaned(self):
+        """Final review, 1: an error answer does not prove that nothing was created."""
+        for status, code in ((403, "AccessDenied"), (500, "AccessDenied"), (404, "NoSuchBucket"), (500, "BucketNotEmpty")):
+            with self.subTest(status=status, code=code), tempfile.TemporaryDirectory() as directory:
+                self.dir = Path(directory)
+
+                def create_then_refuse(handler):
+                    self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {"avf-ownership-marker": engine.registry.marker}
+                    send(handler, status, f"<Error><Code>{code}</Code></Error>".encode())
+                    return "handled"
+
+                self.stub.answers["CreateBucket"] = create_then_refuse
+                engine = self.engine()
+                result = engine.run()
+                self.assertEqual((self.stub.buckets, result["cleanup_outcome"]), ({}, "SUCCEEDED"))
+                self.assertEqual(states(engine)["bucket"], "DELETE_CONFIRMED")
+
+    def test_refused_create_is_settled_only_by_a_look(self):
+        self.stub.answers["CreateBucket"] = (403, "AccessDenied", None)
+        engine, result = self.run_and_check()
+        self.assertEqual((result["cleanup_outcome"], states(engine)["bucket"]), ("NOT_REQUIRED", "NOT_CREATED"))
+        self.assertIn("HeadBucket", self.stub.operations()[self.stub.operations().index("CreateBucket"):])
+
+    def test_refused_create_that_cannot_be_checked_stays_unknown(self):
+        def refuse(handler):
+            if "CreateBucket" not in self.stub.operations():
+                return None
+            send(handler, 403)
+            return "handled"
+
+        self.stub.answers.update(CreateBucket=(403, "AccessDenied", None), HeadBucket=refuse)
+        engine, result = self.run_and_check()
+        self.assertEqual((result["reason"], states(engine)["bucket"]), ("authorization_failure", "STATE_UNKNOWN"))
+        self.assertNotEqual(result["cleanup_outcome"], "NOT_REQUIRED")
+
+    def test_create_that_was_never_sent_needs_no_look(self):
+        adapter = self.adapter()
+
+        def not_sent(*args, **kwargs):
+            self.stub.answers["HeadBucket"] = (403, "AccessDenied", None)
+            raise RequestNotSent("no connection")
+
+        with patch.object(adapter, "create_bucket", not_sent):
+            engine = self.engine(adapter)
+            result = engine.run()
+        self.assertEqual((result["cleanup_outcome"], states(engine)["bucket"]), ("NOT_REQUIRED", "NOT_CREATED"))
+
+    def test_server_fault_is_never_a_refusal(self):
+        for code in ("AccessDenied", "NoSuchBucket", "BucketAlreadyExists", "BucketNotEmpty"):
+            with self.subTest(code=code):
+                self.stub.answers["CreateBucket"] = (500, code, None)
+                with self.assertRaises(ProductError) as caught:
+                    self.adapter().create_bucket("avf-fault", "marker")
+                self.assertTrue(caught.exception.may_have_applied)
+
+    def test_access_key_name_is_not_a_secret(self):
+        """Final review, 7: a user called avf-runner must not block a run called runner-1."""
+        credentials = Credentials("avf-runner", "synthetic-secret-value")
+        engine = self.engine(self.adapter(credentials=credentials), run_id="runner-1", known_secrets=credentials.secret_values())
+        self.assertEqual(engine.run()["observed_test_outcome"], "PASS")
 
     def test_reconcile_checks_the_target_first(self):
         """M-1"""
@@ -183,7 +244,7 @@ class AmbientTests(AdapterTestCase):
 
     def test_dangerous_variables_are_refused(self):
         for name in ("BOTOCORE_EXPERIMENTAL__PLUGINS", "SSLKEYLOGFILE", "AWS_LAMBDA_FUNCTION_NAME", "BOTO_EXPERIMENTAL__ADD_PROXY_HOST_HEADER"):
-            with self.subTest(name=name), patch.dict(os.environ, {name: "x"}), self.assertRaisesRegex(ValueError, name):
+            with self.subTest(name=name), patch.dict(os.environ, {name: os.devnull}), self.assertRaisesRegex(ValueError, name):
                 self.build()
 
     def test_environment_does_not_reach_the_user_agent(self):

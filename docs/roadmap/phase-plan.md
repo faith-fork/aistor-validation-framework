@@ -47,7 +47,7 @@ The result model must preserve independent facts:
 
 A documented-supported capability may fail a test. A scenario may pass while cleanup fails. Neither fact overwrites the other. Run records also need exact AIStor version/build, verified cluster identity, environment profile revision, test identity alias, configuration, scenario/catalogue revision, and evidence references.
 
-**Not approved.** Codex requested changes at `2741116` and again at `bd03e61` on 2026-12-26. A separate Claude agent requested changes at `6ec759e`; those are corrected and await the owner's decision ([record](../reviews/phase-0b-0d-review-brief.md)).
+**Not approved.** Codex requested changes at `2741116` and again at `bd03e61` on 2026-12-26. A separate Claude agent requested changes at `6ec759e` and `d078ed0`, and recommended approval at `1546210`. The owner's decision is still needed ([record](../reviews/phase-0b-0d-review-brief.md)).
 
 Before Phase 0D exits, contracts must define:
 

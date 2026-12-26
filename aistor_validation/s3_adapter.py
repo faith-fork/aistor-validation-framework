@@ -72,8 +72,12 @@ class Credentials:
     session_token: str | None = field(default=None, repr=False)
 
     def secret_values(self) -> tuple[str, ...]:
-        """Everything that must be redacted from files and terminal output."""
-        return tuple(filter(None, (self.access_key, self.secret_key, self.session_token)))
+        """Everything that must be redacted from files and terminal output.
+
+        The access key is a user name chosen by the operator. Treating it as a secret would redact
+        ordinary text that contains it, such as resource names. Signed headers are redacted anyway.
+        """
+        return tuple(filter(None, (self.secret_key, self.session_token)))
 
 
 class S3Adapter:
@@ -315,8 +319,11 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     if not _from_s3(metadata) or status < 400:
         # A load balancer's 404 must never count as proof that a resource is gone.
         return UnexpectedAnswer("the answer did not come from S3")
-    if code in {"BucketAlreadyExists", "BucketAlreadyOwnedByYou"}:
-        error: AdapterError = ResourceAlreadyExists("the bucket already exists")
+    if status >= 500:  # whatever the code says, a server fault leaves the result open
+        busy = code in BUSY_CODES or status in BUSY_STATUSES
+        error: AdapterError = ServiceBusy("the service is busy") if busy else ProductError("the service returned an error")
+    elif code in {"BucketAlreadyExists", "BucketAlreadyOwnedByYou"}:
+        error = ResourceAlreadyExists("the bucket already exists")
     elif code == "BucketNotEmpty":
         error = BucketNotEmpty("the bucket is not empty")
     elif code in AUTHORIZATION_CODES or status in (401, 403):
@@ -337,7 +344,7 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
 
 def _rejected_locally() -> AdapterError:
     error = AdapterError("the request is not valid")
-    error.may_have_applied = False
+    error.may_have_applied = error.sent = False
     return error
 
 

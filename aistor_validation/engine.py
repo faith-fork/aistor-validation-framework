@@ -322,13 +322,22 @@ class RunEngine:
             self._mark_unknown(resource_id)  # cleanup decides by the marker
             raise
         except Exception as exc:
-            if isinstance(exc, AdapterError) and not exc.may_have_applied:
+            if isinstance(exc, AdapterError) and not exc.may_have_applied and (
+                not exc.sent or self._refused_and_absent(resource_type, name)
+            ):
                 self.registry.set_state(resource_id, "NOT_CREATED")
             else:
                 self._mark_unknown(resource_id)
             raise
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
         return resource_id
+
+    def _refused_and_absent(self, resource_type: str, name: str) -> bool:
+        """A refusal alone proves nothing: the create may have worked before a later step was refused."""
+        try:
+            return not self._inspect(resource_type, name)["exists"]
+        except Exception:
+            return False
 
     # -- cleanup and recovery ----------------------------------------------------
 

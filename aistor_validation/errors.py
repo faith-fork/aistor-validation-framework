@@ -2,7 +2,7 @@
 
 ``category`` decides how the engine classifies a scenario. ``may_have_applied`` says
 whether a mutation could have taken effect although the caller saw an error; when
-unsure an adapter must leave it True.
+unsure an adapter must leave it True. ``sent`` is False only if the request never left this host.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ class AdapterError(RuntimeError):
     code = "AdapterError"
     category = "framework"
     may_have_applied = True
+    sent = True
 
 
 class ProductError(AdapterError):
@@ -49,6 +50,7 @@ class RequestNotSent(AdapterError):
     code = "RequestNotSent"
     category = "connectivity"
     may_have_applied = False
+    sent = False
 
 
 class RequestTimeout(AdapterError):

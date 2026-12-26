@@ -150,7 +150,7 @@ class EngineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "redaction"):
             self.engine(known_secrets=())
         with self.assertRaisesRegex(ValueError, "redaction"):
-            self.engine(self.adapter(credentials=Credentials("other-key", "synthetic-secret-value")))
+            self.engine(self.adapter(credentials=Credentials("synthetic-key", "another-synthetic-secret")))
         for change in ({"request_timeout_seconds": 99}, {"max_object_size_bytes": 1}):
             with self.assertRaisesRegex(ValueError, "limits"):
                 self.engine(self.adapter(**change))

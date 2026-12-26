@@ -86,6 +86,8 @@ For each part:
 | 0B | Codex | `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` | APPROVE | 2026-12-26 |
 | 0D | Codex | `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` | REQUEST CHANGES | 2026-12-26 |
 | 0D | Separate Claude agent (recommendation only) | `6ec759e06e0a536ccdfc6c9c62ef0889c5dc027a` | REQUEST CHANGES | 2026-12-26 |
+| 0D | Separate Claude agent (recommendation only) | `d078ed0` | REQUEST CHANGES | 2026-12-26 |
+| 0D | Separate Claude agent (recommendation only) | `1546210` | APPROVE | 2026-12-26 |
 | 0D | *pending re-review* | | | |
 
 ## Findings and resolution
