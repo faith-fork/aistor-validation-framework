@@ -39,9 +39,9 @@ A test consists of:
 
 At execution time, evaluate target identity, credential-role prerequisites, environment disposition, risk approval, and resource namespace independently. Persist the preflight result and reason for every blocked or skipped scenario. A configured alias or successful connectivity check is not proof of expected cluster identity or credential scope.
 
-Before a remote create/mutation, persist a resource-ownership intent. Bind each registry entry to the run ID, verified cluster identity, test ID, resource type/name, intended cleanup, and lifecycle state. Refuse deletion or configuration restoration when ownership is absent or ambiguous. Reconcile uncertain operations after interruption before retrying.
+Before a remote create/mutation, persist a resource-ownership intent. Bind each registry entry to the run ID, verified cluster identity, test ID, resource type/name, intended cleanup, and lifecycle state. Refuse deletion when ownership is absent or ambiguous. Changing configuration the run did not create is [deferred](execution-and-dependencies.md#changing-existing-configuration). Reconcile uncertain operations after interruption before retrying.
 
-Every test result stores separate fields for documented support, observed execution, and cleanup. A `DOCUMENTED_SUPPORTED` claim may coexist with a failed test. A passed test may coexist with failed cleanup. Reports must preserve both and must not call the latter a clean run.
+Every test result stores separate fields for documented support, observed execution, AWS parity ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); not implemented yet), and cleanup. None overwrites another. A `DOCUMENTED_SUPPORTED` claim may coexist with a failed test. A passed test may coexist with failed cleanup. Observed behavior may differ from AWS while the test passes. Reports must preserve every field and must not call the latter a clean run.
 
 Evidence must be redacted before it is persisted. Store request/response metadata, relevant nonsensitive headers, request IDs, timing, assertions, and references to sanitized artifacts; do not retain secret headers, signed query values, credentials, or object bodies by default. Required campaign evidence must be exported and verified outside the clusters before operator-controlled teardown.
 

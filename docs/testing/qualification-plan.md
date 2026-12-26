@@ -42,7 +42,7 @@ An AIStor release is blocked for production by any of:
 2. a data-integrity failure, including replicated or encrypted data;
 3. a core S3 scenario that passed on the previous release and now fails.
 
-New differences from AWS, newly unsupported operations and incomplete runs need review, but do not block on their own. A run with unresolved cleanup is not a clean run.
+New differences from AWS, newly unsupported operations and incomplete runs need review, but do not block on their own. A run with unresolved cleanup is not a clean run. Only a run with `run_status: COMPLETED` can support a release.
 
 ## What a release run includes
 

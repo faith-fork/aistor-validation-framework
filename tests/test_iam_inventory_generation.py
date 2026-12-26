@@ -160,6 +160,13 @@ class IAMInventoryGenerationTests(unittest.TestCase):
         self.assertEqual(by_name["InitiateReplication"]["action_kind"], "PERMISSION_ONLY")
         self.assertEqual(by_name["PauseReplication"]["action_kind"], "PERMISSION_ONLY")
 
+    def test_permission_only_evidence_matches_dated_page_capture(self):
+        directory = SOURCE_PATH.parent
+        evidence = json.loads((directory / "s3-permission-only-evidence.json").read_text(encoding="utf-8"))
+        capture = json.loads((directory / "s3-permission-only-capture.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(evidence["actions"]), sorted(row["action"] for row in capture["rows"]))
+        self.assertEqual((evidence["source_url"], evidence["section"]), (capture["source_url"], capture["section"]))
+
     def test_every_action_classification_follows_mapping_and_explicit_evidence(self):
         inventory, _ = normalize(self.source, self.permission_only_evidence)
         by_name = {action["name"]: action for action in inventory["actions"]}

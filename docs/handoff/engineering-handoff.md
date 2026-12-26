@@ -23,7 +23,7 @@ Different deployment fingerprints support comparison but do not match an expecte
 
 ### Phase 0B — AWS IAM metadata
 
-The snapshot, normalization, mappings, action classifications, provenance, reproducibility tooling, and tests are present in the branch ancestry. AWS-published authorization metadata does not establish AIStor behavior. **The independent Phase 0B approval is not recorded in this repository**; it must remain pending until a reviewer records the reviewed commit, decision, findings, and date.
+The snapshot, normalization, mappings, action classifications, provenance, reproducibility tooling, and tests are present in the branch ancestry. AWS-published authorization metadata does not establish AIStor behavior. **Phase 0B is not approved**: Codex requested changes at `2741116`, and the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)). It must remain pending until a reviewer records the reviewed commit, decision, findings, and date.
 
 ### Phase 0C — capability, scenario, and built-in IAM design
 
@@ -33,7 +33,7 @@ The capability inventory and scenario catalogue are drafts. The built-in IAM fix
 
 This workstream makes these contracts explicit before framework implementation:
 
-- `documented_support_status`, `observed_test_outcome`, and `cleanup_outcome` are separate fields. For example, `DOCUMENTED_SUPPORTED` can coexist with `FAIL`, and a passing test can coexist with failed cleanup.
+- `documented_support_status`, `observed_test_outcome`, `aws_parity` (not implemented yet), and `cleanup_outcome` are separate fields. For example, `DOCUMENTED_SUPPORTED` can coexist with `FAIL`, and a passing test can coexist with failed cleanup.
 - Run identity includes exact AIStor version/build, verified cluster identity, profile/catalogue revision, test identity alias, relevant configuration, and evidence references.
 - Resource registry entries bind resource type/name to run ID, cluster identity, scenario, lifecycle state, and cleanup status. Cleanup refuses unregistered or ambiguous resources.
 - Evidence is sanitized, integrity-addressable, and persisted outside clusters before final cluster teardown.
@@ -67,8 +67,8 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 
 ## Immediate implementation order
 
-1. Phase 1A is approved. Have someone other than the author review the Phase 0D contracts, and record the decision against an exact commit.
-2. Keep the final Phase 0B independent approval explicitly pending until a reviewer records the decision.
+1. Phase 1A is approved. Have Codex re-review the Phase 0D contract corrections, and record the decision against an exact commit.
+2. Have Codex re-review the Phase 0B corrections in the same session, with a separate decision. Neither phase is approved until then.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
 5. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.

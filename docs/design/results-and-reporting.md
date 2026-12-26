@@ -20,6 +20,7 @@ Every run records:
 - test catalogue revision;
 - execution profile and filters;
 - concurrency and workload limits;
+- `run_status` ([values](execution-and-dependencies.md#cancellation));
 - operator-supplied change/upgrade reference.
 
 Never record credentials themselves. Record only the credential role/alias used and the verification result. Identity-provider/KMS fields are capability/configuration facts, not secret values.
@@ -47,6 +48,42 @@ The fields are independent. `DOCUMENTED_SUPPORTED` with `observed_test_outcome: 
 Object payloads are not stored by default. Record byte counts and cryptographic digests; capture payload samples only when explicitly enabled and safe.
 
 Evidence redaction happens before persistence. Remove authorization and cookie headers, session tokens, secret keys, passwords, credential-bearing URL query values, and configured secret values. Evidence records reference sanitized artifacts and their digests. Before final cluster teardown, verify export of required reports and evidence to a destination outside every target cluster.
+
+### 3.1 Evidence package
+
+**Status:** requirements. The manifest, export, directory permissions and retention are not implemented; Phase 1B needs all but retention tooling. Every file below except `manifest.json` exists today.
+
+| File | Content | `schema_version` |
+|---|---|---|
+| `run.json` | Results, evidence and resource registry in one document | Yes, currently 1 |
+| `report.html` | The same data for people | Not applicable |
+| `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | Yes, currently 1 |
+| `run-state.json` | Progress, used for recovery | Missing; add before the first real run |
+| `manifest.json` | Integrity record, described below | Starts at 1 |
+
+A breaking change to a file's fields raises its version. A reader refuses a version it does not know.
+
+`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run writes a new manifest and records the previous manifest's digest in it.
+
+**Export.** Copy the package outside every tested cluster, then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
+
+**Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file is present, or a version is unknown. Evidence that fails verification cannot support a release decision.
+
+**Trust boundary.** The manifest alone detects damage only: anyone who can change the files can also rewrite it. Together with a separately held receipt, it detects changes made after export. Neither proves that the runner recorded the truth, nor detects changes made before export.
+
+### 3.2 Access, retention and deletion
+
+Run directories are mode 0700 and files 0600, owned by the runner account. Exported copies are readable only by people the owner names. Reports are sanitized but still describe the environment, so do not publish them.
+
+| Evidence | Keep for at least |
+|---|---|
+| Run used for a release decision, including its baseline | 12 months after that release leaves production |
+| Any other finished run | 90 days after it ends |
+| Run with unresolved cleanup, or resources retained intentionally | Until those resources are resolved, then the period above |
+| Run linked to an open defect, investigation or hold | Until it is closed, then the period above |
+| Export receipts and deletion records | As long as the framework is in use |
+
+The project owner owns this schedule. The framework never deletes evidence. Deletion needs the owner's written approval naming the run IDs, and leaves a record with the run ID, manifest digest, approver and time.
 
 ## 4. Report formats
 

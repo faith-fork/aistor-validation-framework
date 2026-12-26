@@ -24,7 +24,7 @@ Phases 2–4 follow the stage order in the [qualification plan](../testing/quali
 ## Phase 0B status
 
 - The AWS S3 snapshot, provenance, normalized inventory, operation mapping, classification corrections, reproducibility tooling, and automated tests are committed in the branch ancestry.
-- **Independent approval is not recorded in this repository.** Do not treat implementation completion or passing tests as approval. Record the reviewer, reviewed commit, decision, findings, and date after the independent review is completed.
+- **Not approved.** Codex requested changes at `2741116` on 2026-12-26; the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)). The criterion in the table above governs: AIStor qualification and scenarios belong to later phases. Do not treat implementation completion or passing tests as approval. Record the reviewer, reviewed commit, decision, findings, and date after the independent review is completed.
 - AIStor-specific action, resource, and condition-key support still requires release-specific evidence. AWS metadata does not establish AIStor behavior.
 
 ## Phase 0C status
@@ -42,13 +42,16 @@ The result model must preserve independent facts:
 |---|---|---|
 | `documented_support_status` | `DOCUMENTED_SUPPORTED` | Versioned vendor documentation claim |
 | `observed_test_outcome` | `FAIL` | Outcome of this scenario execution |
+| `aws_parity` | `DIFFERENT` | Observed behavior compared with AWS documentation; [not implemented yet](../decisions/ADR-0005-aws-parity-model.md) |
 | `cleanup_outcome` | `FAILED` | Whether owned resources reached their required cleanup state |
 
 A documented-supported capability may fail a test. A scenario may pass while cleanup fails. Neither fact overwrites the other. Run records also need exact AIStor version/build, verified cluster identity, environment profile revision, test identity alias, configuration, scenario/catalogue revision, and evidence references.
 
+**Not approved.** Codex requested changes at `2741116` on 2026-12-26; the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)).
+
 Before Phase 0D exits, contracts must define:
 
-- run lifecycle, cancellation boundaries, deterministic IDs, resumable state, and crash reconciliation;
+- run lifecycle, cancellation boundaries and results, names that stay stable through recovery, resumable state, and crash reconciliation;
 - scenario prerequisites and risk gates;
 - registry ownership and lifecycle states, including retained resources and unknown outcomes;
 - evidence redaction, external persistence, integrity references, and retention;

@@ -104,15 +104,17 @@ Test write validation, read response, GetObjectAttributes, list responses, multi
 - **S3 Object Lambda:** separate integration profile; do not assume the Object Lambda API is part of ordinary object-store compatibility.
 - **STS and AIStor Admin APIs:** separate control/authentication planes; do not mix them into the S3 operation count.
 
-## 10. Remaining Phase 0B work
+## 10. Remaining work by phase
 
-The operation-name comparison is now present. Phase 0B is not complete until the following are reviewed and committed:
-1. Independent review and AIStor-specific qualification of the AWS IAM action/resource/condition-key mapping, including permission-only actions.
-2. Scenario catalogue for every supported operation and meaningful operation family.
-3. Negative authorization cases and least-privilege policy fixtures.
-4. Request/response behavior and edge-case assertions.
-5. Release/mode applicability and evidence provenance for every classification.
-6. Resolution of ambiguous and unknown operations using authoritative evidence and controlled tests where available.
+Phase 0B covers AWS metadata only; the [roadmap](../roadmap/phase-plan.md) defines when it is done. The items below are not Phase 0B requirements.
+
+| Work | Phase |
+|---|---|
+| Scenario catalogue for every supported operation and meaningful operation family | 0C |
+| Negative authorization cases, least-privilege policy fixtures, request/response behavior and edge-case assertions | 0C design, 2–3 execution |
+| Release/mode applicability and evidence provenance for every AIStor classification | 0C |
+| AIStor qualification of IAM actions, resources and condition keys, including permission-only actions | 2 |
+| Resolving ambiguous and unknown operations with authoritative evidence and controlled tests | 2–3 |
 
 ## Sources
 

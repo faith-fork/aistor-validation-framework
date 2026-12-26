@@ -1,0 +1,22 @@
+{
+  "purpose": "Dated excerpt supporting s3-permission-only-evidence.json. Captured after that file, so it does not prove what the page said at the earlier retrieval time.",
+  "source_url": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html",
+  "retrieval_tool": "curl",
+  "retrieved_at_utc": "2026-12-26T06:57:01Z",
+  "page_bytes": 566592,
+  "page_sha256": "173b656de4439832cebe001ae7712d62af41e424ee71a8f69f1b98e2eeb2e6a4",
+  "page_sha256_scope": "raw HTML as downloaded; the full page is not stored here, so the digest only helps someone who holds a copy",
+  "section": "Permission-only actions for Amazon S3",
+  "excerpt_scope": "HTML tags removed and whitespace collapsed; resource, condition-key and access-level columns omitted",
+  "section_statement": "The following actions are defined by Amazon S3 but are not directly invocable through any API operation. They can only be used in IAM policy statements to grant or deny permissions.",
+  "rows": [
+    {
+      "action": "InitiateReplication",
+      "description": "Grants permission to initiate the replication process by setting replication status of an object to pending"
+    },
+    {
+      "action": "PauseReplication",
+      "description": "Grants permission to pause S3 Replication from target source buckets to destination buckets"
+    }
+  ]
+}

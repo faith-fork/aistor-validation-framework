@@ -42,7 +42,7 @@ The original response is preserved at [`data/aws-service-reference/s3.json`](../
 
 The captured AWS source contains 183 actions, 13 resource types, 64 condition keys and 198 service-reference operations. The 198 rows include S3 control-plane and adjacent API operations beyond the 119 operations in this repository's current S3 operation matrix; the CSV marks those 119 rows with `in_operation_matrix=True`. Of the current matrix operations, 103 have an AWS-published S3 authorizer association and 16 remain uncertain. Across all 198 source operations, 175 have one or more `s3:` authorizer associations and 23 have none; 19 operations have multiple S3 authorizer associations. CSV status `AWS_PUBLISHED` means the snapshot contains an S3 `AuthorizedActions` entry. It does not mean that the actions are all required for every request, and it does not mean AIStor supports them. Each row therefore records `minimum_permissions_status=UNKNOWN` and an empty `minimum_required_actions` field. Uncertain operation names and reasons are recorded in the CSV.
 
-The action classification has three states: 150 `HAS_OPERATION_MAPPING`, 2 `PERMISSION_ONLY`, and 31 `NO_OPERATION_MAPPING`. `PERMISSION_ONLY` is assigned only from the separately recorded AWS reference evidence in [`s3-permission-only-evidence.json`](../../data/aws-service-reference/s3-permission-only-evidence.json), whose explicit action list is `InitiateReplication` and `PauseReplication`. Absence of an `AuthorizedActions` entry alone produces `NO_OPERATION_MAPPING`, not `PERMISSION_ONLY`. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
+The action classification has three states: 150 `HAS_OPERATION_MAPPING`, 2 `PERMISSION_ONLY`, and 31 `NO_OPERATION_MAPPING`. `PERMISSION_ONLY` is assigned only from the separately recorded AWS reference evidence in [`s3-permission-only-evidence.json`](../../data/aws-service-reference/s3-permission-only-evidence.json), whose explicit action list is `InitiateReplication` and `PauseReplication`. A [dated excerpt](../../data/aws-service-reference/s3-permission-only-capture.json) of that AWS section, captured on 2026-12-26, lists the same two actions. Absence of an `AuthorizedActions` entry alone produces `NO_OPERATION_MAPPING`, not `PERMISSION_ONLY`. The current matrix's uncertain operations are `CreateSession`, `DeleteObjectAnnotation`, `GetBucketAbac`, `GetBucketDefaultStorageClass`, `GetObjectAnnotation`, `GetPart`, `ListDirectoryBuckets`, `ListObjectAnnotations`, `PutBucketAbac`, `PutBucketDefaultStorageClass`, `PutBucketNotification`, `PutObjectAnnotation`, `RenameObject`, `UpdateBucketMetadataAnnotationTableConfiguration`, `UpdateObjectEncryption` and `WriteGetObjectResponse`.
 
 The snapshot action records do not document any `DependentActions` fields; the generated dependency lists are therefore empty, not inferred. AWS notes that operation-to-action data is not available for every service/operation and that Forward Access Session permissions may not be represented. Treat missing mappings as uncertain and revisit after source refresh.
 
@@ -142,15 +142,23 @@ Root credentials may be used only by the setup/teardown adapter for explicitly a
 
 ## 8. Acceptance criteria for this inventory
 
-Phase 0B authorization work is complete only when:
-1. The raw AWS S3 service JSON is snapshotted with retrieval date and SHA-256. **Completed for AWS source metadata; independent review remains pending.**
+The [roadmap](../roadmap/phase-plan.md) defines when each phase is done. This section only assigns the work.
+
+**Phase 0B, AWS metadata only:**
+1. The raw AWS S3 service JSON is snapshotted with retrieval date and SHA-256.
 2. All AWS S3 IAM actions, permission-only actions, resources and condition keys are normalized.
 3. API-operation-to-action mappings are retained where AWS publishes them; missing mappings remain explicitly uncertain.
-4. AIStor-specific documented/observed support is recorded separately from AWS metadata.
-5. Each in-scope action has at least one positive and one negative authorization scenario where meaningful.
-6. Tenant-isolation tests cover both bucket and object/prefix boundaries.
-7. Condition-key support is never inferred from AWS metadata alone.
-8. A report can show API operation coverage and IAM action coverage independently.
+4. AWS metadata is never presented as AIStor support, including for condition keys.
+5. An independent review decision is recorded.
+
+**Later phases, not needed for Phase 0B:**
+
+| Work | Phase |
+|---|---|
+| Positive and negative authorization scenarios designed for each in-scope action, where meaningful | 0C |
+| Tenant-isolation scenarios covering bucket and object/prefix boundaries | 0C design, 2 execution |
+| AIStor-documented and observed support for actions, resources and condition keys, recorded separately | 2 |
+| Reports showing API operation coverage and IAM action coverage independently | 2 |
 
 ## 9. Sources
 
@@ -163,4 +171,5 @@ Phase 0B authorization work is complete only when:
 
 ## Revision history
 
+- 2026-12-26: Separated Phase 0B acceptance criteria from later-phase work; added a dated permission-only excerpt.
 - 2026-12-23: Initial authorization inventory schema, test patterns and acceptance criteria. Raw AWS JSON ingestion and AIStor action-level evidence remain pending.

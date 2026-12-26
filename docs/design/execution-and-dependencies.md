@@ -1,5 +1,7 @@
 # Execution lifecycle and dependency model
 
+These are requirements. The [implementation status](#implementation-status) table says what exists today.
+
 ## Run lifecycle
 
 ```mermaid
@@ -15,12 +17,20 @@ stateDiagram-v2
     Verifying --> Recording
     Recording --> Cleanup
     Cleanup --> Completed
-    Cleanup --> CompletedWithCleanupErrors
+    Provisioning --> CancelRequested
     Running --> CancelRequested
-    CancelRequested --> Cleanup
+    Verifying --> CancelRequested
+    CancelRequested --> CancelCleanup
+    CancelCleanup --> Cancelled
+    Provisioning --> Interrupted: process or host died
+    Running --> Interrupted: process or host died
+    Cleanup --> Interrupted: process died or cleanup was stopped
+    CancelCleanup --> Interrupted: process died or cleanup was stopped
+    Interrupted --> Interrupted: reconcile
     Aborted --> [*]
     Completed --> [*]
-    CompletedWithCleanupErrors --> [*]
+    Cancelled --> [*]
+    Interrupted --> [*]
 ```
 
 ## Preflight
@@ -38,13 +48,26 @@ Preflight evaluates documented support, runtime prerequisites, permission eviden
 
 ## Resource ownership and recovery
 
-Before issuing a create or mutation request, persist an ownership intent containing run ID, verified cluster identity, scenario ID, resource type, deterministic run-scoped name, and intended cleanup action. After the response, persist the returned identifiers and observed lifecycle state. Cleanup is allowed only for registry entries whose cluster identity and ownership state match the active run. Unknown or unregistered resources are never deleted.
+Before issuing a create or mutation request, persist an ownership intent containing run ID, verified cluster identity, scenario ID, resource type, run-scoped name, and intended cleanup action. The name includes the run's random ownership marker. The marker is saved before the first create, so names stay the same through recovery but cannot be worked out from the run ID alone. After the response, persist the returned identifiers and observed lifecycle state. Cleanup is allowed only for registry entries whose cluster identity and ownership state match the active run. Unknown or unregistered resources are never deleted.
 
 Registry lifecycle states must distinguish at least `CREATE_INTENT`, `CREATE_CONFIRMED`, `DELETE_INTENT`, `DELETE_CONFIRMED`, `RETAINED_INTENTIONALLY`, `CLEANUP_FAILED`, and `STATE_UNKNOWN`. Phase 1A adds `NOT_CREATED`, `NOT_OWNED` (the name belongs to someone else) and `MISSING` (removed by something else). A name alone does not prove ownership: a delete also requires the run's ownership marker on the remote resource. On restart, reconcile remote state against the registry before resuming. Do not blindly repeat a non-idempotent create or delete when the prior request may have succeeded. Persist the scenario outcome and cleanup outcome separately.
 
 ## Environment disposition and high-risk gates
 
 An environment marked `DISPOSABLE` requires a recorded operator attestation that no customer data or workloads requiring preservation are present. The profile also records the attestor and UTC time. High-risk scenarios require a separate per-run confirmation naming the environment/profile and selected risk scope. Both checks fail closed if absent or stale. These controls do not authorize cluster destruction by the framework.
+
+### High-risk confirmation
+
+A confirmation records who confirmed, the UTC time, run ID, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels.
+
+| Rule | Requirement |
+|---|---|
+| Age | Valid for 60 minutes from the confirmation time. Checked immediately before **each** high-risk scenario starts; a scenario already running may finish |
+| Clock difference | A time more than five minutes ahead is refused |
+| Single use | Bound to one run ID. Its use is saved before the first high-risk request, and run IDs cannot be reused |
+| Invalidated by | Any change to a recorded value, cancellation, or interruption |
+| After it expires or is invalidated | Remaining high-risk scenarios are `SKIPPED` with reason `confirmation_not_valid`. Continuing needs a new run and a new confirmation |
+| Cleanup | Never needs a confirmation and is never blocked by an expired one. It still needs proven ownership |
 
 For final teardown, the framework first exports and verifies required reports and sanitized evidence to storage outside all target clusters. The runner never destroys a cluster or sanitizes its disks. The operator performs cluster destruction; infrastructure owners handle disk sanitization separately.
 
@@ -65,6 +88,31 @@ Examples:
 - Per-cluster concurrency and request rate must be configurable.
 - Replication tests must not share buckets unless the scenario explicitly tests interaction.
 
+### One runner host per cluster
+
+Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock.
+
+1. **Host check.** The profile names the permitted host as `runner_id_sha256`: the SHA-256 of `avf-runner-v1:` followed by the contents of `/etc/machine-id`, without the newline. The runner refuses to start if the value is missing, the machine ID is missing, or they do not match. The value is part of the profile content that attestations cover.
+2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the verified cluster identity. The directory is fixed for the host, on local disk, writable only by the runner account, and cannot be changed by the profile or command line. A different output directory therefore cannot bypass it.
+3. **Several clusters.** Take every lock before starting, in sorted order of cluster identity. If one is held, release the rest and refuse.
+4. **Release.** The lock lasts until cleanup ends. The operating system releases it if the process dies, so there is no expiry to tune.
+5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile and record new attestations.
+
+**Limits.** This prevents accidental overlap, not a deliberate bypass: someone with cluster credentials can make a second profile for another host, and cloned machines may share a machine ID. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
+
+### Changing existing configuration
+
+Creating a resource and configuring it within the same run is covered by ownership: the configuration is removed with the resource. Every other configuration change is **deferred and refused**. That covers any setting on something the run did not create, all replication configuration, and cluster-wide identity-provider, KMS and site settings.
+
+A phase that needs one of these must first have an independently reviewed protocol covering:
+
+- **Snapshot:** save the complete prior configuration, or its confirmed absence, before the change.
+- **Compare:** read the configuration again immediately before restoring. Restore only if it still equals what this run wrote; otherwise stop for operator review.
+- **Race:** state what happens if someone changes it between that read and the restore, given what the API can guarantee.
+- **Restore:** verify the result with a separate read.
+- **Recovery:** resume safely after a crash at any point, including an unanswered change or restore.
+- **Irreversible settings:** list them and require disposal instead of restoration.
+
 ## Timeouts and retries
 
 Use bounded timeouts at connection, request, scenario, and replication-convergence levels. Retry only operations declared retry-safe. Preserve every attempt in evidence. A retry that succeeds after an initial failure should be reported as a transient/retried outcome, not silently as a clean pass.
@@ -73,4 +121,37 @@ Use bounded timeouts at connection, request, scenario, and replication-convergen
 
 Cancellation stops scheduling new tests, signals active tests to reach a safe boundary, and invokes scoped cleanup. Do not interrupt a non-idempotent operation in a way that leaves unknown state without recording it.
 
+Each run ends with one `run_status`, separate from every scenario's outcome and from cleanup:
+
+| `run_status` | Meaning |
+|---|---|
+| `COMPLETED` | Every selected scenario reached an outcome and cleanup ran to its end |
+| `CANCELLED` | An operator stopped the run, and the framework stopped in an orderly way |
+| `INTERRUPTED` | The process or host died, or cleanup itself was stopped. Set when the run is reconciled; stays `INTERRUPTED` afterwards |
+| `ABORTED` | Preflight refused the run before any change |
+
+A run without a `run_status` is unfinished: treat it as interrupted and reconcile it.
+
+| Scenario when the run stopped | `observed_test_outcome` | Reason |
+|---|---|---|
+| Outcome already recorded | Kept | Kept |
+| In progress, cancelled | `INCONCLUSIVE` | `run_cancelled`; recorded assertions are kept, including failed ones |
+| In progress, process died | `INCONCLUSIVE` | `runner_interrupted_before_scenario_completed` |
+| Not started | `SKIPPED` | `run_cancelled` or `run_interrupted` |
+
+- `cleanup_outcome` is reported beside `run_status` and never changes it. For example, `CANCELLED` with cleanup `UNKNOWN` means the operator stopped the run and a resource still needs reconciling.
+- A cancel request received after every scenario has an outcome does not change `COMPLETED`. A second request stops cleanup, which makes the run `INTERRUPTED`.
+- Only a `COMPLETED` run can be a clean pass or serve as release-gate evidence. A failure found in a cancelled or interrupted run still counts and must be investigated.
+- The command exits with 130 for `CANCELLED` and `INTERRUPTED`.
+
 If the process or host exits unexpectedly, the next invocation marks in-flight operations `STATE_UNKNOWN`, performs read-only reconciliation using the registry and verified cluster identity, then either resumes a safe idempotent step, cleans a confirmed owned resource, or stops for operator review. It must not report the scenario as cleanly completed while cleanup remains unresolved.
+
+## Implementation status
+
+| Contract | Today | Needed before |
+|---|---|---|
+| Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
+| `run_status` | Not implemented. An interrupted run is `INCONCLUSIVE`, with a reason | Phase 1B |
+| One runner host per cluster | Not implemented. The only lock is per run directory | Phase 1B |
+| High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
+| Changing existing configuration | Deferred; no code does it | First phase that needs it |

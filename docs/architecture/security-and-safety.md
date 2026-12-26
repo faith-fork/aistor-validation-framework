@@ -50,7 +50,7 @@ Allowed in routine runs only against registered test resources:
 - object PUT/overwrite/delete;
 - multipart initiate/abort/complete;
 - bucket configuration changes on framework-owned buckets;
-- creation/deletion of framework-owned test users, policies, and groups;
+- creation/deletion of framework-owned test users, policies, and groups (changing anything the run did not create is [deferred](../design/execution-and-dependencies.md#changing-existing-configuration));
 - test bucket deletion after safe emptiness and retention checks.
 
 Not allowed in routine runs:

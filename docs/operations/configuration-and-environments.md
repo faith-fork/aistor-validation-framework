@@ -67,7 +67,7 @@ The example is illustrative and is not an attestation for the current clusters. 
 
 The Phase 1A validator accepts JSON only. It refuses unknown fields, duplicate fields and any credential reference that is not a plain `fake://` or `secretref://` path.
 
-Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.
+Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. It is valid for 60 minutes and for one run; the [execution design](../design/execution-and-dependencies.md#high-risk-confirmation) defines every rule. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.
 
 Before operator-controlled final cluster destruction, export and verify the required machine-readable and human-readable reports and sanitized evidence to storage outside all target clusters. The framework never performs cluster destruction or disk sanitization.
 

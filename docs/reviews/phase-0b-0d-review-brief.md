@@ -2,7 +2,7 @@
 
 - **Content to review:** commit `27411166e70757897ee20215c84ba348b030e280`
 - **Prepared by:** Claude Code, 2026-12-26. Claude Code also amended the Phase 0D contracts during Phase 1A, so it cannot approve them.
-- **Status:** not reviewed. Phase 0B and Phase 0D are **not approved**.
+- **Status:** Codex requested changes to both phases. The corrections await re-review. Phase 0B and Phase 0D are **not approved**.
 
 ## Rules for the reviewer
 
@@ -81,5 +81,29 @@ For each part:
 
 | Phase | Reviewer | Commit | Decision | Date |
 |---|---|---|---|---|
-| 0B | *pending* | | | |
-| 0D | *pending* | | | |
+| 0B | Codex | `27411166e70757897ee20215c84ba348b030e280` | REQUEST CHANGES | 2026-12-26 |
+| 0D | Codex | `27411166e70757897ee20215c84ba348b030e280` | REQUEST CHANGES | 2026-12-26 |
+| 0B | *pending re-review* | | | |
+| 0D | *pending re-review* | | | |
+
+## Findings and resolution
+
+All seven Phase 0B claims held. For Phase 0D, claims 3, 6 and 7 held, claims 1, 2 and 5 were disproved, and claim 4 was unverified.
+
+| Phase | Severity | Finding | Resolution |
+|---|---|---|---|
+| 0B | Medium | Conflicting definitions of done | The roadmap governs; the other two documents assign AIStor work to later phases |
+| 0B | Low | Permission-only source page not preserved | Dated excerpt added, with a test that it matches. It cannot prove what the page said on 2026-12-24 |
+| 0D | Medium | Evidence lifecycle not specified | [Evidence package, access, retention and deletion](../design/results-and-reporting.md#31-evidence-package) |
+| 0D | Medium | No cross-machine locking contract | [One runner host per cluster](../design/execution-and-dependencies.md#one-runner-host-per-cluster) |
+| 0D | Medium | Cancellation has no distinct result | [`run_status` and scenario outcomes](../design/execution-and-dependencies.md#cancellation) |
+| 0D | Medium | Stale confirmation undefined | [High-risk confirmation](../design/execution-and-dependencies.md#high-risk-confirmation) |
+| 0D | Medium | Configuration restoration has no protocol | [Deferred and refused](../design/execution-and-dependencies.md#changing-existing-configuration) until a reviewed protocol exists |
+| 0D | Low | AWS parity missing from some contracts | Added to the test-case contract, roadmap and handoff |
+| 0D | Clarification | "Deterministic" names | Defined as stable through recovery, not derivable from the run ID |
+
+Points the re-reviewer should challenge:
+
+- Configuration set on a resource that the same run created is allowed, because it is removed with the resource. The review suggested blocking configuration changes more broadly.
+- The 60-minute confirmation limit and the retention periods are defaults chosen by the author. The owner has not confirmed them.
+- The new Phase 0D contracts are requirements, not working code.
