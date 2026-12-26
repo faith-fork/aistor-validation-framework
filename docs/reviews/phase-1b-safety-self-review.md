@@ -31,7 +31,22 @@ It worked at `6ec759e` in its own copy, without seeing the author's conversation
 | L1-L6 | Low | Permanent `MISSING`, over-redaction, unusable alias, half-finished reconcile, reused run directory, lock directory at boot | Fixed or documented |
 | D1-D5 | Medium/Low | Gaps and contradictions in the Phase 0D documents | [Resource states](../design/execution-and-dependencies.md#resource-states), retention for unfinished runs, restriction record, risk levels |
 
-The fixes have not been reviewed by anyone else yet.
+## Second review by a separate Claude agent
+
+At `d078ed0`, covering the fixes above, the S3 adapter and its connection. It again recommended **changes** to all three parts. Every finding was confirmed, and tested first in `tests/test_second_review.py`.
+
+| ID | Severity | Defect | Fix |
+|---|---|---|---|
+| H-1 | High | A bucket that still existed could be reported as deleted, with a clean pass | Only a 404 to `HeadBucket` means gone |
+| M-1 | Medium | Reconcile did not check the target first | The same check as a run, before any change |
+| M-2 | Medium | Redaction could take minutes on hostile text | Linear patterns and a length limit |
+| M-3 | Medium | Files in `~/.aws/models` and some variables still changed the client | Own data path only; dangerous variables refused |
+| M-4 | Medium | Evidence could give a failed request an earlier request's ID | Cleared before each request |
+| M-5 | Medium | Reconcile restarted the 7 days | The end is the last activity before the stop |
+| L-1, L-2, L-4 to L-9 | Low | Error classification, odd successes, directory sync, damaged settled runs, more credential shapes, missing tests, record formats | Fixed |
+| L-3 | Low | No total limit on slow or large error bodies | **Not fixed**; documented as a known limit |
+
+These latest fixes have not been reviewed by anyone else.
 
 ## Decision
 

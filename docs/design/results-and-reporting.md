@@ -79,7 +79,7 @@ The JSON Schemas define every field, type and allowed value. The tests check rea
 - A support status or parity value other than `UNKNOWN` needs a source link and access date.
 - The schemas cannot check everything. The writer must also ensure that evidence and resource IDs exist, that IDs are unique, and that the run's cleanup outcome follows the order above.
 
-`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run first verifies the package, then removes the old manifest, and at the end writes a new one that records the old one's digest. A run directory without a manifest is unfinished: reconcile it. That rebuilds the reports from the state, evidence and registry, each of which carries its own digest.
+`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run first verifies the package, then removes the old manifest, and at the end writes a new one that records the old one's digest. A settled run is only verified; if that fails, reconcile reports the damage and changes nothing. A run directory without a manifest is unfinished: reconcile it. That rebuilds the reports from the state, evidence and registry, each of which carries its own digest.
 
 **Export.** Copy the package outside every tested cluster. The framework refuses the output directory and any directory that holds a run or package. Then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
 
@@ -91,7 +91,7 @@ The JSON Schemas define every field, type and allowed value. The tests check rea
 
 Run directories are mode 0700 and files 0600, owned by the runner account. Exported copies are readable only by people the owner names. Reports are sanitized but still describe the environment, so do not publish them.
 
-**Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). The run ends at `ended_at_utc`. If a stopped run was never reconciled it has no such time, so count from the last change of its `run-state.json`; reconciling later does not restart the 7 days. This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
+**Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). The run ends at `ended_at_utc`. For a run that stopped unexpectedly, reconcile sets this to the last recorded activity before the stop, or to the start if the evidence is gone. Reconciling later therefore does not restart the 7 days. If it was never reconciled, count from the last record in `evidence.json`. This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
 
 The owner decided the 7-day limit and confirmed these exceptions on 2026-12-26:
 

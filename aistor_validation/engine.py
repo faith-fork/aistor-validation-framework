@@ -206,6 +206,7 @@ class RunEngine:
         if not identity_matches:
             return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
         try:
+            self.adapter.check_target()
             missing = self.adapter.missing_permissions()
         except AdapterError:
             return self._finish(run_status="ABORTED", reason="target_check_failed")
@@ -434,7 +435,12 @@ class RunEngine:
                 and self.state["cleanup_outcome"] in SETTLED_CLEANUP
                 and (self.output_dir / MANIFEST).exists()
             ):
+                verify_package(self.output_dir, file_sha256(self.output_dir / MANIFEST))
                 return self.state["cleanup_outcome"], list(self.state["cleanup_errors"])
+            try:
+                self.adapter.check_target()
+            except AdapterError as exc:
+                raise RunConflict("the target could not be confirmed; nothing was changed") from exc
             # Damaged evidence never blocks cleanup, but the run can no longer be a clean pass.
             scenario_started = self.state["scenario_started_at_utc"] is not None
             self._retire_manifest()
@@ -443,6 +449,8 @@ class RunEngine:
             except EvidenceError:
                 self._persist_state(evidence_status="INCOMPLETE")
                 self._set_evidence_aside()
+            if "ended_at_utc" not in self.state:  # retention counts from here, not from this reconcile
+                self._persist_state(ended_at_utc=self._last_activity())
 
             changes: dict[str, Any] = {}
             if self.state["run_status"] is None:
@@ -570,6 +578,12 @@ class RunEngine:
         self._write_manifest()
         return result
 
+    def _last_activity(self) -> str:
+        """When a stopped run last recorded anything; its start if the evidence is gone."""
+        if self.evidence.records:
+            return self.evidence.records[-1]["timestamp_utc"]
+        return self.state["scenario_started_at_utc"] or self.state["started_at_utc"]
+
     def _retire_manifest(self) -> None:
         """Check the package, then remove its manifest before cleanup changes any file."""
         manifest = self.output_dir / MANIFEST
@@ -622,6 +636,7 @@ class RunEngine:
                 self.output_dir.mkdir(mode=0o700)
             except FileExistsError as exc:
                 raise RunConflict("run ID was already used; reconcile it or choose a new ID") from exc
+            fsync_directory(self.output_dir.parent)  # or a power loss could lose the ownership records
         elif self.output_dir.is_symlink() or not self.output_dir.is_dir():
             raise RunConflict("run ID does not exist")
         with open(self.output_dir / LOCK_FILE, "a", opener=_open_private) as lock_file:

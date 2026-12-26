@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import boto3
 import botocore.session
+from botocore.loaders import Loader
 from botocore import exceptions as sdk
 from botocore.config import Config
 from botocore.configprovider import BOTOCORE_DEFAUT_SESSION_VARIABLES
@@ -40,7 +41,16 @@ STAND_IN_HEADER = "x-avf-test-stand-in"
 AUTHORIZATION_CODES = {
     "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
 }
-BUSY_CODES = {"SlowDown", "ServiceUnavailable", "TooManyRequests", "XMinioServerNotInitialized"}
+BUSY_CODES = {
+    "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
+}
+BUSY_STATUSES = {408, 429, 502, 503, 504}
+SUCCESS_STATUS = {"delete_bucket": 204, "delete_object": 204}  # 200 for every other operation
+OBJECT_OPERATIONS = {"delete_object", "get_object", "head_object", "put_object"}
+# Read by boto3 or Python directly: they load code, write TLS keys to disk or add headers.
+REFUSED_VARIABLES = (
+    "AWS_LAMBDA_FUNCTION_NAME", "BOTOCORE_EXPERIMENTAL__PLUGINS", "BOTO_EXPERIMENTAL__ADD_PROXY_HOST_HEADER", "SSLKEYLOGFILE",
+)
 
 
 class ServiceBusy(AdapterError):
@@ -75,7 +85,7 @@ class S3Adapter:
             "s3:GetBucketTagging",
             "s3:GetObject",
             "s3:ListBucket",
-            "s3:PutBucketTagging",
+            "s3:PutBucketTagging",  # for the tag sent with CreateBucket; what AIStor needs is unconfirmed
             "s3:PutObject",
         }
     )
@@ -94,6 +104,9 @@ class S3Adapter:
         """``cluster_identity`` must come from a check of the cluster, never from the profile."""
         # Only a test server may use plain http, and only on this machine.
         self.execution_target = "LOCAL_STAND_IN" if _is_local_http(endpoint) else "AISTOR"
+        for name in REFUSED_VARIABLES:
+            if os.environ.get(name):
+                raise ValueError(f"unset the environment variable {name} first")
         self.last_answer: dict[str, Any] = {}
         self.secret_values = credentials.secret_values
         self.cluster_identity = cluster_identity
@@ -108,6 +121,10 @@ class S3Adapter:
         )
         core.set_config_variable("config_file", os.devnull)
         core.set_config_variable("credentials_file", os.devnull)
+        # Without this, files in ~/.aws/models could replace the definition of S3 itself.
+        core.register_component(
+            "data_loader", Loader(extra_search_paths=[Loader.BUILTIN_DATA_PATH], include_default_search_paths=False)
+        )
         self._client = boto3.session.Session(botocore_session=core).client(
             "s3",
             endpoint_url=endpoint,
@@ -121,6 +138,7 @@ class S3Adapter:
                 read_timeout=request_timeout_seconds,
                 retries={"total_max_attempts": 1, "mode": "standard"},
                 proxies={},
+                user_agent="aistor-validation",
                 s3={"addressing_style": "path"},
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
@@ -131,9 +149,12 @@ class S3Adapter:
         events.register_first("before-call.s3", _never_redirect)
 
     def missing_permissions(self) -> None:
-        """S3 cannot list its own permissions, so this returns None for "unknown".
+        """S3 cannot list its own permissions; None means unknown."""
 
-        A local port may be a tunnel to a real cluster, so a stand-in must first identify itself.
+    def check_target(self) -> None:
+        """Run before anything is changed, by both run and reconcile.
+
+        A local port may be a tunnel to a real cluster, so a stand-in must identify itself.
         """
         if self.execution_target != "LOCAL_STAND_IN":
             return
@@ -167,7 +188,9 @@ class S3Adapter:
         _owned(bucket, key)
         if len(body) > self.max_object_size_bytes:
             raise RequestNotSent("object is larger than the configured limit")
-        self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
+        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
+        if not answer.get("ETag"):
+            raise UnexpectedAnswer("the write was not confirmed with an ETag")
 
     def get_object(self, bucket: str, key: str) -> bytes:
         answer = self._send("get_object", Bucket=bucket, Key=key)
@@ -192,31 +215,40 @@ class S3Adapter:
 
     def head_object(self, bucket: str, key: str) -> dict[str, Any]:
         answer = self._send("head_object", Bucket=bucket, Key=key)
-        return {"content_length": answer["ContentLength"], "metadata": dict(answer.get("Metadata", {}))}
+        return {"content_length": answer.get("ContentLength"), "metadata": dict(answer.get("Metadata", {}))}
 
     def inspect_resource(self, resource_type: str, name: str) -> dict[str, Any]:
-        """Existence and marker. Only an S3 "not found" means absent; anything unclear raises."""
-        try:
-            if resource_type == "object":
-                bucket, _, key = name.partition("/")
+        """Existence and marker. Only a "not found" answer to HEAD means absent; anything unclear raises."""
+        absent = {"exists": False, "ownership_marker": None}
+        if resource_type == "object":
+            bucket, _, key = name.partition("/")
+            try:
                 marker = self.head_object(bucket, key)["metadata"].get(MARKER_TAG)
-            elif resource_type == "bucket":
+            except ResourceNotFound:
+                return absent
+        elif resource_type == "bucket":
+            try:
                 self._send("head_bucket", Bucket=name)
-                marker = self._bucket_marker(name)
-            else:
-                raise ValueError("unsupported resource type")
-        except ResourceNotFound:
-            return {"exists": False, "ownership_marker": None}
+            except ResourceNotFound:
+                return absent
+            marker = self._bucket_marker(name)
+        else:
+            raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}
 
     def _bucket_marker(self, name: str) -> str | None:
         try:
-            tags = self._send("get_bucket_tagging", Bucket=name)["TagSet"]
+            answer = self._send("get_bucket_tagging", Bucket=name)
+        except ResourceNotFound:  # but HeadBucket has just found it
+            raise UnexpectedAnswer("the service gave contradictory answers about the bucket") from None
         except ProductError as exc:
             if exc.code == "NoSuchTagSet":
                 return None
             raise
-        return next((tag["Value"] for tag in tags if tag["Key"] == MARKER_TAG), None)
+        try:
+            return {tag["Key"]: tag["Value"] for tag in answer["TagSet"]}.get(MARKER_TAG)
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the tags could not be understood") from None
 
     def delete_object(self, bucket: str, key: str) -> None:
         _owned(bucket, key)
@@ -240,11 +272,12 @@ class S3Adapter:
 
     def _send(self, operation: str, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
+        self.last_answer = {}
         try:
             answer = getattr(self._client, operation)(**parameters)
         except sdk.ClientError as exc:
             self._remember(exc.response.get("ResponseMetadata", {}))
-            raise _service_error(exc.response) from None
+            raise _service_error(operation, exc.response) from None
         except (sdk.ConnectTimeoutError, sdk.EndpointConnectionError):
             raise RequestNotSent("no connection was made") from None
         except sdk.ReadTimeoutError:
@@ -253,12 +286,14 @@ class S3Adapter:
             raise _rejected_locally() from None
         except (sdk.HTTPClientError, sdk.ConnectionError):  # includes TLS failures and closed connections
             raise ResponseLost("the connection failed; the request may have been applied") from None
-        except sdk.BotoCoreError:
+        except HTTPError:  # boto3 does not translate a failure while reading an error body
+            raise ResponseLost("the answer was not received completely") from None
+        except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
             raise UnexpectedAnswer("the answer could not be understood") from None
         metadata = answer["ResponseMetadata"]
         self._remember(metadata)
-        if not _from_s3(metadata) or not 200 <= metadata["HTTPStatusCode"] < 300:
-            raise UnexpectedAnswer("the answer did not come from S3")
+        if not _from_s3(metadata) or metadata["HTTPStatusCode"] != SUCCESS_STATUS.get(operation, 200):
+            raise UnexpectedAnswer("the answer is not a normal S3 success")
         return answer
 
     def _remember(self, metadata: dict[str, Any]) -> None:
@@ -273,7 +308,7 @@ def _from_s3(metadata: dict[str, Any]) -> bool:
     return bool(metadata.get("HTTPHeaders", {}).get("x-amz-request-id"))
 
 
-def _service_error(response: dict[str, Any]) -> AdapterError:
+def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     metadata = response.get("ResponseMetadata", {})
     status = metadata.get("HTTPStatusCode", 0)
     code = str(response.get("Error", {}).get("Code", ""))
@@ -286,9 +321,11 @@ def _service_error(response: dict[str, Any]) -> AdapterError:
         error = BucketNotEmpty("the bucket is not empty")
     elif code in AUTHORIZATION_CODES or status in (401, 403):
         error = PermissionDenied("the service refused the credential or permission")
-    elif code in {"NoSuchBucket", "NoSuchKey", "NotFound"} or (status == 404 and code == "404"):
+    elif status == 404 and (
+        code in {"NoSuchBucket", "NotFound", "404"} or (code == "NoSuchKey" and operation in OBJECT_OPERATIONS)
+    ):
         error = ResourceNotFound("the resource does not exist")
-    elif code in BUSY_CODES or status in (429, 503):
+    elif code in BUSY_CODES or status in BUSY_STATUSES:
         error = ServiceBusy("the service is busy")
     else:
         error = ProductError("the service returned an error")

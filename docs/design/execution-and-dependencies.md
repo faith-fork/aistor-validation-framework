@@ -77,7 +77,7 @@ An environment marked `DISPOSABLE` requires a recorded operator attestation that
 
 ### High-risk confirmation
 
-A confirmation records who confirmed, the UTC time, run ID, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels.
+A confirmation records who confirmed, the UTC time, run ID, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels. It is a JSON file, mode 0600, in the exact form of the [schema](../../schemas/high-risk-confirmation-v1.schema.json) ([example](../../examples/high-risk-confirmation.json)). Its path is given when the run starts; the runner reads it once and keeps a copy in the run directory.
 
 | Rule | Requirement |
 |---|---|
@@ -120,14 +120,7 @@ Rules 1–5 are checks on the host itself. They cannot see a second host that ha
 5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile, record new attestations and update rule 6.
 6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up ([draft policy and commands](../operations/runner-credential.md)); the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. If the denial cannot be shown, no write is allowed.
 
-**Record of the restriction.** The operator saves one JSON record per cluster, outside the clusters:
-
-| Field | Content |
-|---|---|
-| Subject | Cluster identity, AIStor version, credential alias (never the credential) and `runner_id_sha256` |
-| Allowed request and denied request | For each: operation, UTC time, HTTP status, request ID. The denied one also states that it came from another host |
-| Policy | SHA-256 of the policy document |
-| Recorded by | Operator label |
+**Record of the restriction.** The operator saves one JSON file per cluster on the runner host, `/root/.config/aistor-validation/<cluster alias>-restriction.json`, mode 0600. The [schema](../../schemas/runner-restriction-v1.schema.json) defines every field ([example](../../examples/runner-restriction.json)): cluster identity, AIStor version, credential alias (never the credential), `runner_id_sha256`, SHA-256 of the policy file, the allowed request, the request denied from another host, and who recorded it.
 
 It is valid until the policy, credential, runner address, proxy or load-balancer setup, or AIStor version changes. Today a person checks it before authorizing a run. The real-target code must refuse writes without a valid record before Phase 1B starts.
 

@@ -99,7 +99,7 @@ class Stub:
             return send(handler, 404, error("NoSuchBucket"))
         metadata = {name.lower(): value for name, value in handler.headers.items() if name.lower().startswith("x-amz-meta-")}
         self.objects[(bucket, key)] = (body, metadata)
-        send(handler, 200)
+        send(handler, 200, headers={"ETag": '"stub"'})
 
     def GetObject(self, handler, bucket, key, body):
         stored = self.objects.get((bucket, key))

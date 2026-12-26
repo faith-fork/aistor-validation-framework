@@ -82,6 +82,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
         self.assertEqual(set(SCHEMAS), {
             "run-v1.schema.json", "run-v2.schema.json", "manifest-v1.schema.json",
             "evidence-v1.schema.json", "registry-v1.schema.json", "run-state-v1.schema.json",
+            "runner-restriction-v1.schema.json", "high-risk-confirmation-v1.schema.json",
         })
         for name, schema in SCHEMAS.items():
             with self.subTest(name=name):

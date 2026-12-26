@@ -56,24 +56,38 @@ _SENSITIVE = (
     r"(?:signature|credential|token|secret|password|passwd|passphrase"
     r"|access_?-?key|customer-key|api_?-?key|private_?-?key)"
 )
-_LABEL = rf"[a-z0-9_.-]*{_SENSITIVE}[a-z0-9_.-]*"
+_WORD = r"[a-z0-9_.-]"
+# A whole word that contains a sensitive part. It is matched only from the start of a word and never
+# split again, so hostile text cannot make matching slow. Keep every pattern below linear.
+_LABEL = rf"(?<!{_WORD})(?={_WORD}*?{_SENSITIVE}){_WORD}++"
+_SEPARATOR = r"\\*+['\"]?\s*+(?:[:=]|%3[ad])\s*+"
 # Each pattern keeps groups 1 and 2 and replaces the rest.
 _TEXT_PATTERNS = (
     re.compile(r"()()-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL),
     re.compile(r"(?i)((?:proxy-)?authorization|(?:set-)?cookie)(['\"]?\s*[:=]\s*)[^\r\n]+"),
     re.compile(r"(?i)\b(AWS4-HMAC-SHA256)(\s+)[^\r\n]+"),
     re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=%-]{6,}"),
-    # <SecretAccessKey>value</SecretAccessKey>
-    re.compile(rf"(?i)(<(?:[a-z0-9_.-]+:)?{_LABEL}(?:\s[^<>]*)?>)()[^<]+"),
+    # <SecretAccessKey>value</SecretAccessKey>, also with CDATA, and the same with &lt; and &gt;
+    re.compile(
+        rf"(?i)(<(?:{_WORD}++:)?{_LABEL}(?:\s[^<>]*)?>)()"
+        r"(?:<!\[CDATA\[(?:(?!\]\]>)[\s\S])*+(?:\]\]>)?|[^<])+"
+    ),
+    re.compile(rf"(?i)(&lt;(?:{_WORD}++:)?{_LABEL}(?:\s(?:(?!&[lg]t;)[^<>])*+)?&gt;)()(?:(?!&lt;)[^<>])+"),
     # name="value", 'name': 'value' and \"name\": \"value\"; the whole quoted value goes
-    re.compile(rf"(?is)({_LABEL})(\\*['\"]?\s*[:=]\s*(?P<quote>\\*['\"]))(?:(?!(?P=quote))(?:\\.|.))+"),
+    re.compile(rf"(?is)({_LABEL})({_SEPARATOR}(?P<quote>\\*+['\"]))(?:(?!(?P=quote))(?:\\.|.))+"),
+    # "name": ["value"] and "name": {{"x": "value"}}
+    re.compile(rf"(?i)({_LABEL})({_SEPARATOR})[\[{{][^\]}}]*+[\]}}]?"),
     # name=value; stops only at a delimiter or before the next name=
     re.compile(
-        rf"(?i)({_LABEL})(\\*['\"]?\s*[:=]\s*)(?!\s|\\*['\"])"
-        r"(?:(?![\s,;]+[a-z0-9_.-]+\s*[:=])[^\r\n&<>\"'])+"
+        rf"(?i)({_LABEL})({_SEPARATOR})(?!\\*['\"])"
+        rf"(?:(?![\s,;]{{1,8}}{_WORD}{{1,64}}\s{{0,8}}(?:[:=]|%3[ad]))[^\r\n&<>\"'])+"
     ),
+    # --secret-key value
+    re.compile(rf"(?i)((?=--?[a-z]){_LABEL})(\s+)(?![:=\s])\S+"),
 )
-_URL = re.compile(r"(?i)[a-z][a-z0-9+.-]*://[^\s\"'<>]*")
+_URL = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z0-9+.-]++://[^\s\"'<>]*")
+_MAX_TEXT = 8192
+_MAX_NESTED_URLS = 3
 # Lists of plain names. Elsewhere a two-item list may be a (header, value) pair.
 _NAME_LISTS = {"requiredpermissions", "missingpermissions", "cleanuperrors"}
 
@@ -105,14 +119,14 @@ def _secret_forms(known_secrets: tuple[str, ...]) -> list[str]:
     return sorted(forms, key=len, reverse=True)
 
 
-def _sanitize_url(text: str, known_secrets: tuple[str, ...]) -> str:
+def _sanitize_url(text: str, known_secrets: tuple[str, ...], depth: int) -> str:
     try:
         parsed = urlsplit(text)
         if not parsed.scheme or not parsed.hostname:
             return "[REDACTED_URL]"
         host = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{parsed.port}"
         query = [
-            (key, REDACTED if any(part in _normalized(key) for part in SENSITIVE_QUERY_PARTS) else _sanitize_text(child, known_secrets))
+            (key, REDACTED if any(part in _normalized(key) for part in SENSITIVE_QUERY_PARTS) else _sanitize_text(child, known_secrets, depth + 1))
             for key, child in parse_qsl(parsed.query, keep_blank_values=True)
         ]
         return urlunsplit((parsed.scheme, host, parsed.path, urlencode(query), ""))
@@ -120,14 +134,19 @@ def _sanitize_url(text: str, known_secrets: tuple[str, ...]) -> str:
         return "[REDACTED_URL]"
 
 
-def _sanitize_text(text: str, known_secrets: tuple[str, ...]) -> str:
+def _sanitize_text(text: str, known_secrets: tuple[str, ...], depth: int = 0) -> str:
+    if len(text) > _MAX_TEXT:  # nothing the framework records needs more
+        return f"[OMITTED: {len(text)} characters]"
+    if depth > _MAX_NESTED_URLS:
+        return REDACTED
     for form in _secret_forms(known_secrets):
         text = text.replace(form, REDACTED)
     # Before the URL step, which would encode "=" and hide a match, and again on what it decoded.
     text = _apply_patterns(text)
     if "://" in text:
-        text = _apply_patterns(_URL.sub(lambda match: _sanitize_url(match.group(), known_secrets), text))
-    return ACCESS_KEY_PATTERN.sub(REDACTED, text)
+        text = _apply_patterns(_URL.sub(lambda match: _sanitize_url(match.group(), known_secrets, depth), text))
+    text = ACCESS_KEY_PATTERN.sub(REDACTED, text)
+    return text if len(text) <= _MAX_TEXT else f"[OMITTED: {len(text)} characters]"
 
 
 def _apply_patterns(text: str) -> str:

@@ -91,35 +91,6 @@ The final field names and accepted template tokens are part of the versioned run
 
 ## 6. Example environment profile (illustrative, non-secret)
 
-```yaml
-environment:
-  name: lab-aistor-pair
-  profile_revision: lab-aistor-pair-v1
-  classification: qualification
-  environment_disposition: PRESERVATION_REQUIRED
-  high_risk_scenarios_enabled: false
-  clusters:
-    - alias: cluster-a
-      s3_endpoint: https://a.example.invalid
-      admin_credential_ref: secret://lab/cluster-a/admin
-      tenant_credential_ref: secret://lab/cluster-a/tenant
-      topology:
-        servers: 9
-        drives_total: 46
-    - alias: cluster-b
-      s3_endpoint: https://b.example.invalid
-      admin_credential_ref: secret://lab/cluster-b/admin
-      tenant_credential_ref: secret://lab/cluster-b/tenant
-      topology:
-        servers: 4
-        drives_total: 96
-  limits:
-    max_workers: 8
-    max_object_size_bytes: 1073741824
-    request_timeout_seconds: 30
-    cleanup_required: true
-```
-
-This is a conceptual example. The final schema, secret URI mechanism, and admin adapter are implementation decisions still to be reviewed.
+See [`examples/fake-environment.json`](../../examples/fake-environment.json), which the validator accepts. A profile for real clusters will also need an endpoint and certificate bundle for each cluster. The validator refuses those fields until that code is written and reviewed.
 
 To qualify a disposable profile, an operator must explicitly change the disposition and provide a profile-bound attestation. Do not put real customer or personal data in the attestation; an operator identity and timestamp are sufficient for audit linkage.

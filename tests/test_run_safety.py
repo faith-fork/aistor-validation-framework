@@ -436,7 +436,8 @@ class PackageTests(SafetyTestCase):
     def test_damaged_settled_run_is_not_given_a_new_manifest(self):
         engine, digest = self.finished()
         (engine.output_dir / "report.html").write_text("edited", encoding="utf-8")
-        engine.reconcile_and_cleanup()
+        with self.assertRaises(PackageError):
+            engine.reconcile_and_cleanup()
         with self.assertRaises(PackageError):
             verify_package(engine.output_dir, digest)
         self.assertEqual(file_sha256(engine.output_dir / "manifest.json"), digest)

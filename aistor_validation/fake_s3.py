@@ -70,6 +70,9 @@ class FakeS3Adapter:
         self.objects: dict[tuple[str, str], tuple[bytes, dict[str, str]]] = {}
         self.operations: list[str] = []
 
+    def check_target(self) -> None:
+        """The fake is always the right target."""
+
     def missing_permissions(self) -> set[str]:
         return set(self.REQUIRED_PERMISSIONS - self.permissions)
 

@@ -97,7 +97,7 @@ d /run/lock/aistor-validation 0700 <runner-account> <runner-group> -
   --run-id <run-id>
 ```
 
-Use the **same, unmodified** profile. Reconciling never repeats the scenario; it only finishes cleanup. A settled run is left untouched. If evidence is missing or damaged, cleanup still runs, but the report says `evidence_status: INCOMPLETE` and is never a clean pass. An altered `run-state.json` is refused.
+Use the **same, unmodified** profile. Reconciling never repeats the scenario; it only finishes cleanup. A settled run is only checked: exit code 1 with `evidence_package_rejected` means its files were changed after it finished. If evidence is missing or damaged, cleanup still runs, but the report says `evidence_status: INCOMPLETE` and is never a clean pass. An altered `run-state.json` is refused.
 
 If the outcome is `UNKNOWN`:
 

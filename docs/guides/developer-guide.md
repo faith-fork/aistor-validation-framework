@@ -32,6 +32,8 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | Certainly not applied | `NOT_CREATED` | Nothing to do |
 | Anything else | `STATE_UNKNOWN` | Inspect; delete only if the marker matches |
 
+Inspecting a bucket takes two requests. Evidence stores the ID and status of the last one.
+
 Every delete goes through `_delete_owned`, which needs a registry record and our marker, read just before. S3 has no way to make that check and the delete one step, so something that replaces the resource in between is not noticed.
 
 A delete is `DELETE_CONFIRMED` only after a separate read shows the resource is gone.
@@ -48,8 +50,9 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 - The engine refuses the adapter if its credentials are not registered for redaction, or its limits differ from the profile's.
 
 - It sends each request once. Retries and region redirects are blocked, because either could repeat a write without the framework knowing.
-- It ignores `~/.aws`, `AWS_*` variables and proxy settings. Endpoint, credential and certificate bundle are passed in.
+- It ignores `~/.aws`, `AWS_*` variables and proxy settings, and refuses to start when a variable is set that would load code or write TLS keys. Endpoint, credential and certificate bundle are passed in.
 - It changes only buckets and objects whose names start with `avf-`.
+- A bucket counts as gone only when `HeadBucket` answers 404; no other request can show that. Each operation accepts one exact success status.
 - An answer without an S3 request ID proves nothing, so a load balancer's 404 is not taken as "gone".
 - Error text from the service is dropped. Only a plain error code is kept.
 
@@ -70,7 +73,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 
 - **Ownership marker on buckets.** The fake stores a marker atomically with the bucket. Phase 1B must establish how AIStor can do this. Without it, an unanswered bucket create must stop for operator review.
 - **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
-- **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends its headers very slowly can exceed it.
+- **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
