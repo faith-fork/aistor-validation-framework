@@ -1,92 +1,88 @@
 # Engineering handoff
 
-## Project identity
+## Project identity and current work
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Base branch: `architecture-baseline`
-- Current implementation branch: `phase-0b-iam-classification-correction`
-- Current milestone: Phase 0B IAM metadata corrections committed; Phase 0C scenario design and review remain open
-- Implementation status: not started
+- Current workstream: `phase-0d-execution-contracts` (branched from `phase-0c-builtin-iam-design` at `25b07a3add8e267e3e4f2fbb0835b87aa1cbe6df`)
+- Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
+- Framework execution engine: not implemented; the two local probe scripts are standalone read-only reconnaissance tools, not framework scenarios.
+- Live cluster writes: not authorized by this handoff and remain gated by verified identity, credential scope, approved profile, and explicit task authorization.
 
-## Problem being solved
+## Product goal
 
-Build a reusable framework to validate S3 API behavior and AIStor features, logical tenant isolation, cross-cluster replication, resilience, and release-to-release regression across two planned bare-metal AIStor clusters.
+Build a repeatable validation product that can answer what works, what fails, what changed, and what evidence supports the conclusion across AIStor versions and configurations. Keep documented support claims, observed scenario outcomes, and cleanup outcomes independent.
 
-## Current architecture decisions and planning assumptions
+## Environment facts and limits
 
-- Target edition: MinIO AIStor.
-- Topology: the initial 4 nodes × 4 drives per cluster assumption is superseded. The owner confirms the observed counts as expected: `cl1miniossl` has 9 servers/46 drives and `cl2miniossl` has 4 servers/96 drives. Their admin-info deployment-ID fingerprints differ; expected identities remain to be matched.
-- Tenancy: policy-enforced logical tenants.
-- Tenant count: configurable.
-- Replication: active-passive and active-active bucket replication; site replication is a separate deployment-wide track.
-- Identity provider: start with AIStor built-in local users for IAM tenant tests. Keycloak/OIDC is deferred to the OIDC phase; no AIStor identity-provider configuration has been changed.
-- Execution: smoke and full regression selectable; extended qualification optional.
-- Destructive tests: dedicated framework-owned test users, buckets, objects, and policies only.
-- Approach: documentation-first; implementation follows review of the complete capability inventory and design gates.
-- Collaboration: Codex local for repository engineering and direct integration testing; ChatGPT for product decisions, research, architecture and independent review.
+The owner reports configured aliases `cl1miniossl` and `cl2miniossl`. Owner-run authenticated S3 `ListBuckets` and read-only `mc admin info --json` checks succeeded on 2026-12-25. The sanitized report contained different deployment-ID fingerprints (`a3034e8f97866bc1`, `3f9fdbeddebfd7cd`) and matching version/build fields (`2026-09-19T17:05:25Z`, commit `cea38c7e83d1ebafea7b9b5d1be53878deaa9772`). The owner confirms topology counts of 9 servers/46 drives and 4 servers/96 drives as expected. These counts supersede the initial 4 nodes × 4 drives per cluster planning assumption.
 
-## Work completed in current pass
+Different deployment fingerprints support comparison but do not match an expected human-readable identity without an independently supplied expected-ID source. Credential scope was operator-attested, not independently verified. AIStor edition and identity-provider/KMS/replication configurations remain unknown. No framework resource provisioning or cluster mutation has occurred.
 
-- Added AWS S3 operation-name matrix comparing the AWS catalogue against the AIStor compatibility reference.
-- Preserved explicit support states and marked absent/ambiguous entries UNKNOWN.
-- Separated S3 Express/directory buckets and S3 Object Lambda from the standard S3 profile.
-- Added IAM action/resource/condition-key qualification design.
-- Added initial scenario catalogue covering core S3, multipart, versioning, Object Lock, lifecycle, tenancy and cross-cluster replication.
-- Added Codex execution playbook with read-only reconnaissance first and explicit cluster safety controls.
-- Updated documentation index and roadmap.
+## Phase status
 
-## Phase 0B IAM metadata milestone
+### Phase 0B — AWS IAM metadata
 
-- Preserved the official AWS S3 service-reference JSON snapshot and its source URL, UTC retrieval timestamp and SHA-256 in `data/aws-service-reference/`.
-- Added deterministic generation of normalized AWS S3 actions, resource types, condition keys, action dependencies when supplied, and operation-to-action mappings under `generated/iam/`.
-- Added automated tests for source integrity, reproducibility, operation coverage and unknown mapping handling.
-- This is AWS reference metadata only. It does not establish AIStor IAM support or behavior.
-- On 2026-12-25, the owner ran authenticated `mc ls <alias>/` and read-only `mc admin info --json <alias>/`; both exited 0 for both aliases. The sanitized admin report recorded version field `2026-09-19T17:05:25Z` and commit ID `cea38c7e83d1ebafea7b9b5d1be53878deaa9772` on both; deployment-ID fingerprints differ. It reported 9 servers/46 drives for `cl1miniossl` and 4 servers/96 drives for `cl2miniossl`. Credential scope was attested by the operator but not independently verified. AIStor edition, expected identities and identity-provider/KMS/replication configuration remain unknown.
-- Keep the intended two-cluster, 4-node × 4-drive-per-cluster layout explicitly planned until independently verified.
+The snapshot, normalization, mappings, action classifications, provenance, reproducibility tooling, and tests are present in the branch ancestry. AWS-published authorization metadata does not establish AIStor behavior. **The independent Phase 0B approval is not recorded in this repository**; it must remain pending until a reviewer records the reviewed commit, decision, findings, and date.
 
-## Architecture direction
+### Phase 0C — capability, scenario, and built-in IAM design
 
-- Python is the initial language candidate, not yet a frozen implementation decision.
-- boto3/botocore is the initial S3 SDK candidate.
-- A low-level SigV4 HTTP path may be needed for exact wire-level tests.
-- AIStor Admin API/CLI integration must remain separate from S3 API coverage.
-- A versioned catalogue drives selection, prerequisites, assertions, and reporting.
-- Store run history and compare equivalent test cases across versions.
-- API coverage, IAM action coverage and behavioral scenario coverage must be reported separately.
+The capability inventory and scenario catalogue are drafts. The built-in IAM fixture design uses run-time `tenant_count` and `users_per_tenant`; two tenants are a minimum for cross-tenant assertions, not a fixed limit. Keycloak/OIDC is deferred. Review scenario coverage and traceability before Phase 0C exit.
 
-## Critical constraints
+### Phase 0D — execution, results, and evidence contracts
 
-- Do not use root credentials for ordinary S3 tests.
-- Do not run destructive operations outside registered framework-owned resources.
-- Do not perform automatic node/disk fault injection.
-- Site replication setup is high impact and has special initial-state, identity-provider, version, and network prerequisites; use disposable/approved environments.
-- Never classify an unlisted operation as unsupported without evidence.
-- Preserve raw/sanitized evidence and distinguish product failures from environment, network, identity or framework errors.
-- First Codex cluster activity is read-only. Cluster write testing requires a verified qualification profile and explicit approval.
+This workstream makes these contracts explicit before framework implementation:
 
-## Immediate next tasks
+- `documented_support_status`, `observed_test_outcome`, and `cleanup_outcome` are separate fields. For example, `DOCUMENTED_SUPPORTED` can coexist with `FAIL`, and a passing test can coexist with failed cleanup.
+- Run identity includes exact AIStor version/build, verified cluster identity, profile/catalogue revision, test identity alias, relevant configuration, and evidence references.
+- Resource registry entries bind resource type/name to run ID, cluster identity, scenario, lifecycle state, and cleanup status. Cleanup refuses unregistered or ambiguous resources.
+- Evidence is sanitized, integrity-addressable, and persisted outside clusters before final cluster teardown.
+- Crash recovery reconciles uncertain state before retrying a mutation; it never blindly repeats a non-idempotent operation.
+- Concurrent runs isolate resources and lock shared configuration changes.
+- High-risk scenarios require a disposable environment attestation and separate per-run confirmation.
 
-1. Ensure the independent final review outcome for the AWS S3 authorization snapshot, provenance, generated inventory and API mapping is recorded; do not infer sign-off from the implementation commits.
-2. Finalize the built-in IAM runtime inputs (`tenant_count`, `users_per_tenant`, and identity templates); two tenants are the minimum isolation fixture, not a limit.
-3. Define the test resource namespace, admin setup credential, tenant-scoped S3 credentials, and cleanup contract.
-4. Add fake-adapter tests for provisioning orchestration, tenant allow/deny, group inheritance, and cleanup ownership before live cluster provisioning.
-5. Defer Keycloak/OIDC until its dedicated test phase. KMS and replication remain separate feature tracks.
-6. Qualify generated AWS mappings against AIStor documentation/build evidence and expand scenarios for supported API families; track unknowns without inferring unsupported behavior.
-7. Implement the framework skeleton after the review gates.
+### Phase 1A — fake-adapter vertical slice
 
-## Open decisions
+Prove profile validation, identity and permission preflight, ownership registration, Put/Get/Head/Delete execution, evidence sanitization, safe cleanup/recovery, and JSON/HTML reports against a deterministic fake S3 adapter. Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. No live cluster mutations are needed for this milestone.
 
-- Exact AIStor release/build and license/feature entitlements under test.
-- Keycloak OIDC endpoint, TLS trust and realm/client profile for AIStor integration.
-- Whether KMS is configured and which encryption modes are in use.
-- Exact S3 and administrative endpoint layout and TLS trust model.
-- Whether both clusters are dedicated qualification environments.
-- Required object-size/concurrency bounds for full regression.
-- Notification target technology.
-- Historical result retention and database choice.
-- Whether site replication can be tested on dedicated empty clusters.
+Acceptance requires deterministic tests for profile validation, preflight refusal, ownership-before-mutation, bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+
+## Disposable clusters and teardown
+
+If the operator intends to destroy both qualification clusters after a campaign, each environment profile must explicitly say `environment_disposition: DISPOSABLE` and record an operator attestation that no customer data or workloads requiring preservation are present. A `DISPOSABLE` label alone is not evidence and does not authorize a test run.
+
+Framework cleanup handles ordinary registered resources. Compliance-retained or otherwise undeletable test data is recorded as intentionally retained or a cleanup failure; the framework does not weaken retention to force deletion. The framework exports and verifies all reports/evidence outside both clusters before teardown. Final cluster destruction is operator-controlled. Disk sanitization is a separate infrastructure procedure.
+
+## Architectural decisions to preserve
+
+- Python is an initial implementation candidate; language and public CLI contract remain reviewable decisions.
+- boto3/botocore is an initial S3 SDK candidate; raw SigV4 may be required for exact wire-level tests.
+- S3 data-plane execution is separate from administrative provisioning and inspection.
+- Ordinary S3 requests use designated tenant identities, never root credentials.
+- AWS IAM metadata and AIStor behavior/evidence remain separate.
+- Support documentation status and runtime outcomes are never merged into one status.
+- API, capability, scenario, execution, assertion, and feature-combination coverage are reported separately.
+- Object Lock compliance retention, replication, fault injection, and performance are high-risk profiles and cannot run by default.
+
+## Immediate implementation order
+
+1. Close handoff/roadmap inconsistencies and add unit tests for both read-only probe scripts.
+2. Complete and review Phase 0D lifecycle, result, evidence, recovery, ownership, concurrency, and safety contracts.
+3. Define acceptance criteria, negative tests, and exclusions for Phase 1A.
+4. Build and test the fake-adapter vertical slice without cluster access.
+5. Only after separate approval, verify the environment profile and test credential scope before any live S3 mutation.
+
+## Open questions
+
+- Expected human-readable identity for each cluster and an authoritative matching source.
+- Independently verified scope of discovery and future setup credentials.
+- AIStor edition/license and applicable release-specific feature evidence.
+- Whether both clusters contain only disposable qualification workloads; this requires explicit operator attestation.
+- Evidence storage/export destination and retention policy outside the clusters.
+- Exact versioned environment-profile schema and secret-reference resolver.
+- Recovery behavior when a process dies between remote mutation and local registry persistence.
+- Policy for resources intentionally retained by compliance retention.
 
 ## Handoff rule
 
-The next engineer should read the repository README and this handoff first, then review the architecture, safety model, capability matrix, scenario catalogue and Codex playbook. Do not begin cluster writes or implementation by guessing unresolved decisions.
+Read the root README, this handoff, security model, current roadmap, capability catalogue, scenario catalogue, test-case contract, execution design, result/evidence design, and configuration contract. Do not infer Phase 0B approval, create cluster resources, or run high-risk scenarios from a design document alone.

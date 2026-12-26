@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Phase 0C scenario design, starting with built-in IAM tenant isolation
-**Implementation status:** Not started
+**Current milestone:** Phase 0D execution, result, and evidence contracts; Phase 0B/0C review gates remain open
+**Implementation status:** Framework engine not started; first execution target is a fake-adapter vertical slice
 **Target platform:** MinIO AIStor on Linux bare metal
 **Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 
-The project remains documentation-first. Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed on milestone branches; AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. Implementation and destructive automation remain gated on review of the capability inventory and scenario design.
+Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, but the final independent approval decision is not recorded in this repository. AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. Fake-adapter implementation can proceed after Phase 0D contract review; live cluster mutations remain separately gated.
 
 ## Initial objectives
 
@@ -34,7 +34,7 @@ The project remains documentation-first. Phase 0B AWS IAM metadata normalization
 
 ## Documentation map
 
-The `architecture-baseline` branch is the active documentation workstream. It contains:
+The `architecture-baseline` branch is the reviewed architecture base. Current work proceeds on dedicated milestone branches. The repository contains:
 - Product requirements and scope
 - Architecture and security boundaries
 - Test-case, execution and reporting designs

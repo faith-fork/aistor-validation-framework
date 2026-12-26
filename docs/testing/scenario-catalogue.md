@@ -64,7 +64,7 @@ Multipart test payloads must remain within configured size limits. Incomplete up
 | S3-LC-001 | Lifecycle expiration and noncurrent versions | Put/Get lifecycle; verify asynchronous expiration | full | high |
 | S3-LC-002 | Lifecycle action support boundaries | AbortIncompleteMultipartUpload and other documented differences | full | medium |
 
-Object Lock tests require a dedicated bucket and explicit retention policy. Compliance-mode tests are irreversible until the configured retention expires; they require a separately approved environment and must never be part of routine smoke tests. Use short, controlled retention windows only where legally and operationally appropriate.
+Object Lock tests require a dedicated framework-owned bucket and explicit retention policy. Compliance-mode tests are irreversible until the configured retention expires. They may run only in a profile attested `DISPOSABLE` by an operator who has confirmed there is no customer data or workload requiring preservation, and only after separate per-run high-risk confirmation. Use short, controlled retention windows only where legally and operationally appropriate. The framework records locked data as retained or cleanup-failed; it never weakens retention to force cleanup. Export required evidence outside both clusters before operator-controlled final destruction.
 
 ## 5. IAM and logical tenancy
 
@@ -104,10 +104,12 @@ Replication tests must use dedicated buckets on both clusters, matching version 
 | Profile | Includes | Excludes |
 |---|---|---|
 | Smoke | Bucket/object CRUD, basic list, one multipart round-trip, basic tenant allow/deny, short replication write/read if configured | Object Lock compliance, IAM provisioning churn, large payloads, fault injection |
-| Full regression | All supported applicable scenarios in sections 2–6, including feature combinations and permission checks | Destructive cluster-level fault injection; unapproved irreversible retention |
-| Extended qualification | Configurable concurrency, long-running workloads, replication interruption/recovery, performance and resilience | Any action not explicitly enabled for the target environment |
+| Full regression | All supported applicable scenarios in sections 2–6 that pass profile prerequisites and risk gates, including feature combinations and permission checks | Destructive cluster-level fault injection; high-risk scenarios without per-run confirmation |
+| Extended qualification | Configurable concurrency, long-running workloads, replication interruption/recovery, performance and resilience; explicitly approved Object Lock/retention scenarios on disposable profiles | Any action not explicitly enabled for the target environment and run |
 
 The runner must calculate eligibility before execution. Unsupported/conditional capabilities without prerequisites must be visible as skipped/unsupported with reasons, not silently omitted.
+
+Final cluster destruction is not a scenario or runner cleanup action. It is an operator-controlled teardown after reports and evidence have been exported and verified outside the clusters. Infrastructure disk sanitization is a separate procedure.
 
 ## 8. Required result record
 

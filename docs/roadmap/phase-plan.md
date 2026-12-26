@@ -1,45 +1,73 @@
 # Roadmap and delivery phases
 
-The roadmap is intentionally documentation-first. Each phase has an explicit review gate.
+Each phase has explicit acceptance criteria and a review gate. Repository and fake-adapter work can proceed while live-cluster prerequisites remain open.
 
 | Phase | Deliverable | Exit criteria |
 |---|---|---|
-| 0A | Product scope and architecture baseline | Requirements, boundaries, safety model reviewed |
-| 0B | Complete capability inventory | AWS operation catalogue compared with AIStor compatibility docs; IAM action/resource/condition-key inventory; ambiguous operations tracked; evidence/version model defined |
-| 0C | Scenario and coverage design | Stable test IDs, prerequisites, assertions, profiles, risk and operation/action mappings reviewed |
-| 0D | Execution, results and reporting design | Run lifecycle, result schema, history and comparison approved |
-| 0E | Engineering handoff | Decisions, open questions, acceptance criteria and implementation plan approved |
-| 1 | Framework skeleton and configuration | CLI, config validation, secret references, run metadata |
-| 2 | Core S3 smoke suite | Bucket/object CRUD, list, multipart basics, evidence and cleanup |
-| 3 | API and feature regression | Versioning, Object Lock, checksums, conditional requests, lifecycle, encryption, notifications |
-| 4 | IAM and multi-tenancy | Tenant provisioning and cross-tenant isolation matrix |
-| 5 | Bucket replication | One-way and two-way replication, convergence, recovery |
-| 6 | Reporting and regression | Durable history, HTML/JSON/CSV, release comparison |
-| 7 | Extended qualification | Performance and approved fault scenarios |
-| 8 | Expansion | Site replication, batch replication, optional RDMA/S3 Express profiles, other interfaces |
+| 0A | Product scope and architecture baseline | Requirements, boundaries, and safety model reviewed |
+| 0B | AWS IAM metadata baseline | Snapshot provenance/integrity, normalization, mappings, classifications, and independent review decision recorded; AIStor support remains a separate evidence track |
+| 0C | Capability, scenario, and built-in IAM design | Stable test IDs, prerequisites, assertions, risk, operation/action mappings, and runtime-configurable tenant fixtures reviewed |
+| 0D | Execution, result, and evidence contracts | Run lifecycle, resource ownership, independent outcomes, evidence schema, cleanup/recovery behavior, and report contract reviewed |
+| 0E | Engineering handoff | Decisions, open questions, acceptance criteria, negative tests, exclusions, and implementation plan approved |
+| 1A | Fake-adapter vertical slice | Profile/preflight, scoped resource registry, Put/Get/Head/Delete scenario, sanitized evidence, cleanup/recovery, and JSON/HTML results pass deterministic negative tests |
+| 1B | Real S3 adapter and controlled smoke | Verified target identity and approved credential scope; explicitly gated, low-risk CRUD run with registered-resource cleanup and exported evidence |
+| 2 | IAM and multi-tenancy | Configurable tenant fixtures, policy isolation, STS, positive/negative authorization and side-effect checks |
+| 3 | S3 feature qualification | Versioning, Object Lock, lifecycle, encryption, checksums, conditional requests, notifications, and documented feature combinations |
+| 4 | Cross-cluster replication | Approved, isolated one-way/two-way replication scenarios, convergence, recovery, and locked-object behavior |
+| 5 | Resilience, performance, and upgrade regression | Separately approved workload/fault profiles, comparable historical results, and bounded recovery evidence |
+| 6 | Evidence export and controlled teardown | Evidence and reports verified outside target clusters; operator-controlled cluster destruction and separate infrastructure sanitization procedure |
 
-## Phase gates
+Phase gates require review of acceptance criteria, negative tests, and explicit exclusions. No live-cluster mutation is implied by a design or fake-adapter milestone.
 
-No phase starts solely because the previous document exists. The exit criteria must be reviewed and accepted. Implementation PRs should be small, independently reviewable, and tied to approved requirements/test IDs.
+## Phase 0B status
 
-## Phase 0B progress
+- The AWS S3 snapshot, provenance, normalized inventory, operation mapping, classification corrections, reproducibility tooling, and automated tests are committed in the branch ancestry.
+- **Independent approval is not recorded in this repository.** Do not treat implementation completion or passing tests as approval. Record the reviewer, reviewed commit, decision, findings, and date after the independent review is completed.
+- AIStor-specific action, resource, and condition-key support still requires release-specific evidence. AWS metadata does not establish AIStor behavior.
 
-- **Completed:** AWS S3 operation-name comparison; explicit AIStor documented support/unsupported states and unknowns; separate S3 Express and Object Lambda profiles; IAM authorization schema and test-pattern design.
-- **Completed in committed milestones:** preserved AWS's machine-readable S3 Service Authorization snapshot with provenance and checksum; generated normalized actions, resources, condition keys, documented dependencies, and operation mappings; corrected authorizer semantics and action classification; added reproducible tooling and validation tests.
-- **Still open:** the repository does not record the final independent review decision; establish AIStor-specific action, resource and condition-key support from release-specific evidence; complete remaining capability and scenario evidence listed below.
+## Phase 0C status
 
-## Phase 0C progress
+- The initial scenario catalogue, capability inventory, and built-in IAM fixture design are in progress.
+- Branch `phase-0c-builtin-iam-design` is a focused built-in IAM and local reconnaissance tooling workstream within Phase 0C, not the whole phase.
+- `tenant_count` and `users_per_tenant` are run-time inputs. Two tenants are only the minimum for cross-tenant assertions. Keycloak/OIDC remains deferred.
+- Phase 0C still needs coverage review, scenario-to-capability traceability, and AIStor-specific evidence qualification.
 
-- **Drafted:** initial stable-ID scenario catalogue for bucket/object, multipart, versioning, Object Lock, lifecycle, tenancy and cross-cluster replication; profile and risk guidance; result evidence contract.
-- **Current IAM fixture:** built-in AIStor users with runtime-configurable `tenant_count` and `users_per_tenant`; the two-tenant example is only the minimum cross-tenant isolation fixture. Keycloak/OIDC is deferred.
-- **Still open:** review scenario IDs and coverage; add scenarios for all supported API families; qualify API/action mappings for AIStor; finalize test-case schema and deterministic fixtures. No framework skeleton exists yet, so fake-adapter implementation follows the Phase 0C/0D design gates.
+## Phase 0D status and contracts to finish
 
-## Codex execution strategy
+The result model must preserve independent facts:
 
-Codex local is the preferred environment for repository engineering and direct cluster integration tests, because it can use the user's local toolchain and approved cluster connectivity. ChatGPT remains the product/research/design review workspace. The [Codex execution playbook](../operations/codex-execution-playbook.md) defines the handoff and safety controls.
+| Field | Example | Meaning |
+|---|---|---|
+| `documented_support_status` | `DOCUMENTED_SUPPORTED` | Versioned vendor documentation claim |
+| `observed_test_outcome` | `FAIL` | Outcome of this scenario execution |
+| `cleanup_outcome` | `FAILED` | Whether owned resources reached their required cleanup state |
 
-The owner reports `cl1miniossl` and `cl2miniossl` aliases. On 2026-12-25, local authenticated `mc ls <alias>/` and operator-authorized read-only `mc admin info --json <alias>/` checks succeeded for both. The admin-info report has different deployment-ID fingerprints (`a3034e8f97866bc1`, `3f9fdbeddebfd7cd`), supporting that the aliases reach distinct deployments; expected cluster identities have not been independently matched. Both report version field `2026-09-19T17:05:25Z` and commit ID `cea38c7e83d1ebafea7b9b5d1be53878deaa9772`. The owner confirms the reported topology—9 servers/46 drives and 4 servers/96 drives—is expected and supersedes the initial 4×4 planning assumption. AIStor edition and identity-provider/KMS/replication configurations remain unverified. No cluster writes were authorized or performed.
+A documented-supported capability may fail a test. A scenario may pass while cleanup fails. Neither fact overwrites the other. Run records also need exact AIStor version/build, verified cluster identity, environment profile revision, test identity alias, configuration, scenario/catalogue revision, and evidence references.
 
-## Initial priority
+Before Phase 0D exits, contracts must define:
 
-Record the Phase 0B independent review outcome if it has not already been captured, then complete Phase 0C/0D contracts for built-in IAM fixtures and safe cleanup. Use fake adapters for orchestration tests before live provisioning. Do not create cluster users or other resources until the qualification profile, setup credential, tenant credential scope, namespace, limits and cleanup contract are approved.
+- run lifecycle, cancellation boundaries, deterministic IDs, resumable state, and crash reconciliation;
+- scenario prerequisites and risk gates;
+- registry ownership and lifecycle states, including retained resources and unknown outcomes;
+- evidence redaction, external persistence, integrity references, and retention;
+- separate test and cleanup outcomes plus machine-readable and human-readable reports;
+- isolation/locking rules for concurrent runs;
+- environment disposition and high-risk confirmation requirements.
+
+## Disposable qualification environment
+
+An environment may be marked `environment_disposition: DISPOSABLE` only when an operator records that customer data and workloads requiring preservation are absent. The profile records the attestation identity and UTC time. High-risk scenarios require a separate per-run confirmation and must still use dedicated, registered test resources.
+
+Framework cleanup and final cluster destruction are separate responsibilities. The framework cleans ordinary registered objects, buckets, test identities, and policies. Compliance-locked or otherwise undeletable test data is recorded as intentionally retained or as a cleanup failure; the runner must not weaken retention to force cleanup. Before final teardown, reports and evidence are exported and verified outside both clusters. An operator controls cluster destruction; disk sanitization remains a separate infrastructure procedure.
+
+## First executable milestone
+
+Phase 1A is a fake-adapter vertical slice, not a live-cluster test. It must validate an environment profile, reject an unexpected cluster identity, verify role-scoped test permissions through the fake adapter, register each owned resource before mutation, run PutObject → GetObject → HeadObject → DeleteObject, capture sanitized evidence, clean up only registered resources, and emit JSON and HTML reports.
+
+Required negative tests include wrong identity, insufficient permissions, request/network failure, runner interruption, interrupted cleanup, deletion of an unregistered resource, secret-bearing evidence, and a passing scenario with failed cleanup. The last case must preserve `observed_test_outcome: PASS` and `cleanup_outcome: FAILED` independently.
+
+Phase 1A acceptance requires deterministic fake-adapter tests proving profile validation, preflight refusal, ownership-before-mutation, bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, and independent scenario/cleanup reporting. It excludes live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+
+## Current environment evidence
+
+The owner reports aliases `cl1miniossl` and `cl2miniossl`. Owner-run S3 and read-only `mc admin info --json` checks succeeded on 2026-12-25. The sanitized admin report contains different deployment-ID fingerprints (`a3034e8f97866bc1`, `3f9fdbeddebfd7cd`), version field `2026-09-19T17:05:25Z`, and commit ID `cea38c7e83d1ebafea7b9b5d1be53878deaa9772` for both. The owner confirms the reported topology (9 servers/46 drives and 4 servers/96 drives) is expected. Expected human-readable identities and credential roles remain unverified; edition and identity-provider/KMS/replication configuration remain unknown. No cluster resources have been created or modified by this framework work.

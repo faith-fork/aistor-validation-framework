@@ -16,6 +16,7 @@ This directory is the project’s design authority during the documentation-firs
 - [Test-case contract](design/test-case-contract.md)
 - [Execution lifecycle](design/execution-and-dependencies.md)
 - [Results and reporting](design/results-and-reporting.md)
+- [Phase roadmap and current gates](roadmap/phase-plan.md)
 
 ## Capability inventory
 - [S3 API inventory — evidence baseline](capability-inventory/s3-api-inventory.md)
@@ -44,6 +45,7 @@ This directory is the project’s design authority during the documentation-firs
 ## Tooling
 - [IAM inventory generator](../tools/generate_iam_inventory.py)
 - [IAM inventory generation tests](../tests/test_iam_inventory_generation.py)
+- [Read-only probe tests](../tests/test_readonly_probes.py)
 
 ## Documentation rules
 

@@ -61,7 +61,9 @@ Not allowed in routine runs:
 - shutting down nodes or removing disks;
 - changing production load balancer or DNS configuration.
 
-Site replication and infrastructure fault tests require a dedicated disposable qualification environment, explicit operator confirmation, and a preflight checklist.
+High-risk scenarios—including Object Lock compliance retention, legal-hold interactions, replication of locked objects, cross-cluster configuration changes, and infrastructure fault tests—require a dedicated disposable qualification environment, an operator attestation that customer data/workloads needing preservation are absent, a separate per-run confirmation, and a preflight checklist. The `DISPOSABLE` profile value alone is not approval.
+
+Framework cleanup and final environment teardown are separate. The framework deletes only registered resources when product semantics allow it. Compliance-retained objects that cannot safely be deleted are recorded as intentionally retained or as cleanup failures; the framework never shortens retention or removes a legal hold merely to make cleanup succeed. Before teardown, export and verify reports and sanitized evidence outside all target clusters. Only the operator controls final cluster destruction. Disk sanitization is a separate infrastructure procedure.
 
 ## 6. Tenant isolation security assertions
 
@@ -73,4 +75,5 @@ Negative tests must assert denial, not merely failure. They should verify the ex
 - Refuse to run if the configured endpoint resolves to an unapproved target.
 - Stop cleanup if resource ownership is missing or ambiguous.
 - Treat cleanup failures as first-class results.
+- Persist scenario outcome and cleanup outcome independently; a passing test with failed cleanup is not a clean run.
 - Never retry a non-idempotent destructive action without determining whether the prior attempt took effect.

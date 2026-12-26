@@ -14,6 +14,8 @@ An environment profile identifies two or more AIStor clusters and their permitte
 - expected AIStor edition and optional version constraint;
 - cluster topology metadata (nodes, drives, deployment mode);
 - approved environment classification (lab, qualification, staging);
+- expected cluster identity and the authoritative source used to match a discovered identity;
+- environment disposition (`PRESERVATION_REQUIRED` by default, or `DISPOSABLE` with the attestation described below);
 - permitted test profiles and risk level.
 
 ## 3. Optional feature attributes
@@ -37,6 +39,15 @@ Do not infer feature availability solely from a configured endpoint. Preflight m
 - Make concurrency, timeout, retry, payload-size, and cleanup limits explicit.
 - Default to safe, low-impact values.
 - Require explicit opt-in for extended qualification and high-risk operations.
+- Treat environment disposition as an operator-supplied safety assertion, not a fact the runner can infer from an alias or topology.
+
+## 4.1 Disposable environment attestation and high-risk approval
+
+`environment_disposition: DISPOSABLE` is valid only when an operator records that the environment contains no customer data or workloads requiring preservation. Record the attestor identity, UTC time, and profile revision. If the attestation is absent, stale for the profile revision, or invalid, treat the environment as `PRESERVATION_REQUIRED` and refuse high-risk scenarios.
+
+Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.
+
+Before operator-controlled final cluster destruction, export and verify the required machine-readable and human-readable reports and sanitized evidence to storage outside all target clusters. The framework never performs cluster destruction or disk sanitization.
 
 ## 5. Runtime IAM fixture inputs
 
@@ -60,6 +71,8 @@ The final field names and accepted template tokens are part of the versioned run
 environment:
   name: lab-aistor-pair
   classification: qualification
+  environment_disposition: PRESERVATION_REQUIRED
+  high_risk_scenarios_enabled: false
   clusters:
     - alias: cluster-a
       s3_endpoint: https://a.example.invalid
@@ -83,3 +96,5 @@ environment:
 ```
 
 This is a conceptual example. The final schema, secret URI mechanism, and admin adapter are implementation decisions still to be reviewed.
+
+To qualify a disposable profile, an operator must explicitly change the disposition and provide a profile-bound attestation. Do not put real customer or personal data in the attestation; an operator identity and timestamp are sufficient for audit linkage.
