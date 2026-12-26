@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "run.json, version 2",
-  "description": "Target contract for the first real adapter. Nothing writes this version yet.",
+  "description": "What the framework writes. Only simulated runs exist so far.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -636,7 +636,10 @@
         "started_at_utc",
         "ended_at_utc",
         "evidence_ids",
-        "resource_ids"
+        "resource_ids",
+        "permission_preflight",
+        "required_permissions",
+        "missing_permissions"
       ],
       "properties": {
         "scenario_id": {
@@ -760,6 +763,27 @@
           }
         },
         "resource_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "permission_preflight": {
+          "enum": [
+            "PASSED",
+            "FAILED",
+            "NOT_RUN"
+          ]
+        },
+        "required_permissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "missing_permissions": {
           "type": "array",
           "items": {
             "type": "string",

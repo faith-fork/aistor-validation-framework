@@ -27,5 +27,5 @@ Each scenario records a third independent field, `aws_parity`:
 ## Consequences
 
 - Parity is always "compared with AWS documentation", and reports must say so. AWS documentation omits details such as some error bodies and header casing; those stay `UNKNOWN`.
-- The field, register and report view are **not implemented**. The field is defined in [report version 2](../../schemas/run-v2.schema.json) and stays `UNKNOWN` until a scenario has a documented comparison. The register and report view follow Phase 1B, once real results exist.
+- Comparison, the register and the report view are **not implemented**. The field is in [report version 2](../../schemas/run-v2.schema.json), where it is always `UNKNOWN` until a scenario has a documented comparison. The register and report view follow Phase 1B, once real results exist.
 - Adding a real AWS account later would add an evidence source without changing these values.

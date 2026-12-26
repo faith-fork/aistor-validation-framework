@@ -10,7 +10,7 @@ import signal
 import sys
 from pathlib import Path
 
-from aistor_validation import atomicio, engine, evidence, fake_s3, registry, reporting
+from aistor_validation import atomicio, engine, evidence, fake_s3, package, registry, reporting
 from aistor_validation.config import load_profile
 
 PROFILE = Path(__file__).resolve().parents[1] / "examples/fake-environment.json"
@@ -36,7 +36,7 @@ def main() -> int:
     def write_json(path, document):
         write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
 
-    for module in (engine, evidence, fake_s3, registry, reporting):
+    for module in (engine, evidence, fake_s3, package, registry, reporting):
         module.atomic_write_json = write_json
     reporting.atomic_write_text = write_text
     engine.RunEngine(

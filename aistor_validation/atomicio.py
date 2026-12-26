@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,14 +21,43 @@ def atomic_write_text(path: str | Path, text: str) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)
-    except Exception:
+    except BaseException:  # including an interruption
         temporary.unlink(missing_ok=True)
         raise
-    directory = os.open(target.parent, os.O_RDONLY)
+    fsync_directory(target.parent)
+
+
+def fsync_directory(path: str | Path) -> None:
+    directory = os.open(path, os.O_RDONLY)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def durable_unlink(path: str | Path) -> None:
+    target = Path(path)
+    target.unlink(missing_ok=True)
+    fsync_directory(target.parent)
+
+
+def durable_copy(source: Path, target: Path) -> None:
+    """Copy one regular file to a new, private file. Never follows links or overwrites."""
+    reader = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(reader, "rb") as incoming:
+        writer = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(writer, "wb") as outgoing:
+            for block in iter(lambda: incoming.read(1 << 20), b""):
+                outgoing.write(block)
+            outgoing.flush()
+            os.fsync(outgoing.fileno())
+
+
+def remove_stale_temporaries(directory: Path) -> None:
+    """Drop half-written files left by a killed process. The caller must hold the run lock."""
+    for path in directory.iterdir():
+        if re.fullmatch(r"\.[A-Za-z0-9._-]+\.[0-9]+\.tmp", path.name):
+            path.unlink()
 
 
 def atomic_write_json(path: str | Path, document: Any) -> None:

@@ -62,6 +62,7 @@ def example_v2():
             "aws_parity": "SAME", "aws_parity_reference": REFERENCE, "cleanup_outcome": "SUCCEEDED",
             "cleanup_errors": [], "retained_resource_reasons": [],
             "assertions": [{"name": "n", "passed": True, "expected": 1, "observed": 1}],
+            "permission_preflight": "PASSED", "required_permissions": [], "missing_permissions": [],
             "attempts": 1, "started_at_utc": TIME, "ended_at_utc": TIME, "evidence_ids": ["e"], "resource_ids": [],
         }],
         "evidence": [{
@@ -86,7 +87,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
             allowed = schema["$defs"]["resource"]["properties"]["state"]["enum"]
             self.assertEqual(set(allowed), ResourceRegistry.STATES)
 
-    def test_real_reports_match_version_1(self):
+    def test_real_reports_match_version_2(self):
         cases = {
             "PASS": {},
             "FAIL": {"corrupt": {"body"}},
@@ -99,13 +100,13 @@ class SchemaTests(TemporaryDirectoryTestCase):
                 adapter = FakeS3Adapter(cluster_identity="fake-deployment-a", faults=FakeFaults(**faults))
                 new_engine(self.dir / label, adapter).run()
                 report = read_json(self.dir / label / RUN_ID / "run.json")
-                self.assertEqual(errors(report, RUN_V1), [])
+                self.assertEqual(errors(report, RUN_V2), [])
                 if label == "CLEANUP":
                     self.assertEqual(report["run"]["cleanup_outcome"], "FAILED")
                 else:
-                    self.assertEqual(report["run"]["observed_test_outcome"], label)
+                    self.assertEqual(report["scenarios"][0]["observed_test_outcome"], label)
 
-    def test_refused_and_reconciled_reports_match_version_1(self):
+    def test_refused_and_reconciled_reports_match_version_2(self):
         new_engine(self.dir / "identity", FakeS3Adapter(cluster_identity="other")).run()
         denied = FakeS3Adapter(cluster_identity="fake-deployment-a", permissions=set())
         new_engine(self.dir / "denied", denied).run()
@@ -118,22 +119,22 @@ class SchemaTests(TemporaryDirectoryTestCase):
         for label in ("identity", "denied", "killed"):
             with self.subTest(label=label):
                 report = read_json(self.dir / label / RUN_ID / "run.json")
-                self.assertEqual(errors(report, RUN_V1), [])
+                self.assertEqual(errors(report, RUN_V2), [])
         self.assertTrue(report["run"]["reconciliations"])
 
-    def test_version_1_refuses_drift(self):
+    def test_real_report_drift_is_refused(self):
         new_engine(self.dir).run()
         report = read_json(self.dir / RUN_ID / "run.json")
         for path, value in (
-            (("schema_version",), 2),
+            (("schema_version",), 1),
             (("schema_version",), True),
             (("run", "extra"), 1),
             (("run", "reason"), ...),
-            (("run", "observed_test_outcome"), "OK"),
+            (("scenarios", 0, "observed_test_outcome"), "OK"),
             (("run", "started_at_utc"), "yesterday"),
         ):
             with self.subTest(path=path, value=value):
-                self.assertTrue(errors(change(report, path, value), RUN_V1))
+                self.assertTrue(errors(change(report, path, value), RUN_V2))
 
     def test_version_2_keeps_results_independent(self):
         example = example_v2()
@@ -173,6 +174,8 @@ class SchemaTests(TemporaryDirectoryTestCase):
                 self.assertTrue(errors(change(example, path, value), RUN_V2))
 
     def test_manifest_contract(self):
+        new_engine(self.dir).run()
+        self.assertEqual(errors(read_json(self.dir / RUN_ID / "manifest.json"), MANIFEST), [])
         manifest = {
             "schema_version": 1, "run_id": "r", "run_status": "COMPLETED", "cleanup_outcome": "SUCCEEDED",
             "framework_version": "0", "catalogue_revision": "1", "created_at_utc": TIME,

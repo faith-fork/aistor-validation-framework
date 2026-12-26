@@ -65,6 +65,8 @@ environment:
 
 The example is illustrative and is not an attestation for the current clusters. One cluster's attestation never applies to the other. The digest covers the whole profile except the attestations, so any later edit invalidates it. The time must be UTC. Times up to five minutes ahead are accepted, to allow for clock differences between machines; anything later is refused.
 
+`environment.runner_id_sha256` names the only host allowed to use the profile. It is optional for a simulation and required for a real target; see [one runner host per cluster](../design/execution-and-dependencies.md#one-runner-host-per-cluster).
+
 The Phase 1A validator accepts JSON only. It refuses unknown fields, duplicate fields and any credential reference that is not a plain `fake://` or `secretref://` path.
 
 Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. It is valid for 60 minutes and for one run; the [execution design](../design/execution-and-dependencies.md#high-risk-confirmation) defines every rule. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.

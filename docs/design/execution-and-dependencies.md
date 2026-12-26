@@ -93,12 +93,12 @@ Examples:
 Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock.
 
 1. **Host check.** The profile names the permitted host as `runner_id_sha256`: the SHA-256 of `avf-runner-v1:` followed by the contents of `/etc/machine-id`, without the newline. The runner refuses to start if the value is missing, the machine ID is missing, or they do not match. The value is part of the profile content that attestations cover.
-2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the verified cluster identity. The directory is fixed for the host, on local disk, writable only by the runner account, and cannot be changed by the profile or command line. A different output directory therefore cannot bypass it.
+2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the verified cluster identity. The directory is `/run/lock/aistor-validation`, fixed for the host, writable only by the runner account, and cannot be changed by the profile or command line. A different output directory therefore cannot bypass it.
 3. **Several clusters.** Take every lock before starting, in sorted order of cluster identity. If one is held, release the rest and refuse.
 4. **Release.** The lock lasts until cleanup ends. The operating system releases it if the process dies, so there is no expiry to tune.
 5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile and record new attestations.
 
-**Limits.** This prevents accidental overlap, not a deliberate bypass: someone with cluster credentials can make a second profile for another host, and cloned machines may share a machine ID. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
+**Limits.** This prevents accidental overlap, not a deliberate bypass: someone with cluster credentials can make a second profile for another host, cloned machines may share a machine ID, and a container may have its own machine ID and `/run/lock`. Run the framework directly on the host. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
 
 ### Changing existing configuration
 
@@ -142,7 +142,8 @@ A run without a `run_status` is unfinished: treat it as interrupted and reconcil
 - `cleanup_outcome` is reported beside `run_status` and never changes it. For example, `CANCELLED` with cleanup `UNKNOWN` means the operator stopped the run and a resource still needs reconciling.
 - A cancel request received after every scenario has an outcome does not change `COMPLETED`. A second request stops cleanup, which makes the run `INTERRUPTED`.
 - Only a `COMPLETED` run can be a clean pass or serve as release-gate evidence. A failure found in a cancelled or interrupted run still counts and must be investigated.
-- The command exits with 130 for `CANCELLED` and `INTERRUPTED`.
+- `run` exits with 130 for `CANCELLED`, and when it is stopped before finishing. `reconcile` exits by the cleanup result.
+- The first SIGINT or SIGTERM is a cancel request. The request in progress finishes first, within its timeout.
 
 If the process or host exits unexpectedly, the next invocation marks in-flight operations `STATE_UNKNOWN`, performs read-only reconciliation using the registry and verified cluster identity, then either resumes a safe idempotent step, cleans a confirmed owned resource, or stops for operator review. It must not report the scenario as cleanly completed while cleanup remains unresolved.
 
@@ -151,7 +152,8 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Contract | Today | Needed before |
 |---|---|---|
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
-| `run_status`, `aws_parity` and report version 2 | Not implemented. An interrupted run is `INCONCLUSIVE`, with a reason | Phase 1B |
-| One runner host per cluster | Not implemented. The only lock is per run directory | Phase 1B |
+| `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` is always `UNKNOWN` | Review before Phase 1B |
+| One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, so it has not been exercised by a run | Review before Phase 1B |
+| Terminal redaction of resolved credentials | Implemented and tested with synthetic values. No real credential is resolved yet: the adapter must add that in `_resolve_known_secrets` | Review before Phase 1B |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

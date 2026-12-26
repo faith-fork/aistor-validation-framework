@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "manifest.json, version 1",
-  "description": "Integrity record for one run directory. Nothing writes it yet.",
+  "description": "Integrity record for one run directory, written last.",
   "type": "object",
   "additionalProperties": false,
   "required": [

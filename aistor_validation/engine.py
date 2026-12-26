@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -14,13 +15,15 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import __version__
-from .atomicio import atomic_write_json
+from .atomicio import atomic_write_json, durable_unlink, remove_stale_temporaries
 from .config import validate_profile
 from .errors import AdapterError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
+from .package import LOCK_FILE, MANIFEST, export_package, file_sha256, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
-from .reporting import write_reports
+from .reporting import build_report, write_reports
+from .runner import RunnerRefused, cluster_locks, lock_directory, verify_runner
 
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
@@ -43,7 +46,8 @@ OUTCOME_BY_CATEGORY = {
     "connectivity": ("INCONCLUSIVE", "connectivity_failure"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
-RUN_FILES = ("run-state.json", "registry.json", "evidence.json", "run.json", "report.html")
+RUN_FILES = ("run-state.json", "registry.json", "evidence.json", "run.json", "report.html", MANIFEST)
+STATE_VERSION = 1
 
 
 class RunConflict(RuntimeError):
@@ -58,13 +62,21 @@ class AssertionMismatch(Exception):
     """An observed value did not match the scenario contract."""
 
 
-def validate_run_id(run_id: str) -> str:
+class RunCancelled(Exception):
+    """The operator asked to stop; raised only between operations."""
+
+
+def validate_run_id(run_id: str, known_secrets: tuple[str, ...] = ()) -> str:
     """Accept only a safe directory name that does not look like credential material."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", run_id):
         raise InvalidRunId("run ID must be 1-64 letters, digits, underscores or hyphens")
-    if sanitize(run_id) != run_id:
+    if sanitize(run_id, known_secrets) != run_id:
         raise InvalidRunId("run ID looks like credential material")
     return run_id
+
+
+def _open_private(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NOFOLLOW, 0o600)
 
 
 def utc_now() -> str:
@@ -87,7 +99,7 @@ class RunEngine:
         validate_profile(profile)
         if getattr(adapter, "execution_target", None) != "FAKE_ADAPTER":
             raise ValueError("Phase 1A accepts fake adapters only")
-        self.run_id = uuid.uuid4().hex if run_id is None else validate_run_id(run_id)
+        self.run_id = uuid.uuid4().hex if run_id is None else validate_run_id(run_id, known_secrets)
         self.profile = profile
         self.profile_sha256 = profile_sha256
         self.adapter = adapter
@@ -110,11 +122,32 @@ class RunEngine:
             execution_target=adapter.execution_target,
         )
         self.state: dict[str, Any] = {}
+        self.cancel_requested = False
+        self._scenario_running = False
 
     # -- running -----------------------------------------------------------------
 
+    def request_cancel(self) -> None:
+        """Stop at the next safe boundary, then clean up. Safe to call from a signal handler."""
+        self.cancel_requested = True
+
+    def _checkpoint(self) -> None:
+        if self._scenario_running and self.cancel_requested:
+            raise RunCancelled
+
+    @contextmanager
+    def _exclusive_cluster(self) -> Iterator[None]:
+        """Permitted host, and no other run on this cluster."""
+        target = self.adapter.execution_target
+        try:
+            verify_runner(self.profile, target)
+            with cluster_locks([self.cluster["expected_identity"]], lock_directory(target, self.output_dir.parent)):
+                yield
+        except RunnerRefused as exc:
+            raise RunConflict(str(exc)) from exc
+
     def run(self) -> dict[str, Any]:
-        with self._exclusive_run_lock(create=True):
+        with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
             if any((self.output_dir / name).exists() for name in RUN_FILES):
                 raise RunConflict("run ID was already used; reconcile it or choose a new ID")
             return self._run_locked()
@@ -125,7 +158,9 @@ class RunEngine:
         identity_matches = self.adapter.cluster_identity == expected_identity
         marker = new_ownership_marker()
         self.state = {
+            "schema_version": STATE_VERSION,
             "run_id": self.run_id,
+            "run_status": None,  # stays empty until the run ends
             "attempt": 1,
             "framework_version": __version__,
             "scenario_id": SCENARIO_ID,
@@ -149,40 +184,59 @@ class RunEngine:
             "reason": "execution_in_progress",
             "assertions": [],
             "ownership_marker": marker,
+            "missing_permissions": [],
+            "reconciliations": [],
+            "previous_manifest_sha256": None,
+            "scenario_started_at_utc": None,
             "started_at_utc": utc_now(),
             "stage": "PREPARING",
         }
         self._persist_state()
 
         if not identity_matches:
-            return self._finish(reason="cluster_identity_mismatch")
+            return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
         missing = self.adapter.missing_permissions()
         if missing:
             return self._finish(
+                run_status="COMPLETED",
                 observed_test_outcome="SKIPPED",
                 permission_preflight="FAILED",
                 reason="insufficient_test_permissions",
                 missing_permissions=sorted(missing),
             )
         if len(PAYLOAD) > self.limits["max_object_size_bytes"]:
-            return self._finish(observed_test_outcome="SKIPPED", reason="payload_exceeds_max_object_size")
+            return self._finish(
+                run_status="COMPLETED", observed_test_outcome="SKIPPED", reason="payload_exceeds_max_object_size"
+            )
+        if self.cancel_requested:
+            return self._finish(run_status="CANCELLED", observed_test_outcome="SKIPPED", reason="run_cancelled")
 
         # The registry must exist before RUNNING, so its later absence is detectable.
         self.registry.initialize(marker)
         self._persist_state(
-            permission_preflight="PASSED_FAKE_SIMULATION", cleanup_outcome="UNKNOWN", stage="RUNNING"
+            permission_preflight="PASSED_FAKE_SIMULATION",
+            cleanup_outcome="UNKNOWN",
+            scenario_started_at_utc=utc_now(),
+            stage="RUNNING",
         )
 
-        outcome, reason = self._execute_scenario()
+        self._scenario_running = True
+        try:
+            outcome, reason = self._execute_scenario()
+        finally:
+            self._scenario_running = False  # cleanup is never cancelled by the first request
+        run_status = "CANCELLED" if reason == "run_cancelled" else "COMPLETED"
         self._persist_state(observed_test_outcome=outcome, reason=reason, stage="CLEANUP_PENDING")
         cleanup_outcome, errors = self._cleanup(DEFAULT_SETTLE_SECONDS)
-        return self._finish(cleanup_outcome=cleanup_outcome, cleanup_errors=errors)
+        return self._finish(run_status=run_status, cleanup_outcome=cleanup_outcome, cleanup_errors=errors)
 
     def _execute_scenario(self) -> tuple[str, str]:
         try:
             self._crud_scenario()
         except AssertionMismatch:
             return "FAIL", "assertion_failed"
+        except RunCancelled:
+            return "INCONCLUSIVE", "run_cancelled"
         except Exception as exc:  # interruptions are BaseException and deliberately escape
             category = getattr(exc, "category", "framework")
             outcome, reason = OUTCOME_BY_CATEGORY.get(category, ("ERROR", "framework_or_adapter_error"))
@@ -221,6 +275,7 @@ class RunEngine:
         self._assert("head_content_length_matches", object_name, len(PAYLOAD), head["content_length"])
         self._assert("head_metadata_matches", object_name, self.run_id, head["metadata"].get("test-run-id"))
 
+        self._checkpoint()
         self.registry.set_state(object_id, "DELETE_INTENT")
         self._call("DeleteObject", object_name, lambda: self.adapter.delete_object(bucket, key), mutation=True)
         self._assert(
@@ -232,6 +287,7 @@ class RunEngine:
         self, resource_type: str, name: str, operation: str, action: Callable[[], Any], **fields: Any
     ) -> str:
         """Persist ownership intent, mutate, then record what is actually known."""
+        self._checkpoint()  # before the intent, so a cancelled create is not mistaken for an uncertain one
         resource_id = self.registry.register_intent(
             cluster_alias=self.cluster["alias"],
             cluster_identity=self.adapter.cluster_identity,
@@ -340,16 +396,25 @@ class RunEngine:
 
     def reconcile_and_cleanup(self, settle_seconds: float = DEFAULT_SETTLE_SECONDS) -> tuple[str, list[str]]:
         """Resume safe cleanup after an interrupted or incompletely cleaned run."""
-        with self._exclusive_run_lock(create=False):
+        with self._exclusive_cluster(), self._exclusive_run_lock(create=False):
             self._load_state()
+            remove_stale_temporaries(self.output_dir)
             if self.state["stage"] == "COMPLETED" and self.state["cleanup_outcome"] in SETTLED_CLEANUP:
+                if not (self.output_dir / MANIFEST).exists():  # the process died just before writing it
+                    self._write_manifest()
                 return self.state["cleanup_outcome"], list(self.state["cleanup_errors"])
             try:
                 self.evidence.load()
             except EvidenceError as exc:
                 raise RunConflict("run evidence is unreadable; refusing to overwrite it") from exc
 
-            interrupted = self.state["stage"] in {"PREPARING", "RUNNING"}
+            changes: dict[str, Any] = {}
+            if self.state["run_status"] is None:
+                changes["run_status"] = "INTERRUPTED"
+            if self.state["stage"] == "PREPARING":
+                changes.update(observed_test_outcome="SKIPPED", reason="run_interrupted")
+            elif self.state["stage"] == "RUNNING":
+                changes["reason"] = "runner_interrupted_before_scenario_completed"
             if self.state["stage"] == "PREPARING":  # no mutation is possible in this stage
                 outcome, errors = "NOT_REQUIRED", []
             else:
@@ -359,12 +424,19 @@ class RunEngine:
                     outcome, errors = "UNKNOWN", ["ResourceRegistryUntrusted"]
                 else:
                     outcome, errors = self._cleanup(settle_seconds)
-            if interrupted:
-                self.state["reason"] = "runner_interrupted_before_scenario_completed"
-            history = self.state.get("reconciliations", [])
             entry = {"at_utc": utc_now(), "cleanup_outcome": outcome, "cleanup_errors": errors}
-            self._finish(cleanup_outcome=outcome, cleanup_errors=errors, reconciliations=[*history, entry])
+            self._finish(
+                **changes,
+                cleanup_outcome=outcome,
+                cleanup_errors=errors,
+                reconciliations=[*self.state["reconciliations"], entry],
+            )
             return outcome, errors
+
+    def export(self, destination: Path) -> tuple[Path, str]:
+        """Copy the evidence package elsewhere. Touches no cluster."""
+        with self._exclusive_run_lock(create=False):
+            return export_package(self.output_dir, destination, self.run_id)
 
     def _load_state(self) -> None:
         try:
@@ -372,6 +444,7 @@ class RunEngine:
         except (OSError, ValueError) as exc:
             raise RunConflict("run state is missing or unreadable; refusing cleanup") from exc
         expected = {
+            "schema_version": STATE_VERSION,
             "run_id": self.run_id,
             "execution_target": self.adapter.execution_target,
             "environment_profile_sha256": self.profile_sha256,
@@ -384,7 +457,9 @@ class RunEngine:
             or state.get("stage") not in ("PREPARING", "RUNNING", "CLEANUP_PENDING", "COMPLETED")
             or not isinstance(state.get("ownership_marker"), str)
             or not isinstance(state.get("cleanup_errors"), list)
-            or "cleanup_outcome" not in state
+            or not isinstance(state.get("reconciliations"), list)
+            or not {"cleanup_outcome", "run_status", "previous_manifest_sha256"} <= set(state)
+            or (state["run_status"] is None) == (state["stage"] == "COMPLETED")
             or self.adapter.cluster_identity != self.cluster["expected_identity"]
         ):
             raise RunConflict("run state, profile, or target identity does not match; refusing cleanup")
@@ -430,6 +505,8 @@ class RunEngine:
     def _call(
         self, operation: str, resource: str, action: Callable[[], Any], *, mutation: bool = False, **fields: Any
     ) -> Any:
+        if not mutation:
+            self._checkpoint()
         fields["simulated_request_id"] = uuid.uuid4().hex
         if mutation:  # leaves a trace even if the process dies during the request
             self._evidence(operation, resource, "STARTED", **fields)
@@ -448,14 +525,30 @@ class RunEngine:
         return response
 
     def _finish(self, **changes: Any) -> dict[str, Any]:
+        manifest = self.output_dir / MANIFEST
+        if manifest.exists():
+            # Save its digest first. While the manifest is absent, the package is visibly unfinished.
+            self._persist_state(previous_manifest_sha256=file_sha256(manifest))
+            durable_unlink(manifest)
         self.state.update(changes)
         self.state.setdefault("ended_at_utc", utc_now())
         result = {key: value for key, value in self.state.items() if key != "stage"}
-        write_reports(
-            self.output_dir, result, self.evidence.records, self.registry.ordered_records(), self.known_secrets
-        )
+        report = build_report(result, self.profile, self.evidence.records, self.registry.ordered_records())
+        write_reports(self.output_dir, report, self.known_secrets)
         self._persist_state(stage="COMPLETED")
+        self._write_manifest()
         return result
+
+    def _write_manifest(self) -> None:
+        write_manifest(
+            self.output_dir,
+            created_at_utc=utc_now(),
+            **{
+                key: self.state[key]
+                for key in ("run_id", "run_status", "cleanup_outcome", "framework_version", "catalogue_revision",
+                            "previous_manifest_sha256")
+            },
+        )
 
     def _persist_state(self, **changes: Any) -> None:
         self.state.update(changes)
@@ -464,10 +557,11 @@ class RunEngine:
     @contextmanager
     def _exclusive_run_lock(self, *, create: bool) -> Iterator[None]:
         if create:
-            self.output_dir.mkdir(parents=True, exist_ok=True)
+            self.output_dir.parent.mkdir(parents=True, exist_ok=True)
+            self.output_dir.mkdir(mode=0o700, exist_ok=True)
         elif not self.output_dir.is_dir():
             raise RunConflict("run ID does not exist")
-        with (self.output_dir / ".run.lock").open("a+", encoding="utf-8") as lock_file:
+        with open(self.output_dir / LOCK_FILE, "a", opener=_open_private) as lock_file:
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:

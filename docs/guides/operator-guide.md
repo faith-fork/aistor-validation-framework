@@ -16,11 +16,11 @@ The run ID is printed to stderr when generated. Use `--run-id` to choose one; ID
 
 | Code | Meaning |
 |---:|---|
-| 0 | Clean: `run` passed and cleaned up, or `reconcile` finished |
-| 1 | Completed, but not clean: read the report |
+| 0 | Clean: `run` passed and cleaned up, or another command finished |
+| 1 | Completed, but not clean: read the report. For `export` and `verify`: the package was rejected |
 | 2 | Refused: invalid input, reused run ID, or a mismatch |
 | 3 | Framework error |
-| 130 | Interrupted: reconcile the run |
+| 130 | Cancelled or interrupted: check `run_status` in the output. If there is none, reconcile the run |
 
 ## Files
 
@@ -32,6 +32,7 @@ The run ID is printed to stderr when generated. Use `--run-id` to choose one; ID
 | `evidence.json` | Each request and assertion, sanitized |
 | `registry.json` | Every resource the run may own, and its state |
 | `run-state.json` | Progress, used for recovery |
+| `manifest.json` | Size and SHA-256 of every other file, written last |
 
 Do not edit these files. A changed registry fails its integrity check, and cleanup is refused.
 
@@ -54,6 +55,28 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 | `FAILED` | A resource could not be removed | Fix the cause, then reconcile |
 | `UNKNOWN` | The framework cannot prove the final state | See below |
 | `RETAINED_INTENTIONALLY` | Kept by policy | Follow the retention plan |
+
+## Stop a run
+
+Press Ctrl-C **once**. The run finishes its current request, cleans up and reports `CANCELLED`. A second Ctrl-C stops immediately and leaves cleanup to `reconcile`.
+
+`run_status` says how the run ended: `COMPLETED`, `CANCELLED`, `INTERRUPTED` or `ABORTED`. Only `COMPLETED` can be a clean pass.
+
+## Export the evidence
+
+Evidence is kept for [at most 7 days](../design/results-and-reporting.md#32-access-retention-and-deletion). The destination must be outside every tested cluster.
+
+```sh
+python3 -m aistor_validation export --profile examples/fake-environment.json \
+  --output-dir .local/runs --run-id <run-id> --destination <directory> --exported-by <your-label>
+python3 -m aistor_validation verify --package <directory>/<run-id> --manifest-sha256 <digest from the receipt>
+```
+
+Save the printed receipt somewhere the runner account cannot change. Without it, `verify` cannot show that the package is unchanged.
+
+## Choose the runner host
+
+Only one host may test a cluster. On that host, run `python3 -m aistor_validation runner-id` and put the value in the profile as `environment.runner_id_sha256`. A simulation may leave it out; a real target may not. If another run is using the cluster, the command is refused.
 
 ## Recover an interrupted run
 

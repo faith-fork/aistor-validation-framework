@@ -17,29 +17,123 @@ FAKE_NOTICE = (
 )
 
 
+RUN_REASONS = {
+    "COMPLETED": "all_scenarios_finished",
+    "CANCELLED": "operator_cancelled",
+    "INTERRUPTED": "process_stopped_before_finishing",
+    "ABORTED": "preflight_refused",
+}
+SCENARIO_FACTS = {
+    "title": "Framework object CRUD vertical slice",
+    "capability_ids": ["S3-OBJECT-CRUD"],
+    "operations": ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+}
+
+
 def is_clean_pass(run: dict[str, Any]) -> bool:
-    return run.get("observed_test_outcome") == "PASS" and run.get("cleanup_outcome") in CLEAN_CLEANUP_OUTCOMES
+    return (
+        run.get("run_status") == "COMPLETED"
+        and run.get("observed_test_outcome") == "PASS"
+        and run.get("cleanup_outcome") in CLEAN_CLEANUP_OUTCOMES
+    )
+
+
+def build_report(
+    state: dict[str, Any], profile: dict[str, Any], evidence: list[dict[str, Any]], registry: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Arrange engine state as report version 2 (schemas/run-v2.schema.json)."""
+    limits = profile["environment"]["limits"]
+    started = state["scenario_started_at_utc"]
+    preflight = {"PASSED_FAKE_SIMULATION": "PASSED"}
+    records = [_evidence_record(number, state, record) for number, record in enumerate(evidence, start=1)]
+    return {
+        "schema_version": 2,
+        "notice": FAKE_NOTICE if state["execution_target"] == "FAKE_ADAPTER" else None,
+        "clean_pass": is_clean_pass(state),
+        "run": {
+            **{
+                key: state[key]
+                for key in (
+                    "run_id", "run_status", "execution_target", "framework_version", "catalogue_revision",
+                    "environment_name", "environment_profile_revision", "environment_profile_sha256",
+                    "environment_disposition", "ownership_marker", "started_at_utc", "ended_at_utc",
+                    "cleanup_outcome", "reconciliations",
+                )
+            },
+            "reason": RUN_REASONS[state["run_status"]],
+            "client": None,
+            "execution_profile": "smoke",
+            "filters": [],
+            "limits": {
+                "max_concurrency": limits["max_workers"],
+                "max_object_size_bytes": limits["max_object_size_bytes"],
+                "request_timeout_seconds": limits["request_timeout_seconds"],
+            },
+            "change_reference": None,
+        },
+        "clusters": [
+            {
+                "alias": state["cluster_alias"],
+                "expected_identity": state["expected_cluster_identity"],
+                "observed_identity": state["observed_cluster_identity"],
+                "identity_verification": preflight.get(
+                    state["cluster_identity_preflight"], state["cluster_identity_preflight"]
+                ),
+                "aistor_version": None,
+                "aistor_build": None,
+                "edition": None,
+                "servers": None,
+                "drives": None,
+                "identity_provider": "UNKNOWN",
+                "kms_configured": None,
+            }
+        ],
+        "scenarios": [
+            {
+                **SCENARIO_FACTS,
+                **{
+                    key: state[key]
+                    for key in (
+                        "scenario_id", "documented_support_status", "observed_test_outcome", "reason",
+                        "cleanup_outcome", "cleanup_errors", "assertions", "required_permissions",
+                        "missing_permissions",
+                    )
+                },
+                "cluster_aliases": [state["cluster_alias"]],
+                "test_identity_aliases": [state["test_identity_alias"]],
+                "permission_preflight": preflight.get(state["permission_preflight"], state["permission_preflight"]),
+                "documented_support_reference": None,
+                "aws_parity": "UNKNOWN",  # needs a documented comparison and a real cluster (ADR-0005)
+                "aws_parity_reference": None,
+                "retained_resource_reasons": [
+                    f"retained by policy: {record['resource_id']}"
+                    for record in registry
+                    if record["state"] == "RETAINED_INTENTIONALLY"
+                ],
+                "attempts": state["attempt"] if started else 0,
+                "started_at_utc": started,
+                "ended_at_utc": state["ended_at_utc"] if started else None,
+                "evidence_ids": [record["evidence_id"] for record in records],
+                "resource_ids": [record["resource_id"] for record in registry],
+            }
+        ],
+        "evidence": records,
+        "resource_registry": registry,
+    }
+
+
+def _evidence_record(number: int, state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    result = {key: value for key, value in record.items() if key != "simulated_request_id"}
+    if "simulated_request_id" in record:
+        result["request_id"] = f"simulated-{record['simulated_request_id']}"
+    return {**result, "evidence_id": f"e{number:05d}", "scenario_id": state["scenario_id"]}
 
 
 def write_reports(
-    output_dir: str | Path,
-    run_result: dict[str, Any],
-    evidence: list[dict[str, Any]],
-    registry: list[dict[str, Any]],
-    known_secrets: tuple[str, ...] = (),
+    output_dir: str | Path, report: dict[str, Any], known_secrets: tuple[str, ...] = ()
 ) -> tuple[Path, Path]:
     directory = Path(output_dir)
-    report = sanitize(
-        {
-            "schema_version": 1,
-            "notice": FAKE_NOTICE if run_result.get("execution_target") == "FAKE_ADAPTER" else None,
-            "clean_pass": is_clean_pass(run_result),
-            "run": run_result,
-            "evidence": evidence,
-            "resource_registry": registry,
-        },
-        known_secrets,
-    )
+    report = sanitize(report, known_secrets)
     json_path = directory / "run.json"
     html_path = directory / "report.html"
     atomic_write_json(json_path, report)
@@ -55,14 +149,21 @@ def _table(headers: tuple[str, ...], rows: list[tuple[Any, ...]]) -> str:
     return f"<table><tr>{head}</tr>{body}</table>"
 
 
+def _fields_table(record: dict[str, Any]) -> str:
+    """Every field except tables shown separately; nested values as readable text."""
+    rows = []
+    for key, value in sorted(record.items()):
+        if key == "assertions":
+            continue
+        if isinstance(value, dict):
+            value = ", ".join(f"{name}: {child}" for name, child in sorted(value.items()))
+        elif isinstance(value, list):
+            value = ", ".join(str(item) for item in value) or "none"
+        rows.append((key, "not recorded" if value is None else value))
+    return _table(("Field", "Value"), rows)
+
+
 def render_html(report: dict[str, Any]) -> str:
-    run = report["run"]
-    scalars = [(key, value) for key, value in sorted(run.items()) if not isinstance(value, (list, dict))]
-    lists = [
-        (key, ", ".join(str(item) for item in run[key]) or "none")
-        for key in ("cleanup_errors", "missing_permissions", "required_permissions")
-        if key in run
-    ]
     parts = [
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>',
         "Simulated validation run" if report["notice"] else "Validation run",
@@ -74,14 +175,20 @@ def render_html(report: dict[str, Any]) -> str:
         parts.append(f'<p class="notice">{html.escape(report["notice"])}</p>')
     parts.append("<h1>Validation run</h1>")
     parts.append(f"<p>Clean pass: <strong>{'yes' if report['clean_pass'] else 'NO'}</strong></p>")
-    parts.append(_table(("Field", "Value"), scalars + lists))
-    parts.append("<h2>Assertions</h2>")
-    parts.append(
-        _table(
-            ("Assertion", "Passed", "Expected", "Observed"),
-            [(a["name"], a["passed"], a["expected"], a["observed"]) for a in run.get("assertions", [])],
+    parts.append(_fields_table(report["run"]))
+    for cluster in report["clusters"]:
+        parts.append(f"<h2>Cluster {html.escape(str(cluster['alias']))}</h2>")
+        parts.append(_fields_table(cluster))
+    for scenario in report["scenarios"]:
+        parts.append(f"<h2>Scenario {html.escape(str(scenario['scenario_id']))}</h2>")
+        parts.append(_fields_table(scenario))
+        parts.append("<h3>Assertions</h3>")
+        parts.append(
+            _table(
+                ("Assertion", "Passed", "Expected", "Observed"),
+                [(a["name"], a["passed"], a["expected"], a["observed"]) for a in scenario["assertions"]],
+            )
         )
-    )
     parts.append("<h2>Registered resources</h2>")
     parts.append(
         _table(

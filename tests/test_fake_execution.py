@@ -22,15 +22,18 @@ from aistor_validation.fake_s3 import (
     PersistentFakeS3Adapter,
     SimulatedInterruption,
 )
+from aistor_validation.package import file_sha256, verify_package
 from aistor_validation.registry import OwnershipViolation, ResourceRegistry, _digest, resource_prefix
 from aistor_validation.reporting import render_html, write_reports
 from tests import crash_runner
+from tests.schema_check import errors
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_PATH = ROOT / "examples/fake-environment.json"
 PROFILE, PROFILE_HASH = load_profile(PROFILE_PATH)
 RUN_ID = "run123456789abcde"
+RUN_V2 = json.loads((ROOT / "schemas/run-v2.schema.json").read_text(encoding="utf-8"))
 
 
 def fake(**faults):
@@ -200,8 +203,8 @@ class ScenarioTests(TemporaryDirectoryTestCase):
             [e["operation"] for e in report["evidence"] if e["operation"] in crud and e["status"] == "SUCCESS"],
             ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
         )
-        for field in ("environment_profile_revision", "catalogue_revision", "framework_version", "attempt"):
-            self.assertIn(field, report["run"])
+        self.assertEqual(report["scenarios"][0]["attempts"], 1)
+        self.assertEqual(errors(report, RUN_V2), [])
 
     def test_each_wrong_response_fails_its_assertion_and_is_recorded_as_failed(self):
         for corruption, assertion in (
@@ -285,7 +288,7 @@ class ScenarioTests(TemporaryDirectoryTestCase):
         result = new_engine(self.dir, fake(fail_before={"DeleteBucket"})).run()
         self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
         report = read_json(self.dir / RUN_ID / "run.json")
-        self.assertEqual((report["run"]["observed_test_outcome"], report["clean_pass"]), ("PASS", False))
+        self.assertEqual((report["scenarios"][0]["observed_test_outcome"], report["clean_pass"]), ("PASS", False))
 
     def test_unexpected_cleanup_error_does_not_stop_other_resources_or_the_report(self):
         adapter = fake(fail_before={"GetObject"}, crash_with={"DeleteObject": OSError("raw detail")})
@@ -418,8 +421,9 @@ class RecoveryTests(TemporaryDirectoryTestCase):
         adapter, _ = self.interrupted("HeadObject")
         self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
         report = read_json(self.dir / RUN_ID / "run.json")
-        self.assertEqual(report["run"]["observed_test_outcome"], "INCONCLUSIVE")
-        self.assertEqual([a["name"] for a in report["run"]["assertions"]], ["get_object_payload_matches"])
+        self.assertEqual((report["run"]["run_status"], report["clean_pass"]), ("INTERRUPTED", False))
+        self.assertEqual(report["scenarios"][0]["observed_test_outcome"], "INCONCLUSIVE")
+        self.assertEqual([a["name"] for a in report["scenarios"][0]["assertions"]], ["get_object_payload_matches"])
         self.assertIn("CreateBucket", {e["operation"] for e in report["evidence"]})
         self.assertEqual(adapter.buckets, {})
 
@@ -427,7 +431,9 @@ class RecoveryTests(TemporaryDirectoryTestCase):
         adapter, _ = self.interrupted("DeleteBucket")
         self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
         self.assertEqual(adapter.operations.count("DeleteBucket"), 1)
-        self.assertEqual(read_json(self.dir / RUN_ID / "run.json")["run"]["observed_test_outcome"], "PASS")
+        report = read_json(self.dir / RUN_ID / "run.json")
+        self.assertEqual(report["scenarios"][0]["observed_test_outcome"], "PASS")
+        self.assertEqual((report["run"]["run_status"], report["clean_pass"]), ("INTERRUPTED", False))
 
     def test_untrusted_registry_yields_unknown_and_touches_nothing(self):
         def emptied(path):
@@ -550,7 +556,14 @@ class ProcessKillTests(unittest.TestCase):
         if not engine.state_path.exists():
             self.assertEqual(adapter.buckets, {})  # nothing may be created before state exists
             return
+        existed = (engine.output_dir / "manifest.json").exists()
+        settled = read_json(engine.state_path)["stage"] == "COMPLETED"
         first, _ = engine.reconcile_and_cleanup()
+        report = read_json(engine.output_dir / "run.json")
+        self.assertEqual(report["run"]["run_status"], "COMPLETED" if settled else "INTERRUPTED")
+        self.assertTrue(settled or not existed)
+        self.assertEqual(errors(report, RUN_V2), [])
+        verify_package(engine.output_dir, file_sha256(engine.output_dir / "manifest.json"))
         if first == "UNKNOWN":
             first, _ = new_engine(output, adapter, run_id=crash_runner.RUN_ID).reconcile_and_cleanup(0)
         self.assertIn(first, {"SUCCEEDED", "NOT_REQUIRED"})
@@ -612,7 +625,8 @@ class RedactionTests(TemporaryDirectoryTestCase):
             self.assertNotIn("pl4nted", path.read_text(encoding="utf-8"), path.name)
 
     def test_run_results_are_sanitized_not_only_evidence(self):
-        write_reports(self.dir, {"note": self.SECRET, "token": "t0ken"}, [], [], (self.SECRET,))
+        write_reports(self.dir, {"notice": None, "clean_pass": False, "run": {"note": self.SECRET, "token": "t0ken"},
+                                 "clusters": [], "scenarios": [], "resource_registry": []}, (self.SECRET,))
         for name in ("run.json", "report.html"):
             text = (self.dir / name).read_text(encoding="utf-8")
             self.assertNotIn("pl4nted", text)
@@ -653,8 +667,10 @@ class ReportTests(TemporaryDirectoryTestCase):
         attack = "<script>alert('x')</script>"
         page = render_html({
             "notice": attack, "clean_pass": False,
-            "run": {attack: attack, "cleanup_errors": [attack],
-                    "assertions": [{"name": attack, "passed": False, "expected": attack, "observed": attack}]},
+            "run": {attack: attack, "reconciliations": [attack], "limits": {attack: attack}},
+            "clusters": [{"alias": attack}],
+            "scenarios": [{"scenario_id": attack, "cleanup_errors": [attack],
+                           "assertions": [{"name": attack, "passed": False, "expected": attack, "observed": attack}]}],
             "resource_registry": [{"resource_type": attack, "name": attack, "state": attack}],
         })
         self.assertNotIn("<script", page)

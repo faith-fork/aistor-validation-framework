@@ -25,6 +25,7 @@ ENVIRONMENT_FIELDS = {
     "classification",
     "environment_disposition",
     "high_risk_scenarios_enabled",
+    "runner_id_sha256",
     "clusters",
     "limits",
 }
@@ -86,6 +87,10 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
     _label(environment.get("profile_revision"), "environment.profile_revision")
     if "classification" in environment:
         _label(environment["classification"], "environment.classification")
+
+    runner = environment.get("runner_id_sha256")
+    if "runner_id_sha256" in environment and not (isinstance(runner, str) and re.fullmatch(r"[0-9a-f]{64}", runner)):
+        raise ProfileError("environment.runner_id_sha256 must be the output of the runner-id command")
 
     disposition = environment.get("environment_disposition", "PRESERVATION_REQUIRED")
     if disposition not in ("PRESERVATION_REQUIRED", "DISPOSABLE"):

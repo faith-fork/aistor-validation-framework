@@ -14,6 +14,8 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `errors.py` | Adapter error categories |
 | `evidence.py` | Redaction and evidence storage |
 | `reporting.py` | JSON and HTML reports |
+| `runner.py` | Permitted host and the lock for each cluster |
+| `package.py` | Evidence manifest, export and verification |
 | `atomicio.py` | The only way run files are written |
 
 ## How a mutation works
@@ -41,6 +43,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 ```sh
 python3 -m unittest discover -s tests
 python3 -m unittest tests.test_fake_execution.OwnershipTests   # one group
+python3 -m unittest tests.test_run_safety                      # cancellation, locks, evidence, secrets
 ```
 
 When you change a report field, update the schema in `schemas/`; `tests/test_schemas.py` compares the two. `FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
@@ -54,6 +57,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
-- **Terminal output does not know secret values.** `_emit` in `cli.py` recognizes shapes only; run files also remove the values given to the engine. Before Phase 1B resolves a real credential, `_emit` must receive those values too.
+- **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
+- **The host-wide lock is untested in real use.** Simulations lock beside their simulated cluster.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.
 - **Power loss is untested.** Files are fsynced, but only process death is exercised.

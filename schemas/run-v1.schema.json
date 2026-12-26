@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "run.json, version 1",
-  "description": "What the Phase 1A framework writes today: one simulated scenario on one simulated cluster.",
+  "description": "Written by the Phase 1A framework up to commit bd03e61. Superseded by version 2; kept to describe old simulated reports.",
   "type": "object",
   "additionalProperties": false,
   "required": [

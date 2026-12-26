@@ -51,19 +51,19 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 
 ### 3.1 Evidence package
 
-**Status:** requirements. The manifest, export, directory permissions and retention are not implemented; Phase 1B needs all but deletion tooling. Every file below except `manifest.json` exists today.
+**Status:** implemented against the fake: report version 2, manifest, `export`, `verify` and private permissions. There is no deletion command.
 
 | File | Content | `schema_version` |
 |---|---|---|
-| `run.json` | Results, evidence and resource registry in one document | Writes 1 ([schema](../../schemas/run-v1.schema.json)); must write 2 before the first real run ([schema](../../schemas/run-v2.schema.json)) |
+| `run.json` | Results, evidence and resource registry in one document | 2 ([schema](../../schemas/run-v2.schema.json)) |
 | `report.html` | The same data for people | Not applicable |
-| `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | Yes, currently 1 |
-| `run-state.json` | Progress, used for recovery | Missing; add before the first real run |
-| `manifest.json` | Integrity record, described below | Starts at 1 ([schema](../../schemas/manifest-v1.schema.json)) |
+| `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | 1 |
+| `run-state.json` | Progress, used for recovery | 1 |
+| `manifest.json` | Integrity record, described below | 1 ([schema](../../schemas/manifest-v1.schema.json)) |
 
-A breaking change to a file's fields raises its version. A reader refuses a version it does not know. Version 1 reports are simulations and are never converted to version 2.
+A breaking change to a file's fields raises its version. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
 
-The JSON Schemas define every field, type and allowed value. The tests check version 1 against real framework output. Version 2 and the manifest are contracts only: nothing writes them yet. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
+The JSON Schemas define every field, type and allowed value. The tests check version 2 and the manifest against real framework output. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
 
 | Field | Level | Allowed values |
 |---|---|---|
@@ -78,11 +78,11 @@ The JSON Schemas define every field, type and allowed value. The tests check ver
 - A support status or parity value other than `UNKNOWN` needs a source link and access date.
 - The schemas cannot check everything. The writer must also ensure that evidence and resource IDs exist, that IDs are unique, and that the run's cleanup outcome follows the order above.
 
-`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run writes a new manifest and records the previous manifest's digest in it.
+`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run removes the old manifest first, then writes a new one that records the old one's digest. A run directory without a manifest is unfinished: reconcile it.
 
 **Export.** Copy the package outside every tested cluster, then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
 
-**Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file is present, or a version is unknown. Evidence that fails verification cannot support a release decision.
+**Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file, link or directory is present, the manifest or `run.json` has an unknown version, or the two describe different runs. Evidence that fails verification cannot support a release decision.
 
 **Trust boundary.** These are integrity checks, not authentication: nothing is signed, so they do not prove who produced a package. The manifest alone detects damage only: anyone who can change the files can also rewrite it. Together with a separately held receipt, it detects changes made after export. Neither proves that the runner recorded the truth, nor detects changes made before export.
 

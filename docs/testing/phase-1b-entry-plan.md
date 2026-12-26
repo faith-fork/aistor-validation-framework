@@ -10,8 +10,8 @@ Phase 1B proves that the safety model holds on a real cluster. It is not a featu
 2. Phase 0B and Phase 0D are independently approved.
 3. Each cluster has its own recorded attestation, and its expected identity is matched to an authoritative source.
 4. The owner authorizes the run, naming the cluster and the credential alias.
-5. Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
-6. The [contracts marked "Phase 1B"](../design/execution-and-dependencies.md#implementation-status) and the [evidence package](../design/results-and-reporting.md#31-evidence-package) are implemented, tested against the fake and independently reviewed.
+5. *Built on `phase-1b-safety-foundations`; needs independent review.* Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
+6. *Built on the same branch; needs independent review.* The [contracts marked "Phase 1B"](../design/execution-and-dependencies.md#implementation-status) and the [evidence package](../design/results-and-reporting.md#31-evidence-package) are implemented, tested against the fake and independently reviewed.
 
 ## The bucket ownership question
 
