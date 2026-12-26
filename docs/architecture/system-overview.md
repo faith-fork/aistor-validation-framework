@@ -1,6 +1,6 @@
 # System architecture overview
 
-**Status:** Proposed logical architecture; implementation intentionally deferred.
+**Status:** Proposed logical architecture; Phase 1A fake-adapter prototype started, while real S3 and administrative adapters remain deferred.
 
 ## 1. Design goals
 

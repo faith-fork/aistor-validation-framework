@@ -4,9 +4,9 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-0d-execution-contracts` (branched from `phase-0c-builtin-iam-design` at `25b07a3add8e267e3e4f2fbb0835b87aa1cbe6df`)
+- Current workstream: `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
-- Framework execution engine: not implemented; the two local probe scripts are standalone read-only reconnaissance tools, not framework scenarios.
+- Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
 - Live cluster writes: not authorized by this handoff and remain gated by verified identity, credential scope, approved profile, and explicit task authorization.
 
 ## Product goal
@@ -43,9 +43,9 @@ This workstream makes these contracts explicit before framework implementation:
 
 ### Phase 1A — fake-adapter vertical slice
 
-Prove profile validation, identity and permission preflight, ownership registration, Put/Get/Head/Delete execution, evidence sanitization, safe cleanup/recovery, and JSON/HTML reports against a deterministic fake S3 adapter. Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. No live cluster mutations are needed for this milestone.
+The branch contains profile validation, an in-memory S3-shaped adapter, durable resource registry, Put/Get/Head/Delete execution, sanitized evidence, cleanup recovery, and JSON/HTML reports. The outcome is tagged `execution_target: FAKE_ADAPTER`; fake results do not establish AIStor support or compatibility. No live cluster mutations are part of this milestone.
 
-Acceptance requires deterministic tests for profile validation, preflight refusal, ownership-before-mutation, bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. Acceptance also requires deterministic checks for two-cluster profile validation, ownership-before-mutation, serial bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, CRUD postconditions, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
 
 ## Disposable clusters and teardown
 
@@ -66,11 +66,10 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 
 ## Immediate implementation order
 
-1. Close handoff/roadmap inconsistencies and add unit tests for both read-only probe scripts.
-2. Complete and review Phase 0D lifecycle, result, evidence, recovery, ownership, concurrency, and safety contracts.
-3. Define acceptance criteria, negative tests, and exclusions for Phase 1A.
-4. Build and test the fake-adapter vertical slice without cluster access.
-5. Only after separate approval, verify the environment profile and test credential scope before any live S3 mutation.
+1. Independently review the Phase 0D contracts and Phase 1A fake-adapter code/tests; record findings against exact commits.
+2. Keep the final Phase 0B independent approval explicitly pending until a reviewer records the decision.
+3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
+4. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions
 

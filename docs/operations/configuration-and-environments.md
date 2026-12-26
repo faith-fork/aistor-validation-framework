@@ -45,6 +45,21 @@ Do not infer feature availability solely from a configured endpoint. Preflight m
 
 `environment_disposition: DISPOSABLE` is valid only when an operator records that the environment contains no customer data or workloads requiring preservation. Record the attestor identity, UTC time, and profile revision. If the attestation is absent, stale for the profile revision, or invalid, treat the environment as `PRESERVATION_REQUIRED` and refuse high-risk scenarios.
 
+The profile contract requires these fields when `DISPOSABLE` is selected:
+
+```yaml
+environment:
+  profile_revision: qualification-profile-v2
+  environment_disposition: DISPOSABLE
+  disposable_attestation:
+    attested_by: operator-alias
+    attested_at_utc: "2026-12-26T12:00:00Z"
+    profile_revision: qualification-profile-v2
+    no_customer_data_or_preservation_workloads: true
+```
+
+The example is illustrative and is not an attestation for the current clusters.
+
 Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.
 
 Before operator-controlled final cluster destruction, export and verify the required machine-readable and human-readable reports and sanitized evidence to storage outside all target clusters. The framework never performs cluster destruction or disk sanitization.
@@ -70,6 +85,7 @@ The final field names and accepted template tokens are part of the versioned run
 ```yaml
 environment:
   name: lab-aistor-pair
+  profile_revision: lab-aistor-pair-v1
   classification: qualification
   environment_disposition: PRESERVATION_REQUIRED
   high_risk_scenarios_enabled: false

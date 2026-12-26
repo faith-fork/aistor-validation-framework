@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "test_identity_alias": "fake://tenant-writer",
+  "environment": {
+    "name": "phase-1a-local-fake-pair",
+    "profile_revision": "phase-1a-example-v1",
+    "classification": "qualification",
+    "environment_disposition": "PRESERVATION_REQUIRED",
+    "high_risk_scenarios_enabled": false,
+    "clusters": [
+      {
+        "alias": "fake-cluster-a",
+        "expected_identity": "fake-deployment-a",
+        "credentials": {
+          "tenant": "fake://tenant-writer-a"
+        }
+      },
+      {
+        "alias": "fake-cluster-b",
+        "expected_identity": "fake-deployment-b",
+        "credentials": {
+          "tenant": "fake://tenant-writer-b"
+        }
+      }
+    ],
+    "limits": {
+      "max_workers": 1,
+      "request_timeout_seconds": 10,
+      "max_object_size_bytes": 1048576
+    }
+  }
+}

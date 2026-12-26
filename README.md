@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Phase 0D execution, result, and evidence contracts; Phase 0B/0C review gates remain open
-**Implementation status:** Framework engine not started; first execution target is a fake-adapter vertical slice
+**Current milestone:** Phase 1A fake-adapter vertical slice; Phase 0B/0C/0D review gates remain open
+**Implementation status:** Initial fake-adapter path implemented; no real AIStor adapter exists
 **Target platform:** MinIO AIStor on Linux bare metal
 **Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 
-Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, but the final independent approval decision is not recorded in this repository. AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. Fake-adapter implementation can proceed after Phase 0D contract review; live cluster mutations remain separately gated.
+Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, but the final independent approval decision is not recorded in this repository. AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. The Phase 1A fake-adapter slice exercises orchestration only; live cluster mutations remain separately gated.
 
 ## Initial objectives
 
@@ -31,6 +31,24 @@ Phase 0B AWS IAM metadata normalization, mapping and classification corrections 
 6. **No implicit production impact:** fault injection and extended qualification require explicit opt-in and a separately approved target.
 7. **Reproducibility:** record product version, configuration profile, test-catalogue revision, client/SDK versions, timestamps, and evidence.
 8. **No hidden assumptions:** two-way bucket replication, site replication, and application failover are separate capabilities and test tracks.
+
+## Run the fake-adapter slice
+
+This command validates the example two-cluster profile, then runs one PutObject → GetObject → HeadObject → DeleteObject scenario against an in-memory fake adapter. It does not contact AIStor or prove product compatibility.
+
+```sh
+python3 -m aistor_validation run \
+  --profile examples/fake-environment.json \
+  --output-dir .local/runs
+```
+
+The run writes `run.json`, `report.html`, `registry.json`, `evidence.json`, and `run-state.json` under `.local/runs/<run-id>/`. The profile contains fake credential references only. The sample targets are fake deployment identities and must not be replaced with live cluster endpoints for this milestone.
+
+Run all repository tests with:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
 
 ## Documentation map
 

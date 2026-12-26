@@ -66,7 +66,11 @@ Phase 1A is a fake-adapter vertical slice, not a live-cluster test. It must vali
 
 Required negative tests include wrong identity, insufficient permissions, request/network failure, runner interruption, interrupted cleanup, deletion of an unregistered resource, secret-bearing evidence, and a passing scenario with failed cleanup. The last case must preserve `observed_test_outcome: PASS` and `cleanup_outcome: FAILED` independently.
 
-Phase 1A acceptance requires deterministic fake-adapter tests proving profile validation, preflight refusal, ownership-before-mutation, bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, and independent scenario/cleanup reporting. It excludes live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+Phase 1A acceptance requires deterministic fake-adapter tests proving two-cluster profile validation, identity/permission preflight refusal, ownership-before-mutation, bounded serial execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, Put/Get/Head/Delete postconditions, and independent scenario/cleanup reporting. It excludes live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+
+## Phase 1A progress
+
+The `phase-1a-fake-adapter-vertical-slice` branch contains a first standard-library implementation: JSON profile validation, an in-memory S3-shaped adapter, durable run-scoped ownership registry, crash-state reconciliation for cleanup, evidence redaction, and JSON/HTML reporting. Its result is tagged `execution_target: FAKE_ADAPTER` and `documented_support_status: UNKNOWN`; a fake pass is not AIStor compatibility evidence. The branch exit gate remains independent review of the implementation and its negative tests.
 
 ## Current environment evidence
 

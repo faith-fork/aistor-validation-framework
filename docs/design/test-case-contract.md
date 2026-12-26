@@ -90,4 +90,4 @@ cleanup:
   - delete_registered_object_versions
 ```
 
-The example is a schema illustration, not executable configuration. Final field names and validation rules are to be decided before implementation.
+The scenario example remains illustrative, not executable configuration. Its declarative test-case schema and validation rules remain open and are separate from the initial JSON environment-profile validator used by the Phase 1A fake adapter.

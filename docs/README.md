@@ -1,6 +1,6 @@
 # Documentation index
 
-This directory is the project’s design authority during the documentation-first milestone.
+This directory is the project’s design and handoff authority. Runtime implementation is tracked separately under `aistor_validation/` and remains subject to the phase review gates.
 
 ## Product and scope
 - [Product requirements](product/requirements.md)
@@ -10,6 +10,12 @@ This directory is the project’s design authority during the documentation-firs
 - [System overview](architecture/system-overview.md)
 - [Components and boundaries](architecture/components-and-boundaries.md)
 - [Security and safety model](architecture/security-and-safety.md)
+
+## Architecture decisions
+- [ADR-0001 Documentation-first development](decisions/ADR-0001-documentation-first.md)
+- [ADR-0002 Separate S3 and admin planes](decisions/ADR-0002-separate-s3-and-admin-planes.md)
+- [ADR-0003 Safe resource ownership](decisions/ADR-0003-safe-resource-ownership.md)
+- [ADR-0004 Separate support and outcome status](decisions/ADR-0004-capability-status-model.md)
 
 ## Design specifications
 - [Capability catalogue](design/capability-catalogue.md)
@@ -43,6 +49,10 @@ This directory is the project’s design authority during the documentation-firs
 - [Hostile independent review brief for built-in IAM foundation](reviews/phase-0c-builtin-iam-hostile-review.md)
 
 ## Tooling
+- [Fake-adapter CLI](../aistor_validation/cli.py)
+- [Fake-adapter execution engine](../aistor_validation/engine.py)
+- [Fake two-cluster environment profile](../examples/fake-environment.json)
+- [Fake-adapter execution tests](../tests/test_fake_execution.py)
 - [IAM inventory generator](../tools/generate_iam_inventory.py)
 - [IAM inventory generation tests](../tests/test_iam_inventory_generation.py)
 - [Read-only probe tests](../tests/test_readonly_probes.py)

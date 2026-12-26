@@ -6,6 +6,14 @@
 
 This catalogue turns the operation and feature inventories into behavioral tests. It is intentionally scenario-oriented: one scenario may call multiple S3 operations, and one API operation may be exercised by many scenarios.
 
+## Framework-only fake-adapter scenario
+
+| Scenario ID | Scenario | Operations / behavior | Profile | Risk |
+|---|---|---|---|---|
+| S3-OBJ-CRUD-FAKE-001 | Framework object CRUD vertical slice | In-memory fake PutObject → GetObject → HeadObject → DeleteObject, registered bucket cleanup and evidence/report validation | developer | low |
+
+This scenario validates framework orchestration only. Its result is tagged `execution_target: FAKE_ADAPTER`, has `documented_support_status: UNKNOWN`, and is excluded from AIStor compatibility and API coverage counts.
+
 ## 1. Scenario conventions
 
 - IDs are permanent identifiers. Do not reuse an ID for materially different semantics.
@@ -128,14 +136,15 @@ Every scenario execution must persist:
 
 ## 9. Initial implementation order
 
-1. S3-BKT-001, S3-OBJ-001 through 003, S3-OBJ-006.
-2. S3-MPU-001 and 002.
-3. IAM-TEN-002 and 003 using pre-provisioned tenant identities.
-4. S3-VSN-001 through 003.
-5. Conditional headers, tagging, checksums and presigned requests.
-6. Object Lock and lifecycle.
-7. Cross-cluster replication.
-8. IAM provisioning, STS and extended qualification.
+1. Phase 1A framework-only `S3-OBJ-CRUD-FAKE-001`; it is not counted as AIStor API coverage.
+2. S3-BKT-001, S3-OBJ-001 through 003, S3-OBJ-006 through a separately reviewed real S3 adapter.
+3. S3-MPU-001 and 002.
+4. IAM-TEN-002 and 003 using pre-provisioned tenant identities.
+5. S3-VSN-001 through 003.
+6. Conditional headers, tagging, checksums and presigned requests.
+7. Object Lock and lifecycle.
+8. Cross-cluster replication.
+9. IAM provisioning, STS and extended qualification.
 
 ## 10. Open items before Phase 0C exit
 
