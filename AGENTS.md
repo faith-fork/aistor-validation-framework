@@ -6,7 +6,7 @@ These rules apply to every coding agent and contributor. Keep them short; detail
 
 A framework that tests MinIO AIStor's S3 API and platform features on two lab clusters, compares the behavior with AWS documentation, and is rerun for each AIStor release before production is upgraded. Direction: `docs/testing/qualification-plan.md`. Current state: `docs/handoff/engineering-handoff.md`.
 
-**Today it only runs against a simulated cluster or a local test server.** No result is evidence about AIStor.
+**So far it has only run against a simulated cluster or a local test server.** No result is evidence about AIStor. Only the probe `S3-BKT-PROBE-001` may run on a real cluster, and only when the owner asks for it.
 
 ## Commands
 

@@ -91,6 +91,22 @@ The final field names and accepted template tokens are part of the versioned run
 
 ## 6. Example environment profile (illustrative, non-secret)
 
-See [`examples/fake-environment.json`](../../examples/fake-environment.json), which the validator accepts. A profile for real clusters will also need an endpoint and certificate bundle for each cluster. The validator refuses those fields until that code is written and reviewed.
+See [`examples/fake-environment.json`](../../examples/fake-environment.json), which the validator accepts.
+
+### Profile for a real cluster
+
+Start from the example, keep it outside the repository, and change these fields:
+
+| Field | Value |
+|---|---|
+| `clusters` | Exactly one cluster, for Phase 1B |
+| `clusters[0].endpoint` | `https://` and a host, with an optional port. Nothing else |
+| `clusters[0].ca_bundle` | Only if the certificate is not publicly trusted: absolute path of a PEM file |
+| `clusters[0].expected_identity` | The deployment ID, confirmed by the owner |
+| `clusters[0].credentials` | Only `"tenant": "secretref://NAME"`. This is the private file `/root/.config/aistor-validation/NAME.json` |
+| `runner_id_sha256` | Output of `runner-id` on this host |
+| `environment_disposition` | `DISPOSABLE`, with the cluster's attestation. Add the attestation last: `profile-digest` prints the digest it needs |
+
+The credential file must contain only `access_key` and `secret_key`. The file and its directory must be private to the runner account.
 
 To qualify a disposable profile, an operator must explicitly change the disposition and provide a profile-bound attestation. Do not put real customer or personal data in the attestation; an operator identity and timestamp are sufficient for audit linkage.

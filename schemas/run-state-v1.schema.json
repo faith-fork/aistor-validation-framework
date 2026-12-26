@@ -38,7 +38,9 @@
     "previous_manifest_sha256",
     "scenario_started_at_utc",
     "content_sha256",
-    "evidence_status"
+    "evidence_status",
+    "aistor_version",
+    "server_count"
   ],
   "properties": {
     "run_id": {
@@ -64,7 +66,8 @@
     "execution_target": {
       "enum": [
         "FAKE_ADAPTER",
-        "LOCAL_STAND_IN"
+        "LOCAL_STAND_IN",
+        "AISTOR"
       ]
     },
     "environment_name": {
@@ -94,11 +97,16 @@
       "minLength": 1
     },
     "observed_cluster_identity": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "minLength": 1
     },
     "cluster_identity_preflight": {
       "enum": [
+        "NOT_RUN",
+        "PASSED",
         "PASSED_FAKE_SIMULATION",
         "FAILED"
       ]
@@ -215,6 +223,20 @@
         "COMPLETE",
         "INCOMPLETE"
       ]
+    },
+    "aistor_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "server_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
     }
   },
   "allOf": [

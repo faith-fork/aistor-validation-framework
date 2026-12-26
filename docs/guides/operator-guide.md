@@ -1,6 +1,6 @@
 # Operator guide
 
-This version runs **one scenario against a simulated cluster**. It cannot contact AIStor. Requires Linux, Python 3.11 or later and `boto3`. Set up once:
+By default this runs **against a simulated cluster** and cannot contact AIStor. One small probe can run [against a real lab cluster](#run-the-probe-on-a-real-cluster). Requires Linux, Python 3.11 or later and `boto3`. Set up once:
 
 ```sh
 python3.11 -m venv .venv && .venv/bin/python -m pip install boto3==1.45.8   # once
@@ -113,3 +113,25 @@ If the outcome is `UNKNOWN`:
 3. Add a `disposable_attestation` to **each** cluster, naming that cluster's identity, with the digest as `profile_content_sha256`. Fields are listed in the [configuration contract](../operations/configuration-and-environments.md).
 
 Any later profile change invalidates both attestations. An attestation never enables high-risk tests by itself.
+
+## Run the probe on a real cluster
+
+Only `S3-BKT-PROBE-001` is allowed. It creates two empty `avf-` buckets, checks how AIStor stores their ownership tag, and deletes them. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
+
+1. Create the [limited credential](../operations/runner-credential.md).
+2. Write a profile **outside the repository**, as described in [profiles for a real cluster](../operations/configuration-and-environments.md#profile-for-a-real-cluster).
+3. Check the target. This only reads:
+
+   ```sh
+   .venv/bin/python -m aistor_validation check-target --profile <profile> --real-cluster <alias>
+   ```
+
+   Continue only if it exits with 0 and `identity_matches` is `true`.
+4. Run the probe:
+
+   ```sh
+   .venv/bin/python -m aistor_validation run --scenario S3-BKT-PROBE-001 \
+     --profile <profile> --real-cluster <alias> --output-dir .local/runs --run-id <run-id>
+   ```
+
+`--real-cluster` must repeat the alias in the profile, so a real run cannot start by accident. `reconcile` needs it too. If AIStor ignores the tag, the probe fails and leaves one empty bucket, because the framework never deletes without proof. The report names it; delete it by hand.

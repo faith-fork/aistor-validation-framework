@@ -1,4 +1,4 @@
-"""Real S3 adapter built on boto3. The engine accepts it only against a stand-in on this machine.
+"""Real S3 adapter built on boto3. The engine decides whether a real cluster may be used.
 
 boto3 is configured to send each request once, to one endpoint, with only the credentials given
 here. Retries, redirects, proxies, ~/.aws files and AWS_* variables could each hide what was sent.
@@ -6,22 +6,28 @@ here. Retries, redirects, proxies, ~/.aws files and AWS_* variables could each h
 
 from __future__ import annotations
 
-import ipaddress
+import json
 import os
 import re
 import time
-from dataclasses import dataclass, field
-from typing import Any
-from urllib.parse import urlsplit
+import uuid
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import boto3
 import botocore.session
-from botocore.loaders import Loader
 from botocore import exceptions as sdk
+from botocore.auth import S3SigV4Auth
+from botocore.awsrequest import AWSRequest
 from botocore.config import Config
 from botocore.configprovider import BOTOCORE_DEFAUT_SESSION_VARIABLES
+from botocore.credentials import Credentials as SigningCredentials
+from botocore.httpsession import URLLib3Session
+from botocore.loaders import Loader
 from urllib3.exceptions import HTTPError
 
+from .config import LABEL_PATTERN, is_local_http
+from .credentials import Credentials
 from .errors import (
     AdapterError,
     BucketNotEmpty,
@@ -38,6 +44,8 @@ from .errors import (
 OWNED_PREFIX = "avf-"
 MARKER_TAG = "avf-ownership-marker"
 STAND_IN_HEADER = "x-avf-test-stand-in"
+SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"
+MAX_SERVER_INFO_BYTES = 8 * 1024 * 1024
 AUTHORIZATION_CODES = {
     "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
 }
@@ -65,24 +73,17 @@ class UnexpectedAnswer(AdapterError):
     category = "connectivity"
 
 
-@dataclass(frozen=True)
-class Credentials:
-    access_key: str = field(repr=False)
-    secret_key: str = field(repr=False)
-    session_token: str | None = field(default=None, repr=False)
+class CredentialNotLimited(AdapterError):
+    """The credential reaches beyond the framework's own names, so it is not the dedicated one."""
 
-    def secret_values(self) -> tuple[str, ...]:
-        """Everything that must be redacted from files and terminal output.
-
-        The access key is a user name chosen by the operator. Treating it as a secret would redact
-        ordinary text that contains it, such as resource names. Signed headers are redacted anyway.
-        """
-        return tuple(filter(None, (self.secret_key, self.session_token)))
+    code = "CredentialNotLimited"
+    category = "authorization"
 
 
 class S3Adapter:
     REQUIRED_PERMISSIONS = frozenset(
         {
+            "admin:ServerInfo",
             "s3:CreateBucket",
             "s3:DeleteBucket",
             "s3:DeleteObject",
@@ -99,21 +100,24 @@ class S3Adapter:
         *,
         endpoint: str,
         credentials: Credentials,
-        cluster_identity: str,
         request_timeout_seconds: float,
         max_object_size_bytes: int,
         region: str = "us-east-1",
         ca_bundle: str | None = None,
     ):
-        """``cluster_identity`` must come from a check of the cluster, never from the profile."""
         # Only a test server may use plain http, and only on this machine.
-        self.execution_target = "LOCAL_STAND_IN" if _is_local_http(endpoint) else "AISTOR"
+        self.execution_target = "LOCAL_STAND_IN" if is_local_http(endpoint) else "AISTOR"
         for name in REFUSED_VARIABLES:
             if os.environ.get(name):
                 raise ValueError(f"unset the environment variable {name} first")
+        if ca_bundle:
+            open(ca_bundle, "rb").close()  # otherwise a missing file looks like a failed connection
         self.last_answer: dict[str, Any] = {}
         self.secret_values = credentials.secret_values
-        self.cluster_identity = cluster_identity
+        # Known only after check_target has asked the cluster itself.
+        self.cluster_identity: str | None = None
+        self.aistor_version: str | None = None
+        self.server_count: int | None = None
         self.request_timeout_seconds = request_timeout_seconds
         self.max_object_size_bytes = max_object_size_bytes
         core = botocore.session.Session(
@@ -148,6 +152,13 @@ class S3Adapter:
                 response_checksum_validation="when_required",
             ),
         )
+        self._info_url = endpoint.rstrip("/") + SERVER_INFO_PATH
+        self._signer = S3SigV4Auth(
+            SigningCredentials(credentials.access_key, credentials.secret_key, credentials.session_token), "s3", region
+        )
+        self._http = URLLib3Session(
+            verify=ca_bundle or True, proxies={}, timeout=(request_timeout_seconds, request_timeout_seconds)
+        )
         events = self._client.meta.events
         events.register_first("needs-retry.s3", _never_retry)
         events.register_first("before-call.s3", _never_redirect)
@@ -156,37 +167,76 @@ class S3Adapter:
         """S3 cannot list its own permissions; None means unknown."""
 
     def check_target(self) -> None:
-        """Run before anything is changed, by both run and reconcile.
+        """Read-only. Run before anything is changed, by both run and reconcile.
 
-        A local port may be a tunnel to a real cluster, so a stand-in must identify itself.
+        Asks the cluster for its deployment ID, and proves that the credential is limited to the
+        framework's names. The caller compares the ID with the profile.
         """
-        if self.execution_target != "LOCAL_STAND_IN":
-            return
-        answers: list[Any] = []
-
-        def remember(http_response: Any, **_: Any) -> None:
-            answers.append(http_response.headers.get(STAND_IN_HEADER))
-
-        self._client.meta.events.register("after-call.s3.HeadBucket", remember, unique_id="stand-in")
-        try:
-            self._send("head_bucket", Bucket=f"{OWNED_PREFIX}stand-in-check")
-        except ResourceNotFound:
-            pass
-        finally:
-            self._client.meta.events.unregister("after-call.s3.HeadBucket", unique_id="stand-in")
-        if answers != ["yes"]:
+        self.cluster_identity = self.aistor_version = self.server_count = None
+        headers, info = self._server_info()
+        # A local port may be a tunnel to a real cluster, so a stand-in must identify itself.
+        if self.execution_target == "LOCAL_STAND_IN" and headers.get(STAND_IN_HEADER) != "yes":
             raise UnexpectedAnswer("the local server is not the test stand-in")
+        identity = info.get("deploymentID")
+        if not isinstance(identity, str) or not LABEL_PATTERN.fullmatch(identity):
+            raise UnexpectedAnswer("the cluster did not report a deployment ID")
+        try:
+            self._send("head_bucket", Bucket=f"scope-check-{uuid.uuid4().hex}")
+        except PermissionDenied:
+            pass
+        except ResourceNotFound:
+            raise CredentialNotLimited("the credential can look outside the framework's names") from None
+        else:
+            raise CredentialNotLimited("the credential can look outside the framework's names")
+        servers = info.get("servers")
+        if isinstance(servers, list) and servers:
+            versions = {server.get("version") if isinstance(server, dict) else None for server in servers}
+            version = versions.pop() if len(versions) == 1 else "MIXED"
+            if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:_-]{0,63}", version):
+                self.aistor_version = version
+            self.server_count = len(servers)
+        self.cluster_identity = identity
+
+    def _server_info(self) -> tuple[Any, dict[str, Any]]:
+        """The one admin request, sent like the S3 ones: once, with no redirect or proxy."""
+        self.last_answer = {}
+        with _transport_errors():
+            request = AWSRequest("GET", self._info_url, headers={"User-Agent": "aistor-validation"}, stream_output=True)
+            self._signer.add_auth(request)
+            response = self._http.send(request.prepare())
+        body = self._read_body(response.raw, MAX_SERVER_INFO_BYTES)
+        if response.status_code in (401, 403):
+            raise PermissionDenied("the service refused the credential or permission")
+        if response.status_code in BUSY_STATUSES:
+            raise ServiceBusy("the service is busy")
+        try:
+            info = json.loads(body)
+        except (ValueError, RecursionError):
+            info = None
+        if response.status_code != 200 or not isinstance(info, dict):
+            raise UnexpectedAnswer("the server information could not be understood")
+        return response.headers, info
 
     # -- operations --------------------------------------------------------------
 
-    def create_bucket(self, name: str, ownership_marker: str) -> None:
-        """Send the marker with the create. Whether AIStor stores it must be read back."""
+    def create_bucket(self, name: str, ownership_marker: str, *, lose_reply: bool = False) -> None:
+        """Send the marker with the create. Whether AIStor stores it must be read back.
+
+        ``lose_reply`` really sends the request, then hides the answer, as a dropped connection would.
+        """
         _owned(name)
-        self._send(
-            "create_bucket",
-            Bucket=name,
-            CreateBucketConfiguration={"Tags": [{"Key": MARKER_TAG, "Value": ownership_marker}]},
-        )
+        try:
+            self._send(
+                "create_bucket",
+                Bucket=name,
+                CreateBucketConfiguration={"Tags": [{"Key": MARKER_TAG, "Value": ownership_marker}]},
+            )
+        except AdapterError:
+            if not lose_reply:
+                raise
+        if lose_reply:
+            self.last_answer = {}
+            raise ResponseLost("the answer was discarded on purpose")
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         _owned(bucket, key)
@@ -198,23 +248,26 @@ class S3Adapter:
 
     def get_object(self, bucket: str, key: str) -> bytes:
         answer = self._send("get_object", Bucket=bucket, Key=key)
+        body = self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes)
+        if len(body) != answer.get("ContentLength", len(body)):
+            raise ResponseLost("object body was not received completely")
+        return body
+
+    def _read_body(self, stream: Any, limit: int) -> bytes:
         # boto3's own read() waits for a full chunk, so a slow trickle would outlast the deadline.
-        stream = answer["Body"]._raw_stream
         deadline = time.monotonic() + self.request_timeout_seconds
         body = b""
         try:
             while chunk := stream.read1(65536):
                 body += chunk
-                if len(body) > self.max_object_size_bytes:
-                    raise UnexpectedAnswer("object is larger than the configured limit")
+                if len(body) > limit:
+                    raise UnexpectedAnswer("the answer is larger than the configured limit")
                 if time.monotonic() > deadline:
-                    raise RequestTimeout("object body took too long")
+                    raise RequestTimeout("the answer took too long")
         except HTTPError:
-            raise ResponseLost("object body was not received completely") from None
+            raise ResponseLost("the answer was not received completely") from None
         finally:
             stream.close()
-        if len(body) != answer.get("ContentLength", len(body)):
-            raise ResponseLost("object body was not received completely")
         return body
 
     def head_object(self, bucket: str, key: str) -> dict[str, Any]:
@@ -277,23 +330,12 @@ class S3Adapter:
     def _send(self, operation: str, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
         self.last_answer = {}
-        try:
-            answer = getattr(self._client, operation)(**parameters)
-        except sdk.ClientError as exc:
-            self._remember(exc.response.get("ResponseMetadata", {}))
-            raise _service_error(operation, exc.response) from None
-        except (sdk.ConnectTimeoutError, sdk.EndpointConnectionError):
-            raise RequestNotSent("no connection was made") from None
-        except sdk.ReadTimeoutError:
-            raise RequestTimeout("no complete answer within the limit") from None
-        except sdk.ParamValidationError:
-            raise _rejected_locally() from None
-        except (sdk.HTTPClientError, sdk.ConnectionError):  # includes TLS failures and closed connections
-            raise ResponseLost("the connection failed; the request may have been applied") from None
-        except HTTPError:  # boto3 does not translate a failure while reading an error body
-            raise ResponseLost("the answer was not received completely") from None
-        except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
-            raise UnexpectedAnswer("the answer could not be understood") from None
+        with _transport_errors():
+            try:
+                answer = getattr(self._client, operation)(**parameters)
+            except sdk.ClientError as exc:
+                self._remember(exc.response.get("ResponseMetadata", {}))
+                raise _service_error(operation, exc.response) from None
         metadata = answer["ResponseMetadata"]
         self._remember(metadata)
         if not _from_s3(metadata) or metadata["HTTPStatusCode"] != SUCCESS_STATUS.get(operation, 200):
@@ -306,6 +348,27 @@ class S3Adapter:
         self.last_answer = {"http_status": metadata["HTTPStatusCode"]} if metadata.get("HTTPStatusCode") else {}
         if re.fullmatch(r"[A-Za-z0-9._:+/=-]{1,128}", request_id):
             self.last_answer["request_id"] = request_id
+
+
+@contextmanager
+def _transport_errors() -> Iterator[None]:
+    """Translate every way a request can fail without a usable answer. The SDK's text is dropped."""
+    try:
+        yield
+    except AdapterError:
+        raise
+    except (sdk.ConnectTimeoutError, sdk.EndpointConnectionError):
+        raise RequestNotSent("no connection was made") from None
+    except sdk.ReadTimeoutError:
+        raise RequestTimeout("no complete answer within the limit") from None
+    except sdk.ParamValidationError:
+        raise _rejected_locally() from None
+    except (sdk.HTTPClientError, sdk.ConnectionError):  # includes TLS failures and closed connections
+        raise ResponseLost("the connection failed; the request may have been applied") from None
+    except HTTPError:  # boto3 does not translate a failure while reading an error body
+        raise ResponseLost("the answer was not received completely") from None
+    except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
+        raise UnexpectedAnswer("the answer could not be understood") from None
 
 
 def _from_s3(metadata: dict[str, Any]) -> bool:
@@ -352,20 +415,6 @@ def _owned(bucket: str, key: str | None = None) -> None:
     """Last line of defence: refuse to change anything outside the framework's names."""
     if not bucket.startswith(OWNED_PREFIX) or (key is not None and not key.startswith(OWNED_PREFIX)):
         raise _rejected_locally()
-
-
-def _is_local_http(endpoint: str) -> bool:
-    """Refuse unsafe endpoints; say whether this one can only be a test server."""
-    parts = urlsplit(endpoint)
-    try:
-        loopback = ipaddress.ip_address(parts.hostname or "").is_loopback
-    except ValueError:
-        loopback = False
-    if parts.scheme != "https" and not (parts.scheme == "http" and loopback):
-        raise ValueError("the endpoint must use https")
-    if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
-        raise ValueError("the endpoint must be only a scheme, host and optional port")
-    return parts.scheme == "http"
 
 
 def _never_retry(**_: Any) -> bool:

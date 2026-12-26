@@ -63,6 +63,7 @@ class FakeS3Adapter:
         faults: FakeFaults | None = None,
     ):
         self.cluster_identity = cluster_identity
+        self.aistor_version = self.server_count = None
         self.permissions = frozenset(permissions if permissions is not None else self.REQUIRED_PERMISSIONS)
         self.faults = faults or FakeFaults()
         self.request_timeout_seconds: float | None = None
@@ -76,11 +77,13 @@ class FakeS3Adapter:
     def missing_permissions(self) -> set[str]:
         return set(self.REQUIRED_PERMISSIONS - self.permissions)
 
-    def create_bucket(self, name: str, ownership_marker: str | None = None) -> None:
+    def create_bucket(self, name: str, ownership_marker: str | None = None, *, lose_reply: bool = False) -> None:
         with self._request("CreateBucket", "s3:CreateBucket"):
             if name in self.buckets:
                 raise ResourceAlreadyExists("bucket already exists")
             self.buckets[name] = ownership_marker
+        if lose_reply:
+            raise ResponseLost("the answer was discarded on purpose")
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         with self._request("PutObject", "s3:PutObject"):

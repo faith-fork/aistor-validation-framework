@@ -1,4 +1,4 @@
-"""Command-line entry point for the fake-adapter vertical slice.
+"""Command-line entry point. A profile without an endpoint runs against a simulated cluster.
 
 Exit codes: 0 clean result, 1 completed but not clean, 2 refused input or conflict,
 3 framework error, 130 cancelled or interrupted.
@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Iterator, NoReturn, Sequence
 
 from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
-from .engine import DEFAULT_SETTLE_SECONDS, InvalidRunId, RunConflict, RunEngine, validate_run_id
+from .credentials import CredentialError, Credentials, load_credentials
+from .engine import DEFAULT_SETTLE_SECONDS, REQUIRED_ASSERTIONS, SCENARIO_ID, InvalidRunId, RunConflict, RunEngine, validate_run_id
 from .errors import AdapterError
 from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
@@ -41,9 +42,10 @@ def _non_negative(value: str) -> float:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = _SafeArgumentParser(description="Run the AIStor framework's fake-adapter vertical slice")
+    parser = _SafeArgumentParser(description="Run the AIStor validation framework")
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="run S3-OBJ-CRUD-FAKE-001 against a simulated cluster")
+    run = commands.add_parser("run", help="run one scenario against the profile's first cluster")
+    check = commands.add_parser("check-target", help="read-only: confirm the cluster's identity and the credential's limits")
     reconcile = commands.add_parser("reconcile", help="finish cleanup for an interrupted or uncleaned run")
     digest = commands.add_parser("profile-digest", help="print the content digest an attestation must contain")
     commands.add_parser("runner-id", help="print this host's value for environment.runner_id_sha256")
@@ -54,10 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run-id", required=True, help="run ID to export")
     export.add_argument("--destination", type=Path, required=True, help="directory outside every tested cluster")
     export.add_argument("--exported-by", required=True, help="operator label for the receipt")
-    for command in (run, reconcile, digest, export):
+    for command in (run, reconcile, digest, export, check):
         command.add_argument("--profile", type=Path, required=True, help="non-secret JSON environment profile")
     for command in (run, reconcile, export):
         command.add_argument("--output-dir", type=Path, required=True, help="local directory for run evidence")
+    for command in (run, reconcile, check):
+        command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
+    run.add_argument("--scenario", choices=sorted(REQUIRED_ASSERTIONS), default=SCENARIO_ID)
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(
         "--simulated-identity",
@@ -86,12 +91,48 @@ class _Output:
         print(sanitize(text, self.known_secrets), file=sys.stderr)
 
 
-def _resolve_known_secrets(profile: dict[str, Any]) -> tuple[str, ...]:
-    """Every credential value this run can use. Simulated references have none.
+def _resolve_credentials(profile: dict[str, Any]) -> Credentials | None:
+    """The credential of the first cluster, or None for a simulated one, which has none."""
+    cluster = profile["environment"]["clusters"][0]
+    return load_credentials(cluster["credentials"]["tenant"]) if "endpoint" in cluster else None
 
-    A real adapter must resolve its credentials here, so output is protected before they are used.
-    """
-    return ()
+
+def _resolve_known_secrets(credentials: Credentials | None) -> tuple[str, ...]:
+    """Every value that output must hide."""
+    return credentials.secret_values() if credentials else ()
+
+
+def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Credentials | None) -> Any:
+    """Build the adapter. Sends nothing."""
+    cluster, limits = profile["environment"]["clusters"][0], profile["environment"]["limits"]
+    simulated_identity = getattr(args, "simulated_identity", None)
+    if credentials is None:
+        if args.command == "check-target":
+            raise RunConflict("this profile describes a simulated cluster; there is nothing to check")
+        try:
+            return PersistentFakeS3Adapter(
+                args.output_dir / f"fake-cluster.{cluster['alias']}.json",
+                cluster_identity=simulated_identity or cluster["expected_identity"],
+                must_exist=args.command != "run",
+            )
+        except AdapterError as exc:
+            raise RunConflict(str(exc)) from exc
+    if simulated_identity is not None:
+        raise RunConflict("--simulated-identity is only for a simulated cluster")
+    from .s3_adapter import S3Adapter  # so that a simulation does not need boto3
+
+    try:
+        return S3Adapter(
+            endpoint=cluster["endpoint"],
+            credentials=credentials,
+            ca_bundle=cluster.get("ca_bundle"),
+            request_timeout_seconds=limits["request_timeout_seconds"],
+            max_object_size_bytes=limits["max_object_size_bytes"],
+        )
+    except OSError as exc:
+        raise RunConflict("the certificate bundle cannot be read") from exc
+    except ValueError as exc:
+        raise RunConflict(str(exc)) from exc
 
 
 @contextmanager
@@ -124,7 +165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ProfileError as exc:
         output.emit({"error": "invalid_environment_profile", "reason": str(exc)})
         return 2
-    except (InvalidRunId, RunConflict, RunnerRefused) as exc:
+    except (CredentialError, InvalidRunId, RunConflict, RunnerRefused) as exc:
         output.emit({"error": "run_refused", "reason": str(exc)})
         return 2
     except PackageError as exc:
@@ -155,38 +196,38 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         return 0
 
     # Check identifiers before anything is created on disk.
-    if args.run_id is not None:
+    if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id)
-    labels = {"simulated identity": getattr(args, "simulated_identity", None), "exporter": getattr(args, "exported_by", None)}
+    labels = {"simulated identity": getattr(args, "simulated_identity", None), "exporter": getattr(args, "exported_by", None),
+              "real cluster": getattr(args, "real_cluster", None)}
     profile, profile_sha256 = load_profile(args.profile)
-    output.known_secrets = _resolve_known_secrets(profile)
-    if args.run_id is not None:
+    credentials = _resolve_credentials(profile)
+    output.known_secrets = _resolve_known_secrets(credentials)  # before anything else is printed
+    if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id, output.known_secrets)
     for name, label in labels.items():
         if label is not None and (
             not LABEL_PATTERN.fullmatch(label) or sanitize(label, output.known_secrets) != label
         ):
             raise RunConflict(f"{name} must be a plain label, not credential material")
-    target = profile["environment"]["clusters"][0]
-    if args.run_id is None:
+    adapter = _connect(args, profile, credentials)
+    if args.command == "run" and args.run_id is None:
         args.run_id = uuid.uuid4().hex
         output.note(f"run_id: {args.run_id}")
-    try:
-        adapter = PersistentFakeS3Adapter(
-            args.output_dir / f"fake-cluster.{target['alias']}.json",
-            cluster_identity=getattr(args, "simulated_identity", None) or target["expected_identity"],
-            must_exist=args.command != "run",
-        )
-    except AdapterError as exc:
-        raise RunConflict(str(exc)) from exc
     engine = RunEngine(
         profile=profile,
         profile_sha256=profile_sha256,
         adapter=adapter,
-        output_root=args.output_dir,
-        run_id=args.run_id,
+        output_root=getattr(args, "output_dir", None) or ".",
+        run_id=getattr(args, "run_id", None),
         known_secrets=output.known_secrets,
+        scenario_id=getattr(args, "scenario", SCENARIO_ID),
+        real_cluster=getattr(args, "real_cluster", None),
     )
+    if args.command == "check-target":
+        facts = engine.check_target()
+        output.emit(facts)
+        return 0 if facts["identity_matches"] else 1
     if args.command == "export":
         package, digest = engine.export(args.destination)
         output.emit(

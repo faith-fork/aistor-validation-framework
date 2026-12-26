@@ -48,7 +48,7 @@ class AdapterTestCase(unittest.TestCase):
 
     def build(self, **changes):
         options = {
-            "endpoint": self.stub.url, "credentials": CREDENTIALS, "cluster_identity": "stub",
+            "endpoint": self.stub.url, "credentials": CREDENTIALS,
             "request_timeout_seconds": 0.5, "max_object_size_bytes": 1024, **changes,
         }
         return S3Adapter(**options)

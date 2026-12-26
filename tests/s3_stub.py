@@ -1,6 +1,8 @@
-"""Small S3 stand-in on 127.0.0.1. It imitates only what the tests need and proves nothing about AIStor."""
+"""Small S3 stand-in on 127.0.0.1, with http or https. It imitates only what the tests need and proves nothing about AIStor."""
 
+import json
 import re
+import ssl
 import threading
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +12,10 @@ from urllib.parse import unquote, urlsplit
 class Stub:
     """``answers[operation]`` replaces the normal answer: (status, code, headers) or a function(handler)."""
 
-    def __init__(self):
+    def __init__(self, certificate=None):
+        self.deployment_id = "fake-deployment-a"
+        self.versions = ["test-version"]
+        self.info_headers = {}
         self.buckets = {}
         self.objects = {}
         self.requests = []
@@ -38,7 +43,11 @@ class Stub:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        if certificate:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*certificate)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        self.url = f"{'https' if certificate else 'http'}://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def close(self):
@@ -56,6 +65,10 @@ class Stub:
         operation = {"PUT": "Put" if key else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
             handler.command
         ] + kind + ("Tagging" if "tagging" in url.query else "")
+        if url.path == "/minio/admin/v4/info":
+            operation = "ServerInfo"
+        elif operation == "HeadBucket" and not bucket.startswith("avf-"):
+            operation = "ScopeCheck"
         self.requests.append((operation, dict(handler.headers)))
         answer = self.answers.get(operation)
         if callable(answer):
@@ -65,6 +78,13 @@ class Stub:
             status, code, headers = answer
             return send(handler, status, error(code), headers)
         getattr(self, operation)(handler, bucket, key, body)
+
+    def ServerInfo(self, handler, bucket, key, body):
+        info = {"mode": "online", "deploymentID": self.deployment_id, "servers": [{"version": v} for v in self.versions]}
+        send(handler, 200, json.dumps(info).encode(), self.info_headers)
+
+    def ScopeCheck(self, handler, bucket, key, body):
+        send(handler, 403)
 
     def CreateBucket(self, handler, bucket, key, body):
         if bucket in self.buckets and not self.repeat_create_succeeds:

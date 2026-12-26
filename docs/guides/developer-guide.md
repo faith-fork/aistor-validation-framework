@@ -10,6 +10,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `config.py` | Profile validation and attestation digest |
 | `engine.py` | Run lifecycle, scenario, cleanup, recovery |
 | `registry.py` | Ownership records and their integrity |
+| `credentials.py` | Reads the test credential from its private file |
 | `fake_s3.py` | Simulated cluster, fault injection, on-disk variant |
 | `errors.py` | Adapter error categories |
 | `evidence.py` | Redaction and evidence storage |
@@ -77,13 +78,13 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Versioned buckets.** A 404 for a deleted object counts as gone, although older versions may remain. Handle this before adding a versioning scenario.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
-- **The engine contains its only scenario.** Extract a scenario interface when adding the second.
+- **The engine contains its scenarios.** There are two. Extract a scenario interface when adding a third.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
-- **Before a real run, code must still be written for:** the endpoint in the profile, resolving credentials and checking the cluster's identity.
-- **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
+- **Reading the deployment ID is unproven.** The framework asks `/minio/admin/v4/info`, the request `mc` was seen to send, and expects JSON with a top-level `deploymentID`. Any other answer stops the run. Run `check-target` first.
+- **A repeated create that gets no answer** could in theory take effect after cleanup and leave an empty `avf-` bucket. Only the probe repeats a create.
 - **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. Recognized shapes also have gaps, such as nested JSON lists, percent-encoded or `&quot;` JSON, and quoted command-line values with spaces. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.
-- **The host-wide lock is untested in real use.** Simulations lock beside their simulated cluster.
+- **The host-wide lock is tested only with another directory.** The first real run creates `/run/lock/aistor-validation`.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.
 - **Power loss is untested.** Files are fsynced, but only process death is exercised.

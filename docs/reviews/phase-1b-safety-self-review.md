@@ -66,3 +66,7 @@ The changes made after `1546210` have been checked only by their author.
 | Project owner: safety code and S3 adapter | `2aadf25` | APPROVE | 2026-12-26 |
 
 This does not approve Phase 1B as a whole or authorize a cluster run.
+
+## Added after the approval
+
+The path to a real cluster: profile endpoint, credential file, deployment ID check, credential limit check, the gate in the engine, `check-target` and the probe scenario. Tested in `tests/test_real_target.py` against an https server on this machine. **Checked only by its author; not approved.**

@@ -26,9 +26,16 @@ RUN_REASONS = {
     "ABORTED": "preflight_refused",
 }
 SCENARIO_FACTS = {
-    "title": "Framework object CRUD vertical slice",
-    "capability_ids": ["S3-OBJECT-CRUD"],
-    "operations": ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+    "S3-OBJ-CRUD-FAKE-001": {
+        "title": "Framework object CRUD vertical slice",
+        "capability_ids": ["S3-OBJECT-CRUD"],
+        "operations": ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+    },
+    "S3-BKT-PROBE-001": {
+        "title": "Bucket ownership probe",
+        "capability_ids": ["S3-BUCKET-LIFECYCLE"],
+        "operations": ["CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"],
+    },
 }
 
 
@@ -84,10 +91,10 @@ def build_report(
                 "identity_verification": preflight.get(
                     state["cluster_identity_preflight"], state["cluster_identity_preflight"]
                 ),
-                "aistor_version": None,
+                "aistor_version": state["aistor_version"],
                 "aistor_build": None,
                 "edition": None,
-                "servers": None,
+                "servers": state["server_count"],
                 "drives": None,
                 "identity_provider": "UNKNOWN",
                 "kms_configured": None,
@@ -95,7 +102,7 @@ def build_report(
         ],
         "scenarios": [
             {
-                **SCENARIO_FACTS,
+                **SCENARIO_FACTS[state["scenario_id"]],
                 **{
                     key: state[key]
                     for key in (

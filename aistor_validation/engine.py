@@ -1,4 +1,4 @@
-"""Run lifecycle, scenario, cleanup and recovery. Accepts simulated targets only."""
+"""Run lifecycle, scenarios, cleanup and recovery, and the gate in front of real clusters."""
 
 from __future__ import annotations
 
@@ -18,29 +18,40 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, ResourceAlreadyExists
+from .errors import AdapterError, ResourceAlreadyExists, ResponseLost
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
 from .reporting import build_report, write_reports
-from .runner import SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
+from .runner import REAL_TARGET, SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
 
 if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
-CATALOGUE_REVISION = "2026-12-26.2"
+PROBE_ID = "S3-BKT-PROBE-001"
+REAL_SCENARIOS = {PROBE_ID}  # all that may run against a real cluster
+CATALOGUE_REVISION = "2026-12-26.3"
 SUPPORT_STATUS = "UNKNOWN"
 PAYLOAD = b"fake adapter CRUD validation payload\n"
-REQUIRED_ASSERTIONS = (
-    "get_object_payload_matches",
-    "head_content_length_matches",
-    "head_metadata_matches",
-    "head_ownership_marker_matches",
-    "delete_object_removed_payload",
-)
+REQUIRED_ASSERTIONS = {
+    SCENARIO_ID: (
+        "get_object_payload_matches",
+        "head_content_length_matches",
+        "head_metadata_matches",
+        "head_ownership_marker_matches",
+        "delete_object_removed_payload",
+    ),
+    PROBE_ID: (
+        "tag_sent_with_create_is_stored",
+        "repeated_create_conflicts",
+        "create_without_reply_is_unknown",
+        "marker_resolves_create_without_reply",
+        "delete_bucket_removed_it",
+    ),
+}
 # How long an unanswered create may still take effect on the server.
 DEFAULT_SETTLE_SECONDS = 300
 
@@ -99,11 +110,14 @@ class RunEngine:
         output_root: str | Path,
         run_id: str | None = None,
         known_secrets: tuple[str, ...] = (),
+        scenario_id: str = SCENARIO_ID,
+        real_cluster: str | None = None,
     ):
+        """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias."""
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
-        if target not in SIMULATED_TARGETS:
-            raise ValueError("real targets are refused until every Phase 1B entry gate is met")
+        if target not in SIMULATED_TARGETS | {REAL_TARGET} or scenario_id not in REQUIRED_ASSERTIONS:
+            raise ValueError("unknown target or scenario")
         if target != "FAKE_ADAPTER":
             limits = profile["environment"]["limits"]
             if any(getattr(adapter, name) != limits[name] for name in ("request_timeout_seconds", "max_object_size_bytes")):
@@ -115,6 +129,8 @@ class RunEngine:
         self.profile_sha256 = profile_sha256
         self.adapter = adapter
         self.known_secrets = known_secrets
+        self.scenario_id = scenario_id
+        self.real_cluster = real_cluster
         self.cluster = profile["environment"]["clusters"][0]
         self.limits = profile["environment"]["limits"]
         self.adapter.request_timeout_seconds = self.limits["request_timeout_seconds"]
@@ -146,10 +162,39 @@ class RunEngine:
         if self._scenario_running and self.cancel_requested:
             raise RunCancelled
 
+    def _require_real_target_gate(self) -> None:
+        """A real cluster needs an attested profile and the operator naming it for this command."""
+        if self.adapter.execution_target != REAL_TARGET:
+            if self.real_cluster is not None:
+                raise RunConflict("this profile does not describe a real cluster")
+            return
+        if self.profile["environment"].get("environment_disposition") != "DISPOSABLE":
+            raise RunConflict("a real cluster needs a DISPOSABLE profile with its attestation")
+        if self.real_cluster != self.cluster["alias"]:
+            raise RunConflict("name the real cluster with --real-cluster and the profile's alias for it")
+
+    def check_target(self) -> dict[str, Any]:
+        """Read-only: ask the target who it is. Writes nothing, here or there."""
+        self._require_real_target_gate()
+        try:
+            verify_runner(self.profile, self.adapter.execution_target)
+            self.adapter.check_target()
+        except RunnerRefused as exc:
+            raise RunConflict(str(exc)) from exc
+        except AdapterError as exc:
+            raise RunConflict(f"the target could not be confirmed: {exc.code}") from exc
+        return {
+            "identity_matches": self.adapter.cluster_identity == self.cluster["expected_identity"],
+            "observed_cluster_identity": self.adapter.cluster_identity,
+            "aistor_version": self.adapter.aistor_version,
+            "server_count": self.adapter.server_count,
+        }
+
     @contextmanager
     def _exclusive_cluster(self) -> Iterator[None]:
         """Permitted host, and no other run on this cluster."""
         target = self.adapter.execution_target
+        self._require_real_target_gate()
         try:
             verify_runner(self.profile, target)
             with cluster_locks([self.cluster["expected_identity"]], lock_directory(target, self.output_dir.parent)):
@@ -158,13 +203,14 @@ class RunEngine:
             raise RunConflict(str(exc)) from exc
 
     def run(self) -> dict[str, Any]:
+        if self.adapter.execution_target == REAL_TARGET and self.scenario_id not in REAL_SCENARIOS:
+            raise RunConflict(f"only {', '.join(sorted(REAL_SCENARIOS))} may run against a real cluster")
         with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
             return self._run_locked()
 
     def _run_locked(self) -> dict[str, Any]:
         environment = self.profile["environment"]
         expected_identity = self.cluster["expected_identity"]
-        identity_matches = self.adapter.cluster_identity == expected_identity
         marker = new_ownership_marker()
         self.state = {
             "schema_version": STATE_VERSION,
@@ -172,7 +218,7 @@ class RunEngine:
             "run_status": None,  # stays empty until the run ends
             "attempt": 1,
             "framework_version": __version__,
-            "scenario_id": SCENARIO_ID,
+            "scenario_id": self.scenario_id,
             "catalogue_revision": CATALOGUE_REVISION,
             "execution_target": self.adapter.execution_target,
             "environment_name": environment["name"],
@@ -181,8 +227,10 @@ class RunEngine:
             "environment_disposition": environment.get("environment_disposition", "PRESERVATION_REQUIRED"),
             "cluster_alias": self.cluster["alias"],
             "expected_cluster_identity": expected_identity,
-            "observed_cluster_identity": self.adapter.cluster_identity,
-            "cluster_identity_preflight": "PASSED_FAKE_SIMULATION" if identity_matches else "FAILED",
+            "observed_cluster_identity": None,
+            "cluster_identity_preflight": "NOT_RUN",
+            "aistor_version": None,
+            "server_count": None,
             "permission_preflight": "NOT_RUN",
             "required_permissions": sorted(self.adapter.REQUIRED_PERMISSIONS),
             "test_identity_alias": self.profile["test_identity_alias"],
@@ -203,13 +251,24 @@ class RunEngine:
         }
         self._persist_state()
 
-        if not identity_matches:
-            return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
         try:
             self.adapter.check_target()
             missing = self.adapter.missing_permissions()
-        except AdapterError:
-            return self._finish(run_status="ABORTED", reason="target_check_failed")
+        except AdapterError as exc:
+            broad = exc.code == "CredentialNotLimited"
+            return self._finish(run_status="ABORTED", reason="credential_not_limited" if broad else "target_check_failed")
+        identity_matches = self.adapter.cluster_identity == expected_identity
+        simulated = self.adapter.execution_target in SIMULATED_TARGETS
+        self.state.update(
+            observed_cluster_identity=self.adapter.cluster_identity,
+            cluster_identity_preflight=(
+                "FAILED" if not identity_matches else "PASSED_FAKE_SIMULATION" if simulated else "PASSED"
+            ),
+            aistor_version=self.adapter.aistor_version,
+            server_count=self.adapter.server_count,
+        )
+        if not identity_matches:
+            return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
         if missing:
             return self._finish(
                 run_status="COMPLETED",
@@ -248,7 +307,7 @@ class RunEngine:
 
     def _execute_scenario(self) -> tuple[str, str]:
         try:
-            self._crud_scenario()
+            self._bucket_probe() if self.scenario_id == PROBE_ID else self._crud_scenario()
         except AssertionMismatch:
             return "FAIL", "assertion_failed"
         except RunCancelled:
@@ -256,12 +315,45 @@ class RunEngine:
         except Exception as exc:  # interruptions are BaseException and deliberately escape
             category = getattr(exc, "category", "framework")
             outcome, reason = OUTCOME_BY_CATEGORY.get(category, ("ERROR", "framework_or_adapter_error"))
-            self._evidence("ScenarioError", SCENARIO_ID, "ERROR", error_type=type(exc).__name__, category=category)
+            self._evidence("ScenarioError", self.scenario_id, "ERROR", error_type=type(exc).__name__, category=category)
             return outcome, reason
         assertions = self.state["assertions"]
-        if [a["name"] for a in assertions] != list(REQUIRED_ASSERTIONS) or not all(a["passed"] for a in assertions):
+        if [a["name"] for a in assertions] != list(REQUIRED_ASSERTIONS[self.scenario_id]) or not all(a["passed"] for a in assertions):
             return "ERROR", "required_assertions_incomplete"
-        return "PASS", "scenario_assertions_passed_in_simulation_only"
+        simulated = self.adapter.execution_target in SIMULATED_TARGETS
+        return "PASS", "scenario_assertions_passed" + ("_in_simulation_only" if simulated else "")
+
+    def _bucket_probe(self) -> None:
+        """Can a tag sent with CreateBucket prove ownership, even when the reply is lost?"""
+        marker = self.registry.marker
+        first, second = f"{self.registry.prefix}probe-a", f"{self.registry.prefix}probe-b"
+
+        first_id = self._create("bucket", first, "CreateBucket", lambda: self.adapter.create_bucket(first, marker))
+        self._assert("tag_sent_with_create_is_stored", first, marker, self._inspect("bucket", first)["ownership_marker"])
+
+        self._checkpoint()
+        try:  # creates nothing new, so it needs no record of its own
+            self._call("CreateBucket", first, lambda: self.adapter.create_bucket(first, marker), mutation=True)
+            repeated = "success"
+        except ResourceAlreadyExists:
+            repeated = "conflict"
+        self._assert("repeated_create_conflicts", first, "conflict", repeated)
+
+        try:
+            self._create("bucket", second, "CreateBucket",
+                         lambda: self.adapter.create_bucket(second, marker, lose_reply=True))
+        except ResponseLost:
+            pass
+        state = next(r["state"] for r in self.registry.ordered_records() if r["name"] == second)
+        self._assert("create_without_reply_is_unknown", second, "STATE_UNKNOWN", state)
+        observed = self._inspect("bucket", second)
+        self._assert("marker_resolves_create_without_reply", second, marker, observed["ownership_marker"])
+
+        self._checkpoint()
+        self._delete_owned("bucket", first, self._inspect("bucket", first), lambda: self.adapter.delete_bucket(first))
+        self._assert("delete_bucket_removed_it", first, "absent", self._presence("bucket", first))
+        self.registry.set_state(first_id, "DELETE_CONFIRMED")
+        # The second bucket is left for cleanup, which must delete it by marker alone.
 
     def _crud_scenario(self) -> None:
         prefix = self.registry.prefix
@@ -310,7 +402,7 @@ class RunEngine:
         resource_id = self.registry.register_intent(
             cluster_alias=self.cluster["alias"],
             cluster_identity=self.adapter.cluster_identity,
-            scenario_id=SCENARIO_ID,
+            scenario_id=self.scenario_id,
             resource_type=resource_type,
             name=name,
             created_at_utc=utc_now(),
@@ -450,6 +542,8 @@ class RunEngine:
                 self.adapter.check_target()
             except AdapterError as exc:
                 raise RunConflict("the target could not be confirmed; nothing was changed") from exc
+            if self.adapter.cluster_identity != self.cluster["expected_identity"]:
+                raise RunConflict("the target is a different cluster; nothing was changed")
             # Damaged evidence never blocks cleanup, but the run can no longer be a clean pass.
             scenario_started = self.state["scenario_started_at_utc"] is not None
             self._retire_manifest()
@@ -511,9 +605,8 @@ class RunEngine:
             any(state.get(key) != value for key, value in expected.items())
             or state.get("stage") not in ("PREPARING", "RUNNING", "CLEANUP_PENDING", "COMPLETED")
             or (state["run_status"] is None) == (state["stage"] == "COMPLETED")
-            or self.adapter.cluster_identity != self.cluster["expected_identity"]
         ):
-            raise RunConflict("run state, profile, or target identity does not match; refusing cleanup")
+            raise RunConflict("run state or profile does not match; refusing cleanup")
         self.state = state
 
     # -- helpers -----------------------------------------------------------------

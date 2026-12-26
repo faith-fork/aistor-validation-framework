@@ -23,7 +23,8 @@
     "execution_target": {
       "enum": [
         "FAKE_ADAPTER",
-        "LOCAL_STAND_IN"
+        "LOCAL_STAND_IN",
+        "AISTOR"
       ]
     },
     "ownership_marker": {

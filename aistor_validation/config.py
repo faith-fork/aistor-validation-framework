@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .evidence import ACCESS_KEY_PATTERN, is_sensitive_name
 
@@ -37,7 +39,7 @@ ATTESTATION_FIELDS = {
     "profile_content_sha256",
     "no_customer_data_or_preservation_workloads",
 }
-CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation"}
+CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation", "endpoint", "ca_bundle"}
 CREDENTIAL_FIELDS = {"tenant", "admin"}
 LIMIT_FIELDS = {"max_workers", "request_timeout_seconds", "max_object_size_bytes"}
 
@@ -99,7 +101,12 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
         raise ProfileError("Phase 1A does not support enabling high-risk scenarios")
 
     clusters = environment.get("clusters")
-    if not isinstance(clusters, list) or len(clusters) != 2:
+    if not isinstance(clusters, list) or not clusters or not all(isinstance(cluster, dict) for cluster in clusters):
+        raise ProfileError("environment.clusters is required")
+    if any("endpoint" in cluster for cluster in clusters):
+        if len(clusters) != 1:
+            raise ProfileError("a profile with an endpoint must define exactly one cluster")
+    elif len(clusters) != 2:
         raise ProfileError("exactly two cluster definitions are required")
     aliases: set[str] = set()
     identities: set[str] = set()
@@ -116,6 +123,7 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
             raise ProfileError(f"{location}.credentials.tenant reference is required")
         for role, reference in credentials.items():
             _reference(reference, f"{location}.credentials.{role}")
+        _validate_connection(cluster, location)
         if alias in aliases or identity in identities:
             raise ProfileError("cluster aliases and expected identities must be distinct")
         aliases.add(alias)
@@ -133,6 +141,39 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
         raise ProfileError("Phase 1A fake-adapter execution requires max_workers to equal 1")
 
     _reference(profile.get("test_identity_alias"), "test_identity_alias")
+
+
+def _validate_connection(cluster: dict[str, Any], location: str) -> None:
+    if "endpoint" not in cluster:
+        if "ca_bundle" in cluster:
+            raise ProfileError(f"{location}.ca_bundle needs an endpoint")
+        return
+    try:
+        is_local_http(cluster["endpoint"])
+    except (TypeError, ValueError) as exc:
+        raise ProfileError(f"{location}.endpoint must be https:// and only a host and optional port") from exc
+    if "ca_bundle" in cluster and not (
+        isinstance(cluster["ca_bundle"], str) and re.fullmatch(r"(?:/[A-Za-z0-9._-]+)+", cluster["ca_bundle"])
+    ):
+        raise ProfileError(f"{location}.ca_bundle must be a plain absolute path")
+    if set(cluster["credentials"]) != {"tenant"} or not cluster["credentials"]["tenant"].startswith("secretref://"):
+        raise ProfileError(f"{location}.credentials must be only a tenant secretref:// reference")
+
+
+def is_local_http(endpoint: str) -> bool:
+    """Refuse unsafe endpoints; say whether this one can only be a test server on this machine."""
+    if not isinstance(endpoint, str) or not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+/?", endpoint):
+        raise ValueError("the endpoint must be only a scheme, host and optional port")
+    parts = urlsplit(endpoint)
+    if not parts.hostname or parts.port == 0:  # reading port also raises ValueError if it is not a valid number
+        raise ValueError("the endpoint must be only a scheme, host and optional port")
+    try:
+        loopback = ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        loopback = False
+    if parts.scheme != "https" and not loopback:
+        raise ValueError("the endpoint must use https")
+    return parts.scheme == "http"
 
 
 def _validate_attestation(profile: dict[str, Any], cluster: dict[str, Any], location: str, now: datetime) -> None:

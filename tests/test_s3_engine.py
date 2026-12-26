@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aistor_validation import cli
 from aistor_validation.package import file_sha256, verify_package
 from aistor_validation.s3_adapter import Credentials, S3Adapter
 from tests.s3_stub import Stub, send
@@ -29,7 +28,7 @@ class EngineTests(unittest.TestCase):
 
     def adapter(self, **changes):
         return S3Adapter(**{
-            "endpoint": self.stub.url, "credentials": CREDENTIALS, "cluster_identity": "fake-deployment-a",
+            "endpoint": self.stub.url, "credentials": CREDENTIALS,
             "request_timeout_seconds": LIMITS["request_timeout_seconds"],
             "max_object_size_bytes": LIMITS["max_object_size_bytes"], **changes,
         })
@@ -133,18 +132,10 @@ class EngineTests(unittest.TestCase):
             with self.subTest(header=header), tempfile.TemporaryDirectory() as directory:
                 self.dir = Path(directory)
                 self.stub.requests.clear()
-                self.stub.answers["HeadBucket"] = (404, "", {"x-avf-test-stand-in": header})
+                self.stub.info_headers = {"x-avf-test-stand-in": header}
                 _, result = self.run_and_check()
                 self.assertEqual((result["run_status"], result["reason"]), ("ABORTED", "target_check_failed"))
-                self.assertEqual(self.stub.operations(), ["HeadBucket"])
-
-    def test_real_targets_are_refused(self):
-        for endpoint in ("https://storage.example:9000", "https://127.0.0.1:9000"):
-            adapter = self.adapter(endpoint=endpoint)
-            self.assertEqual(adapter.execution_target, "AISTOR")
-            with self.subTest(endpoint=endpoint), self.assertRaisesRegex(ValueError, "real targets are refused"):
-                self.engine(adapter)
-        self.assertNotIn("S3Adapter", vars(cli))  # and no command can create one
+                self.assertEqual(self.stub.operations(), ["ServerInfo"])
 
     def test_unregistered_credentials_or_other_limits_are_refused(self):
         with self.assertRaisesRegex(ValueError, "redaction"):

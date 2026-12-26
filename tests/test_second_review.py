@@ -125,12 +125,12 @@ class AbsenceInRunTests(test_s3_engine.EngineTests):
         self.stub.answers["DeleteBucket"] = (503, "SlowDown", None)
         engine, _ = self.run_and_check()
         self.stub.answers.clear()
-        self.stub.answers["HeadBucket"] = (404, "", {"x-avf-test-stand-in": None})
+        self.stub.info_headers = {"x-avf-test-stand-in": None}
         self.stub.requests.clear()
         before = {p.name: p.read_bytes() for p in engine.output_dir.iterdir()}
         with self.assertRaises(RunConflict):
             self.engine().reconcile_and_cleanup()
-        self.assertEqual(self.stub.operations(), ["HeadBucket"])
+        self.assertEqual(self.stub.operations(), ["ServerInfo"])
         self.assertEqual({p.name: p.read_bytes() for p in engine.output_dir.iterdir()}, before)
 
     def test_failed_request_is_not_given_an_earlier_answer(self):

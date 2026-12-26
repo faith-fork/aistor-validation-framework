@@ -16,6 +16,7 @@ MACHINE_ID_PATH = Path("/etc/machine-id")
 HOST_LOCK_DIRECTORY = Path("/run/lock/aistor-validation")
 # Neither can reach a cluster. LOCAL_STAND_IN is the boto3 adapter against a test server on this machine.
 SIMULATED_TARGETS = frozenset({"FAKE_ADAPTER", "LOCAL_STAND_IN"})
+REAL_TARGET = "AISTOR"
 
 
 class RunnerRefused(RuntimeError):

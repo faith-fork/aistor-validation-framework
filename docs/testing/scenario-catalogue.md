@@ -11,6 +11,7 @@ This catalogue turns the operation and feature inventories into behavioral tests
 | Scenario ID | Scenario | Operations / behavior | Profile | Risk |
 |---|---|---|---|---|
 | S3-OBJ-CRUD-FAKE-001 | Framework object CRUD vertical slice | Simulated PutObject → GetObject → HeadObject → DeleteObject, registered bucket cleanup and evidence/report validation | developer | low |
+| S3-BKT-PROBE-001 | Bucket ownership probe | Create with a tag, read it back, repeat the create, create without seeing the reply, delete by marker, verify removal | developer | low |
 
 This scenario validates framework orchestration only. Its result is tagged `execution_target: FAKE_ADAPTER`, has `documented_support_status: UNKNOWN`, and is excluded from AIStor compatibility and API coverage counts.
 
@@ -164,3 +165,4 @@ The current revision is `2026-12-26.1`; reports record it as `catalogue_revision
 - 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and planned two-cluster topology. No cluster connectivity or topology verification has occurred.
 - 2026-12-25: Owner-run S3 and read-only admin-info checks succeeded. Deployment-ID fingerprints differ; expected identity is not confirmed. The owner confirms topology counts (9/46 and 4/96 servers/drives) as expected, superseding the initial 4×4 assumption.
 - 2026-12-26 (`2026-12-26.1`): Added framework-only `S3-OBJ-CRUD-FAKE-001`, with four required assertions and verified deletion.
+- 2026-12-26 (`2026-12-26.3`): Added `S3-BKT-PROBE-001`, the only scenario allowed on a real cluster, with five required assertions.
