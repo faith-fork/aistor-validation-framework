@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Summary of one run-all",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "notice",
+    "summary_id",
+    "complete",
+    "all_passed",
+    "stopped_because",
+    "execution_target",
+    "framework_version",
+    "catalogue_revision",
+    "environment_profile_sha256",
+    "cluster",
+    "started_at_utc",
+    "updated_at_utc",
+    "runs",
+    "not_run"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "notice": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "summary_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "all_passed": {
+      "type": "boolean"
+    },
+    "stopped_because": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "execution_target": {
+      "enum": [
+        "FAKE_ADAPTER",
+        "LOCAL_STAND_IN",
+        "AISTOR"
+      ]
+    },
+    "framework_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "catalogue_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "environment_profile_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "cluster": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alias",
+        "observed_identity",
+        "aistor_version"
+      ],
+      "properties": {
+        "alias": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aistor_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "started_at_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "updated_at_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario_id",
+          "title",
+          "run_id",
+          "run_status",
+          "clean_pass",
+          "observed_test_outcome",
+          "reason",
+          "aws_parity",
+          "cleanup_outcome",
+          "checks_planned",
+          "checks_passed",
+          "failed_checks",
+          "manifest_sha256"
+        ],
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_status": {
+            "enum": [
+              "COMPLETED",
+              "CANCELLED",
+              "INTERRUPTED",
+              "ABORTED"
+            ]
+          },
+          "clean_pass": {
+            "type": "boolean"
+          },
+          "observed_test_outcome": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "PARTIAL",
+              "UNSUPPORTED",
+              "SKIPPED",
+              "INCONCLUSIVE",
+              "ERROR"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "aws_parity": {
+            "enum": [
+              "SAME",
+              "DIFFERENT",
+              "UNSUPPORTED",
+              "AISTOR_ONLY",
+              "UNKNOWN"
+            ]
+          },
+          "cleanup_outcome": {
+            "enum": [
+              "NOT_REQUIRED",
+              "SUCCEEDED",
+              "FAILED",
+              "RETAINED_INTENTIONALLY",
+              "UNKNOWN"
+            ]
+          },
+          "checks_planned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "checks_passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed_checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "expected",
+                "observed"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expected": {
+                  "type": [
+                    "string",
+                    "integer",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "observed": {
+                  "type": [
+                    "string",
+                    "integer",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "not_run": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario_id",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

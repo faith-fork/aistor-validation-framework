@@ -67,6 +67,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Report, version 2](../schemas/run-v2.schema.json)
 - [Older report, version 1](../schemas/run-v1.schema.json)
 - [Evidence manifest](../schemas/manifest-v1.schema.json)
+- [Summary of all tests](../schemas/summary-v1.schema.json)
 - Working files: [evidence](../schemas/evidence-v1.schema.json), [registry](../schemas/registry-v1.schema.json), [run state](../schemas/run-state-v1.schema.json)
 
 ## Tooling

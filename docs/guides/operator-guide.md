@@ -144,4 +144,20 @@ Only scenarios with `on_real_cluster` set in `scenarios.py` are allowed: the two
 
 5. For the object test, use `--scenario S3-OBJ-CRUD-001 --probe-run <run-id of the probe>` and a new run ID. The probe must have passed on the same cluster and AIStor release, and its run directory must be in the same `--output-dir`, unchanged. Otherwise the run stops before writing, with `ownership_probe_not_passed_here`.
 
+### Run every test, with one summary page
+
+```sh
+.venv/bin/python -m aistor_validation run-all --profile <profile> --real-cluster <alias> \
+  --output-dir .local/runs --summary-id <name>
+```
+
+This runs a new ownership probe first and then every allowed test, one after the other. Each test is a separate run named `<name>-<test ID>`, with its own directory, report and recovery. The summary is `<output-dir>/<name>/summary.html`, and the same data is in `summary.json`. It is updated after every test and links to the reports. To move it, keep its directory beside the run directories.
+
+- **It goes on** after a failed test, if that test cleaned up after itself.
+- **It stops** if something is left behind, a run is cancelled or aborted, or the probe does not pass. The tests that did not run are listed with the reason. Reconcile the named run, then start again with a new name. `reconcile` does not change the summary.
+- **It skips** the other multipart tests if cancelling an upload (`S3-MPU-002`) did not pass, because their cleanup depends on it.
+- Exit code 0 means that every test ran, passed and cleaned up. The other codes are the same as for a single run.
+- The owner must authorize it like any other run. Every test in the list then runs.
+- Export each run. The summary is not part of any package, and only repeats what the runs recorded. It falls under the same 7 days.
+
 `--real-cluster` must repeat the alias in the profile, so a real run cannot start by accident. `reconcile` needs it too. If the tag is not stored, or the run stops between create and tag, one empty bucket is left, because the framework never deletes without proof. The report names it.

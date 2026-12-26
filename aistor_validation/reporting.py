@@ -265,7 +265,7 @@ def _steps(evidence: list[dict[str, Any]]) -> str:
         waiting = None
         if "assertion" in record:
             passed = record["assertion"]["passed"] is True
-            what = f"Check: {_plain(record['assertion']['name'])}"
+            what = f"Check: {check_text(record['assertion']['name'])}"
             row("check" if passed else "bad", record, what, "passed" if passed else "FAILED")
             continue
         failed = status == "ERROR"
@@ -296,11 +296,11 @@ def _policies(policies: list[dict[str, Any]] | None) -> str:
     return "".join(parts)
 
 
-def _plain(name: str) -> str:
+def check_text(name: str) -> str:
     return CHECKS[name].text if name in CHECKS else str(name).replace("_", " ")
 
 
-def _outcome(value: str | None) -> str:
+def outcome_html(value: str | None) -> str:
     kind = {"PASS": "ok", "SUCCEEDED": "ok", "NOT_REQUIRED": "ok", "FAIL": "bad", "FAILED": "bad", "ERROR": "bad"}
     return f'<strong class="{kind.get(value, "unsure")}">{html.escape(str(value))}</strong>'
 
@@ -320,8 +320,8 @@ def render_html(report: dict[str, Any]) -> str:
     for scenario in report["scenarios"]:
         parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
         parts.append(
-            f"<p>Test: {_outcome(scenario.get('observed_test_outcome'))} ({html.escape(_plain(str(scenario.get('reason'))))}). "
-            f"Cleanup: {_outcome(scenario.get('cleanup_outcome'))}.</p>"
+            f"<p>Test: {outcome_html(scenario.get('observed_test_outcome'))} ({html.escape(check_text(str(scenario.get('reason'))))}). "
+            f"Cleanup: {outcome_html(scenario.get('cleanup_outcome'))}.</p>"
         )
         known = SCENARIOS.get(scenario["scenario_id"])
         if known:
@@ -332,7 +332,7 @@ def render_html(report: dict[str, Any]) -> str:
             _table(
                 ("Check", "Result", "Expected", "Observed", "Name", "AWS documentation"),
                 [
-                    (_plain(a["name"]), "passed" if a["passed"] is True else "FAILED", a["expected"], a["observed"], a["name"],
+                    (check_text(a["name"]), "passed" if a["passed"] is True else "FAILED", a["expected"], a["observed"], a["name"],
                      (CHECKS[a["name"]].source if a["name"] in CHECKS else None) or "not cited")
                     for a in scenario["assertions"]
                 ],

@@ -645,6 +645,13 @@ class RunEngine:
             )
             return outcome, errors
 
+    def finished_report(self) -> tuple[dict[str, Any], str]:
+        """The verified report of this run, and its manifest digest."""
+        with self._exclusive_run_lock(create=False):
+            digest = file_sha256(self.output_dir / MANIFEST)
+            verify_package(self.output_dir, digest)
+            return json.loads((self.output_dir / "run.json").read_text(encoding="utf-8")), digest
+
     def export(self, destination: Path) -> tuple[Path, str]:
         """Copy the evidence package elsewhere. Touches no cluster."""
         with self._exclusive_run_lock(create=False):

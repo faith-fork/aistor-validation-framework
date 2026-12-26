@@ -20,6 +20,7 @@ description: Add or change a validation scenario in this repository, including i
    - Verify state with a separate read, not only the response.
    - For a new resource type, add its cleanup action and ownership check to the registry.
    - Add it to `SCENARIOS` in `aistor_validation/scenarios.py`, with what it is about, its limits and an AWS page per check. Change existing resources only through `RunEngine._change`.
+   - If its cleanup relies on something another scenario proves, name that one in `needs`; `run-all` then skips it when the other fails.
    - Leave `on_real_cluster` off until an independent review and the owner's approval.
 7. **Test** the pass, each assertion failing, permission denied, a lost response, an interruption after each mutation, and cleanup failure. For a denied request, prove that nothing changed.
 8. **Update** the catalogue row, its revision history and `CATALOGUE_REVISION` in `engine.py`.

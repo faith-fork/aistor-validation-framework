@@ -60,6 +60,7 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 | `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | 1 ([evidence](../../schemas/evidence-v1.schema.json), [registry](../../schemas/registry-v1.schema.json)) |
 | `run-state.json` | Progress, used for recovery | 1 ([schema](../../schemas/run-state-v1.schema.json)) |
 | `manifest.json` | Integrity record, described below | 1 ([schema](../../schemas/manifest-v1.schema.json)) |
+| `summary.json`, `summary.html` | From `run-all`: the outcome of each run with its manifest digest. In a directory of its own, not part of a package | 1 ([schema](../../schemas/summary-v1.schema.json)) |
 
 These formats may still change in place until the first run against a real cluster. From then on, a breaking change to a file's fields raises its version. Adding an optional field is not breaking: newer code reads older files. Older code may refuse newer files. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
 

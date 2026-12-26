@@ -81,7 +81,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
     def test_schemas_use_only_checked_keywords(self):
         self.assertEqual(set(SCHEMAS), {
             "run-v1.schema.json", "run-v2.schema.json", "manifest-v1.schema.json",
-            "evidence-v1.schema.json", "registry-v1.schema.json", "run-state-v1.schema.json",
+            "evidence-v1.schema.json", "registry-v1.schema.json", "run-state-v1.schema.json", "summary-v1.schema.json",
             "high-risk-confirmation-v1.schema.json",
         })
         for name, schema in SCHEMAS.items():

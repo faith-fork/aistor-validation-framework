@@ -10,7 +10,7 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 1. *Done at `dc52f2c`.* An independent review of the changes in `00323bc` and later (condition of closing [Phase 1B](phase-1b-entry-plan.md#exit-criteria)). The fixes that followed were checked only by their author.
 2. *Done.* The scenarios are in `scenarios.py`, separate from the engine.
-3. Let one run hold several scenarios, with one report. Today each run holds one.
+3. *Done.* [`run-all`](../guides/operator-guide.md#run-every-test-with-one-summary-page) runs every allowed test, each as its own run, and writes one summary page. It has not been used on a cluster yet.
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
@@ -88,7 +88,6 @@ Each run writes `report.html`. It shows what the test is about, the outcome, eac
 
 | Still missing | Added with |
 |---|---|
-| Several scenarios on one page, with a summary | Step 3 above |
 | Policies that the tests set, for each user and bucket, and which requests they allowed or refused | The tenancy stage |
 | Comparison with the previous AIStor release | The first rerun on a new release |
 

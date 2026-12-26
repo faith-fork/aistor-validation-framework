@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
 PROBE_ID = "S3-BKT-PROBE-002"
 OBJECT_ID = "S3-OBJ-CRUD-001"
+CANCEL_ID = "S3-MPU-002"
 PAYLOAD = b"aistor-validation CRUD payload\n"
 PART_SIZE = 5 * 1024 * 1024  # the smallest that AWS accepts for every part but the last
 SMALL_PART = b"small part\n" * 90
@@ -45,6 +46,7 @@ class Scenario:
     steps: Callable[[RunEngine], None] | None  # None: retired, kept to reconcile and report old runs
     permissions: frozenset[str] = frozenset()  # beyond what the adapter always needs
     largest_object: int = len(PAYLOAD)
+    needs: str | None = None  # run-all skips this one if that one did not pass
     in_fake: bool = False
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
 
@@ -554,9 +556,9 @@ SCENARIOS = {
             Check("multipart_metadata_is_kept", "The metadata given at the start is on the file", _MULTIPART),
             Check("multipart_upload_is_finished", "The upload is no longer listed as unfinished", f"{_API}ListMultipartUploads.html"),
         ),
-        _multipart, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
+        _multipart, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
     ),
-    "S3-MPU-002": Scenario(
+    CANCEL_ID: Scenario(
         "Cancel an upload in parts",
         "Can an application cancel a large upload without leaving anything behind? The test uploads one part, cancels, "
         "and checks that the upload is gone, takes no more parts and left no file.",
@@ -580,7 +582,7 @@ SCENARIOS = {
             Check("parts_are_listed", "Each part is listed once, with the size of its last version", f"{_API}ListParts.html"),
             Check("replaced_part_is_used", "The file contains the new version (SHA-256)", f"{_API}UploadPart.html"),
         ),
-        _multipart_replace, permissions=_UPLOAD_PERMISSIONS | {"s3:ListMultipartUploadParts"},
+        _multipart_replace, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS | {"s3:ListMultipartUploadParts"},
         largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
     ),
     "S3-MPU-005": Scenario(
@@ -597,6 +599,6 @@ SCENARIOS = {
             Check("too_small_part_is_refused", "A first part that is too small is refused (EntityTooSmall)", _COMPLETE),
             Check("refused_uploads_leave_no_object", "No file was created", _MULTIPART),
         ),
-        _multipart_refused, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE, on_real_cluster=True,
+        _multipart_refused, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE, on_real_cluster=True,
     ),
 }

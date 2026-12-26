@@ -25,6 +25,7 @@ from .fake_s3 import PersistentFakeS3Adapter
 from .package import PackageError, is_sha256, verify_package
 from .reporting import is_clean_pass
 from .runner import RunnerRefused, runner_id_sha256
+from .suite import run_all, validate_summary_id
 
 
 class _SafeArgumentParser(argparse.ArgumentParser):
@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = _SafeArgumentParser(description="Run the AIStor validation framework")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run one scenario against the profile's first cluster")
+    every = commands.add_parser("run-all", help="run every allowed scenario, each as its own run, and write one summary page")
     check = commands.add_parser("check-target", help="read-only: confirm the cluster's identity and the credential's limits")
     reconcile = commands.add_parser("reconcile", help="finish cleanup for an interrupted or uncleaned run")
     digest = commands.add_parser("profile-digest", help="print the content digest an attestation must contain")
@@ -56,12 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run-id", required=True, help="run ID to export")
     export.add_argument("--destination", type=Path, required=True, help="directory outside every tested cluster")
     export.add_argument("--exported-by", required=True, help="operator label for the receipt")
-    for command in (run, reconcile, digest, export, check):
+    for command in (run, every, reconcile, digest, export, check):
         command.add_argument("--profile", type=Path, required=True, help="non-secret JSON environment profile")
-    for command in (run, reconcile, export):
+    for command in (run, every, reconcile, export):
         command.add_argument("--output-dir", type=Path, required=True, help="local directory for run evidence")
-    for command in (run, reconcile, check):
+    for command in (run, every, reconcile, check):
         command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
+    every.add_argument("--summary-id", help="optional name of the summary and start of each run ID; generated when omitted")
     run.add_argument("--scenario", choices=sorted(RUNNABLE), default=SCENARIO_ID)
     run.add_argument("--probe-run", metavar="RUN_ID", help="passing ownership probe on this cluster; needed for other real scenarios")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
@@ -114,7 +117,7 @@ def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Cre
             return PersistentFakeS3Adapter(
                 args.output_dir / f"fake-cluster.{cluster['alias']}.json",
                 cluster_identity=simulated_identity or cluster["expected_identity"],
-                must_exist=args.command != "run",
+                must_exist=args.command not in ("run", "run-all"),
             )
         except AdapterError as exc:
             raise RunConflict(str(exc)) from exc
@@ -211,6 +214,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
             not LABEL_PATTERN.fullmatch(label) or sanitize(label, output.known_secrets) != label
         ):
             raise RunConflict(f"{name} must be a plain label, not credential material")
+    if args.command == "run-all":
+        return _run_all(args, output, profile, profile_sha256, credentials)
     adapter = _connect(args, profile, credentials)
     if args.command == "run" and args.run_id is None:
         args.run_id = uuid.uuid4().hex
@@ -265,3 +270,47 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         }
     )
     return code
+
+
+def _run_all(
+    args: argparse.Namespace, output: _Output, profile: dict[str, Any], profile_sha256: str, credentials: Credentials | None
+) -> int:
+    summary_id = validate_summary_id(args.summary_id or uuid.uuid4().hex, output.known_secrets)
+    output.note(f"summary_id: {summary_id}")
+
+    def make_engine(scenario_id: str, run_id: str, probe_run: str) -> RunEngine:
+        args.run_id = run_id  # named in the message if this run is interrupted
+        return RunEngine(
+            profile=profile,
+            profile_sha256=profile_sha256,
+            adapter=_connect(args, profile, credentials),
+            output_root=args.output_dir,
+            run_id=run_id,
+            known_secrets=output.known_secrets,
+            scenario_id=scenario_id,
+            real_cluster=args.real_cluster,
+            probe_run=probe_run,
+        )
+
+    def execute(engine: RunEngine) -> dict[str, Any]:
+        with _cancel_on_signal(engine):
+            return engine.run()
+
+    summary = run_all(
+        summary_id=summary_id, output_root=args.output_dir, simulated=credentials is None, make_engine=make_engine,
+        execute=execute, note=output.note, known_secrets=output.known_secrets,
+    )
+    output.emit(
+        {
+            "summary_id": summary_id,
+            "all_passed": summary["all_passed"],
+            "passed": sum(run["clean_pass"] for run in summary["runs"]),
+            "ran": len(summary["runs"]),
+            "not_run": len(summary["not_run"]),
+            "stopped_because": summary["stopped_because"],
+            "summary_html": str(args.output_dir / summary_id / "summary.html"),
+        }
+    )
+    if any(run["run_status"] == "CANCELLED" for run in summary["runs"]):
+        return 130
+    return 0 if summary["all_passed"] else 1
