@@ -46,7 +46,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 
 ## The S3 adapter
 
-`s3_adapter.py` uses `boto3`. The engine accepts it only against `tests/s3_stub.py`, a test server on this machine; those runs are tagged `LOCAL_STAND_IN`. **Real targets (`AISTOR`) are refused in code**, and no command creates the adapter.
+`s3_adapter.py` uses `boto3`. Runs against `tests/s3_stub.py`, a test server on this machine, are tagged `LOCAL_STAND_IN`. **A profile with an `https` endpoint reaches a real cluster (`AISTOR`).** The engine refuses that unless every condition in the [gate](../design/execution-and-dependencies.md#implementation-status) is met, and it allows only the scenarios in `REAL_SCENARIOS`.
 
 - A stand-in uses plain `http` on a loopback address. A local port could be a tunnel to a real cluster, so the server must also identify itself with a header before anything is written.
 - The engine refuses the adapter if its credentials are not registered for redaction, or its limits differ from the profile's.
@@ -81,7 +81,9 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The engine contains its scenarios.** There are two. Extract a scenario interface when adding a third.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
-- **Reading the deployment ID is unproven.** The framework asks `/minio/admin/v4/info`, the request `mc` was seen to send, and expects JSON with a top-level `deploymentID`. Any other answer stops the run. Run `check-target` first.
+- **The credential limit check is partial.** It refuses a credential that can look at any bucket. One that covers some other names, or can delete but not list, passes. The policy is the real control; the adapter also refuses to change anything outside `avf-` names.
+- **The cluster's identity is read once,** at the start of a run or reconcile. Deletes also need the marker.
+- **Reading the deployment ID is confirmed on one release only.** The framework asks `/minio/admin/v4/info`, the request `mc` was seen to send, and expects JSON with a top-level `deploymentID`. Any other answer stops the run. Confirmed on 2026-12-26 with `2026-09-19T17:05:25Z`.
 - **A repeated create that gets no answer** could in theory take effect after cleanup and leave an empty `avf-` bucket. Only the probe repeats a create.
 - **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. Recognized shapes also have gaps, such as nested JSON lists, percent-encoded or `&quot;` JSON, and quoted command-line values with spaces. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.

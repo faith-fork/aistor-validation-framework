@@ -49,10 +49,9 @@ def load_credentials(reference: str) -> Credentials:
     with file:
         status = os.fstat(file.fileno())
         if (
-            not stat.S_ISDIR(directory.st_mode)
-            or not stat.S_ISREG(status.st_mode)
+            not stat.S_ISREG(status.st_mode)
             or {directory.st_uid, status.st_uid} != {os.geteuid()}
-            or (directory.st_mode | status.st_mode) & 0o077
+            or (directory.st_mode | status.st_mode) & 0o077  # also refuses a linked directory: links are 0777
         ):
             raise CredentialError("the credential file and its directory must be private to the runner account")
         raw = file.read(4097)
@@ -62,7 +61,7 @@ def load_credentials(reference: str) -> Credentials:
         valid = set(document) == {"access_key", "secret_key"} and all(
             value.isascii() and value.isprintable() and " " not in value for value in (access_key, secret_key)
         ) and len(access_key) >= 3 and len(secret_key) >= 8 and len(raw) <= 4096
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         valid = False
     if not valid:
         raise CredentialError("the credential file must hold only access_key and secret_key")

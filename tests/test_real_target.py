@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ from aistor_validation import cli, credentials, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
 from aistor_validation.engine import PROBE_ID, RunConflict
-from aistor_validation.errors import PermissionDenied, RequestTimeout
+from aistor_validation.errors import PermissionDenied, RequestNotSent, RequestTimeout
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.s3_adapter import CredentialNotLimited, S3Adapter, ServiceBusy, UnexpectedAnswer
 from tests.s3_stub import Stub, send
@@ -74,6 +75,7 @@ class RealTargetTestCase(unittest.TestCase):
 
     def make_profile(self, *, cluster=None, attested=True, **environment):
         profile = copy.deepcopy(PROFILE)
+        profile["test_identity_alias"] = "secretref://lab-a"
         profile["environment"].update(
             environment_disposition="DISPOSABLE", runner_id_sha256=runner.runner_id_sha256(),
             clusters=[{
@@ -156,16 +158,78 @@ class ProbeTests(RealTargetTestCase):
         left = [r["name"] for r in self.report()["resource_registry"] if r["state"] != "DELETE_CONFIRMED"]
         self.assertEqual(left, list(self.stub.buckets))  # never deleted without proof, never hidden
         self.assertNotIn("DeleteBucket", self.stub.operations())
+        self.assertEqual(output["reason"], "ownership_rule_not_supported")
+        results = {a["name"]: a["passed"] for a in self.report()["scenarios"][0]["assertions"]}
+        self.assertEqual(results, {"tag_sent_with_create_is_stored": False, "repeated_create_conflicts": True})
+        self.assertEqual(self.stub.operations().count("CreateBucket"), 2)
+
+    def third_create(self, action):
+        """Misbehave only for the second bucket's create."""
+        def answer(handler):
+            return action(handler) if self.stub.operations().count("CreateBucket") == 3 else None
+        self.stub.answers["CreateBucket"] = answer
+
+    def test_second_create_that_fails_is_not_blamed_on_the_product(self):
+        def refuse(status, code):
+            def reply(handler):
+                send(handler, status, f"<Error><Code>{code}</Code></Error>".encode())
+                return "handled"
+            return reply
+
+        def drop(handler):
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            handler.close_connection = True
+            return "handled"
+
+        original = S3Adapter.create_bucket
+
+        def not_sent(adapter, name, marker, **options):
+            if options.get("lose_reply"):
+                raise RequestNotSent("no connection")
+            return original(adapter, name, marker)
+
+        for name, action, reason, code in (
+            ("busy", refuse(503, "SlowDown"), "connectivity_failure", "SlowDown"),
+            ("refused", refuse(403, "AccessDenied"), "authorization_failure", "AccessDenied"),
+            ("dropped", drop, "connectivity_failure", "ResponseLost"),
+            ("not sent", None, "connectivity_failure", "RequestNotSent"),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                self.output = Path(directory)
+                self.stub.requests.clear()
+                self.stub.answers.clear()
+                if action:
+                    self.third_create(action)
+                with patch.object(S3Adapter, "create_bucket", original if action else not_sent):
+                    _, output = self.cli("run")
+                self.assertEqual((output["observed_test_outcome"], output["reason"]), ("INCONCLUSIVE", reason))
+                codes = [e.get("error_code") for e in self.report()["evidence"] if e["operation"] == "CreateBucket"]
+                self.assertIn(code, codes)
+                self.assertNotIn("ReplyDiscarded", codes)
+                self.assertEqual(self.stub.buckets, {})
+
+    def test_really_lost_reply_still_proves_the_rule(self):
+        def create_then_drop(handler):
+            self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {
+                "avf-ownership-marker": read_json(self.output / "r1/registry.json")["ownership_marker"]}
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            handler.close_connection = True
+            return "handled"
+
+        self.third_create(create_then_drop)
+        self.assertEqual(self.cli("run")[0], 0)
+        self.assertEqual(self.stub.buckets, {})
 
     def test_repeated_create_that_succeeds_fails_and_is_cleaned(self):
         self.stub.repeat_create_succeeds = True
         _, output = self.cli("run")
         self.assertEqual((output["observed_test_outcome"], output["cleanup_outcome"]), ("FAIL", "SUCCEEDED"))
+        self.assertEqual(output["reason"], "ownership_rule_not_supported")
         self.assertEqual(self.stub.buckets, {})
 
     def test_lost_reply_is_hidden_from_the_evidence(self):
         self.cli("run")
-        lost = [e for e in self.report()["evidence"] if e.get("error_code") == "ResponseLost"]
+        lost = [e for e in self.report()["evidence"] if e.get("error_code") == "ReplyDiscarded"]
         self.assertEqual(len(lost), 1)
         self.assertNotIn("http_status", lost[0])
 
@@ -277,6 +341,16 @@ class ServerInfoTests(RealTargetTestCase):
         self.assertTrue(headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=avf-runner/"))
         self.assertEqual(headers["user-agent"], "aistor-validation")
 
+    def test_proxy_settings_are_ignored(self):
+        proxy = Stub()
+        self.addCleanup(proxy.close)
+        with patch.dict(os.environ, {"HTTPS_PROXY": proxy.url, "https_proxy": proxy.url, "NO_PROXY": "", "no_proxy": ""}):
+            S3Adapter(
+                endpoint=self.stub.url, credentials=load_credentials("secretref://lab-a"), ca_bundle=CERTIFICATE[0],
+                request_timeout_seconds=0.5, max_object_size_bytes=1024,
+            ).check_target()
+        self.assertEqual(proxy.requests, [])
+
     def test_unusable_answers_identify_nothing(self):
         elsewhere = Stub(CERTIFICATE)
         self.addCleanup(elsewhere.close)
@@ -365,6 +439,11 @@ class CredentialFileTests(RealTargetTestCase):
         path.symlink_to(self.secrets / "real.json")
         self.refused()
         path.unlink()
+        with patch.object(credentials, "SECRET_DIRECTORY", self.dir / "link"):
+            (self.dir / "link").symlink_to(self.secrets)
+            self.write_secret({"access_key": "avf-runner", "secret_key": SECRET})
+            self.refused()
+            path.unlink()
         os.mkfifo(path, 0o600)
         self.assertIn("must be private", self.refused())
         path.unlink()
@@ -373,7 +452,7 @@ class CredentialFileTests(RealTargetTestCase):
 
     def test_bad_content(self):
         good = {"access_key": "avf-runner", "secret_key": SECRET}
-        for document in ("", "[]", '"x"', "null", f"{SECRET}", {**good, "extra": 1}, {"access_key": "avf-runner"},
+        for document in ("", "[" * 4000, "[]", '"x"', "null", f"{SECRET}", {**good, "extra": 1}, {"access_key": "avf-runner"},
                          {**good, "secret_key": "short"}, {**good, "secret_key": f"{SECRET}\n"}, {**good, "secret_key": 5},
                          {**good, "access_key": ""}, json.dumps(good) + " " * 5000):
             with self.subTest(document=str(document)[:20]):
@@ -406,6 +485,12 @@ class ProfileTests(RealTargetTestCase):
         profile = copy.deepcopy(PROFILE)
         profile["environment"]["clusters"][0]["ca_bundle"] = "/etc/ca.pem"
         self.assertIn("needs an endpoint", self.refused(profile))
+
+    def test_simulated_identity_label_is_refused(self):
+        profile = self.make_profile(attested=False, environment_disposition="PRESERVATION_REQUIRED")
+        validate_profile(profile)
+        profile["test_identity_alias"] = "fake://tenant-writer"
+        self.assertIn("test_identity_alias", self.refused(profile))
 
     def test_attestation_covers_the_endpoint(self):
         profile = self.make_profile()

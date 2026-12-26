@@ -61,3 +61,9 @@ class RequestTimeout(AdapterError):
 class ResponseLost(AdapterError):
     code = "ResponseLost"
     category = "connectivity"
+
+
+class ReplyDiscarded(ResponseLost):
+    """The create succeeded and the probe hid the answer on purpose."""
+
+    code = "ReplyDiscarded"

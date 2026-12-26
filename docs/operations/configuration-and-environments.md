@@ -99,7 +99,10 @@ Start from the example, keep it outside the repository, and change these fields:
 
 | Field | Value |
 |---|---|
+| `test_identity_alias` | The same `secretref://NAME` as below |
+| `environment.name`, `profile_revision` | Your own labels. They appear in the report |
 | `clusters` | Exactly one cluster, for Phase 1B |
+| `clusters[0].alias` | The cluster's name, for example `cl1miniossl` |
 | `clusters[0].endpoint` | `https://` and a host, with an optional port. Nothing else |
 | `clusters[0].ca_bundle` | Only if the certificate is not publicly trusted: absolute path of a PEM file |
 | `clusters[0].expected_identity` | The deployment ID, confirmed by the owner |

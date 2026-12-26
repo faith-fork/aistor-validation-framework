@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, ResourceAlreadyExists, ResponseLost
+from .errors import AdapterError, ReplyDiscarded, ResourceAlreadyExists, ResponseLost
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
@@ -309,7 +309,8 @@ class RunEngine:
         try:
             self._bucket_probe() if self.scenario_id == PROBE_ID else self._crud_scenario()
         except AssertionMismatch:
-            return "FAIL", "assertion_failed"
+            # For the probe this means "our ownership rule does not work here", not "the product is wrong".
+            return "FAIL", "ownership_rule_not_supported" if self.scenario_id == PROBE_ID else "assertion_failed"
         except RunCancelled:
             return "INCONCLUSIVE", "run_cancelled"
         except Exception as exc:  # interruptions are BaseException and deliberately escape
@@ -329,7 +330,9 @@ class RunEngine:
         first, second = f"{self.registry.prefix}probe-a", f"{self.registry.prefix}probe-b"
 
         first_id = self._create("bucket", first, "CreateBucket", lambda: self.adapter.create_bucket(first, marker))
-        self._assert("tag_sent_with_create_is_stored", first, marker, self._inspect("bucket", first)["ownership_marker"])
+        stored = self._inspect("bucket", first)["ownership_marker"]
+        # Even without the tag, the decision needs the answer to the repeated create.
+        tag_stored = self._assert("tag_sent_with_create_is_stored", first, marker, stored, stop=False)
 
         self._checkpoint()
         try:  # creates nothing new, so it needs no record of its own
@@ -338,15 +341,19 @@ class RunEngine:
         except ResourceAlreadyExists:
             repeated = "conflict"
         self._assert("repeated_create_conflicts", first, "conflict", repeated)
+        if not tag_stored:
+            raise AssertionMismatch("tag_sent_with_create_is_stored")
 
         try:
             self._create("bucket", second, "CreateBucket",
                          lambda: self.adapter.create_bucket(second, marker, lose_reply=True))
-        except ResponseLost:
-            pass
+        except ResponseLost as exc:
+            lost = exc
+        observed = self._inspect("bucket", second)
+        if not observed["exists"] and not isinstance(lost, ReplyDiscarded):
+            raise lost  # the connection really failed and nothing was created: says nothing about the product
         state = next(r["state"] for r in self.registry.ordered_records() if r["name"] == second)
         self._assert("create_without_reply_is_unknown", second, "STATE_UNKNOWN", state)
-        observed = self._inspect("bucket", second)
         self._assert("marker_resolves_create_without_reply", second, marker, observed["ownership_marker"])
 
         self._checkpoint()
@@ -626,13 +633,14 @@ class RunEngine:
     def _presence(self, resource_type: str, name: str) -> str:
         return "present" if self._inspect(resource_type, name)["exists"] else "absent"
 
-    def _assert(self, name: str, resource: str, expected: Any, observed: Any) -> None:
+    def _assert(self, name: str, resource: str, expected: Any, observed: Any, *, stop: bool = True) -> bool:
         passed = expected == observed
         assertion = {"name": name, "passed": passed, "expected": expected, "observed": observed}
         self._evidence("Assertion", resource, "PASSED" if passed else "FAILED", assertion=assertion)
         self._persist_state(assertions=[*self.state["assertions"], assertion])
-        if not passed:
+        if not passed and stop:
             raise AssertionMismatch(name)
+        return passed
 
     def _evidence(self, operation: str, resource: str, status: str, **fields: Any) -> None:
         self.evidence.add(

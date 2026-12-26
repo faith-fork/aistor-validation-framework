@@ -16,6 +16,7 @@ from .errors import (
     BucketNotEmpty,
     PermissionDenied,
     ProductError,
+    ReplyDiscarded,
     RequestNotSent,
     RequestTimeout,
     ResourceAlreadyExists,
@@ -83,7 +84,7 @@ class FakeS3Adapter:
                 raise ResourceAlreadyExists("bucket already exists")
             self.buckets[name] = ownership_marker
         if lose_reply:
-            raise ResponseLost("the answer was discarded on purpose")
+            raise ReplyDiscarded("the answer was discarded on purpose")
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         with self._request("PutObject", "s3:PutObject"):

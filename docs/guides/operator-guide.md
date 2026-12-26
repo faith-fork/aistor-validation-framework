@@ -47,7 +47,7 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 | Test outcome | Meaning |
 |---|---|
 | `PASS` | Every required assertion was true |
-| `FAIL` | The service answered incorrectly |
+| `FAIL` | The service answered incorrectly. For the ownership probe it only means that the framework's ownership rule does not work there |
 | `INCONCLUSIVE` | Identity, permission, connectivity or name conflict; says nothing about the product |
 | `SKIPPED` | A prerequisite was missing |
 | `ERROR` | The framework or adapter misbehaved |
@@ -127,6 +127,7 @@ Only `S3-BKT-PROBE-001` is allowed. It creates two empty `avf-` buckets, checks 
    ```
 
    Continue only if it exits with 0 and `identity_matches` is `true`.
+   `false` or an error means: stop. Exit code 0 does not prove how narrow the credential is; the policy decides that.
 4. Run the probe:
 
    ```sh

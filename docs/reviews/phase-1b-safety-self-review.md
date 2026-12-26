@@ -69,4 +69,17 @@ This does not approve Phase 1B as a whole or authorize a cluster run.
 
 ## Added after the approval
 
-The path to a real cluster: profile endpoint, credential file, deployment ID check, credential limit check, the gate in the engine, `check-target` and the probe scenario. Tested in `tests/test_real_target.py` against an https server on this machine. **Checked only by its author; not approved.**
+The path to a real cluster: profile endpoint, credential file, deployment ID check, credential limit check, the gate in the engine, `check-target` and the probe scenario. Tested in `tests/test_real_target.py` against an https server on this machine.
+
+A separate Claude agent reviewed it at `250f246` and requested **changes**. It found no way past the gate, no wrong deletion and no leak.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | Medium | A failed second create was reported as a product failure, and its cause was hidden | Only a successful answer is discarded; other failures are `INCONCLUSIVE` with their cause |
+| 2 | Medium | If the tag is ignored, the repeated create was never tried | It is tried before stopping |
+| 3 | Low | `FAIL` of the probe read as a product defect | Own reason, `ownership_rule_not_supported`, and documented |
+| 4 to 6 | Low | Overclaim about the credential check; outdated developer guide; missing profile fields | Corrected |
+| 7 | Low | Export needs the credential file | Documented order: export, then remove |
+| 8, 9 | Low | Two checks without a test; one malformed credential file crashed | Fixed |
+
+The owner authorized the first probe run once these fixes were made. The fixes were checked only by their author.

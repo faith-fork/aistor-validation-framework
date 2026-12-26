@@ -40,6 +40,8 @@ First run [`check-target`](../guides/operator-guide.md#run-the-probe-on-a-real-c
 | Tag ignored or rejected, repeat create conflicts | Tag straight after a confirmed create. An unanswered create stays `UNKNOWN` for operator review |
 | Repeat create succeeds | A success reply alone is not ownership. Stop and redesign before any cleanup is automated |
 
+The probe answers the first and third rows, and an ignored tag. If AIStor **rejects** the tagged create, the probe stops there, and a second probe with an untagged create is needed. `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
+
 A random bucket name makes a collision unlikely. It is supporting evidence, not proof.
 
 ## Scope

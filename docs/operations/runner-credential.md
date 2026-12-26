@@ -64,6 +64,8 @@ mc -C "$DIR/$CLUSTER-mc" admin user list "avf-$CLUSTER"                         
 
 ## Remove it
 
+First reconcile any unfinished run and [export](../guides/operator-guide.md#export-the-evidence) the evidence you need. Both commands require the credential file.
+
 ```sh
 mc admin user disable "$CLUSTER" "$NAME"      # stops it at once
 mc admin user remove "$CLUSTER" "$NAME"

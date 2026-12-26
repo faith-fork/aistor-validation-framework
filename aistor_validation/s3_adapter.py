@@ -33,6 +33,7 @@ from .errors import (
     BucketNotEmpty,
     PermissionDenied,
     ProductError,
+    ReplyDiscarded,
     RequestNotSent,
     RequestTimeout,
     ResourceAlreadyExists,
@@ -169,8 +170,8 @@ class S3Adapter:
     def check_target(self) -> None:
         """Read-only. Run before anything is changed, by both run and reconcile.
 
-        Asks the cluster for its deployment ID, and proves that the credential is limited to the
-        framework's names. The caller compares the ID with the profile.
+        Asks the cluster for its deployment ID, and refuses a credential that can look at any
+        bucket, such as an administrator's. It cannot prove narrower limits. The caller compares the ID with the profile.
         """
         self.cluster_identity = self.aistor_version = self.server_count = None
         headers, info = self._server_info()
@@ -222,21 +223,17 @@ class S3Adapter:
     def create_bucket(self, name: str, ownership_marker: str, *, lose_reply: bool = False) -> None:
         """Send the marker with the create. Whether AIStor stores it must be read back.
 
-        ``lose_reply`` really sends the request, then hides the answer, as a dropped connection would.
+        ``lose_reply`` hides a successful answer, as a dropped connection would. A failure is not hidden.
         """
         _owned(name)
-        try:
-            self._send(
-                "create_bucket",
-                Bucket=name,
-                CreateBucketConfiguration={"Tags": [{"Key": MARKER_TAG, "Value": ownership_marker}]},
-            )
-        except AdapterError:
-            if not lose_reply:
-                raise
+        self._send(
+            "create_bucket",
+            Bucket=name,
+            CreateBucketConfiguration={"Tags": [{"Key": MARKER_TAG, "Value": ownership_marker}]},
+        )
         if lose_reply:
             self.last_answer = {}
-            raise ResponseLost("the answer was discarded on purpose")
+            raise ReplyDiscarded("the answer was discarded on purpose")
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         _owned(bucket, key)

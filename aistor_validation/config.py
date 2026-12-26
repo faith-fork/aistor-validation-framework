@@ -141,6 +141,8 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
         raise ProfileError("Phase 1A fake-adapter execution requires max_workers to equal 1")
 
     _reference(profile.get("test_identity_alias"), "test_identity_alias")
+    if "endpoint" in clusters[0] and profile["test_identity_alias"].startswith("fake://"):
+        raise ProfileError("test_identity_alias must be a secretref:// reference when a cluster has an endpoint")
 
 
 def _validate_connection(cluster: dict[str, Any], location: str) -> None:
