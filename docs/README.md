@@ -57,6 +57,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Engineering handoff](handoff/engineering-handoff.md)
 - [Hostile independent review brief for built-in IAM foundation](reviews/phase-0c-builtin-iam-hostile-review.md)
 - [Phase 1A review and fixes](reviews/phase-1a-independent-review.md)
+- [Phase 0B and 0D independent review brief](reviews/phase-0b-0d-review-brief.md)
 
 ## Tooling
 - [Fake-adapter CLI](../aistor_validation/cli.py)
