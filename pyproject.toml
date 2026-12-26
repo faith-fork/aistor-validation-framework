@@ -2,8 +2,9 @@
 name = "aistor-validation"
 version = "0.1.0"
 description = "AIStor validation framework (fake-adapter prototype; Linux only)"
-requires-python = ">=3.9"
-dependencies = []
+requires-python = ">=3.11"
+# Exact, because the adapter relies on boto3 internals to stop retries and redirects.
+dependencies = ["boto3==1.45.8"]
 
 [build-system]
 requires = ["setuptools>=61"]

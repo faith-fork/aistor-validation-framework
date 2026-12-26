@@ -1,0 +1,311 @@
+"""The boto3 adapter against a local stand-in. Nothing here is evidence about AIStor."""
+
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from aistor_validation.errors import (
+    AdapterError,
+    BucketNotEmpty,
+    PermissionDenied,
+    ProductError,
+    RequestNotSent,
+    RequestTimeout,
+    ResourceAlreadyExists,
+    ResponseLost,
+)
+from aistor_validation.evidence import sanitize
+from aistor_validation.s3_adapter import Credentials, S3Adapter, ServiceBusy, UnexpectedAnswer
+from tests.s3_stub import Stub, send
+from tests.test_fake_execution import PROFILE, PROFILE_HASH, RunEngine
+
+
+BUCKET = "avf-test-bucket"
+KEY = "avf-test-object"
+MARKER = "a" * 32
+CREDENTIALS = Credentials("synthetic-access", "synthetic-secret-value", "synthetic-session")
+
+
+def drop(handler):
+    """Close the connection without answering."""
+    handler.connection.shutdown(socket.SHUT_RDWR)
+    handler.close_connection = True
+    return "handled"
+
+
+class AdapterTestCase(unittest.TestCase):
+    def setUp(self):
+        self.stub = Stub()
+        self.addCleanup(self.stub.close)
+        self.adapter = self.build()
+
+    def build(self, **changes):
+        options = {
+            "endpoint": self.stub.url, "credentials": CREDENTIALS, "cluster_identity": "stub",
+            "request_timeout_seconds": 0.5, "max_object_size_bytes": 1024, **changes,
+        }
+        return S3Adapter(**options)
+
+    def fails(self, kind, action, *arguments, applied=None):
+        with self.assertRaises(kind) as caught:
+            action(*arguments)
+        self.assertIs(type(caught.exception), kind)
+        if applied is not None:
+            self.assertEqual(caught.exception.may_have_applied, applied)
+        return caught.exception
+
+
+class OperationTests(AdapterTestCase):
+    def test_full_cycle(self):
+        adapter = self.adapter
+        adapter.create_bucket(BUCKET, MARKER)
+        self.assertEqual(adapter.inspect_resource("bucket", BUCKET), {"exists": True, "ownership_marker": MARKER})
+        metadata = {"avf-ownership-marker": MARKER, "test-run-id": "r"}
+        adapter.put_object(BUCKET, KEY, b"payload", metadata)
+        self.assertEqual(adapter.get_object(BUCKET, KEY), b"payload")
+        self.assertEqual(adapter.head_object(BUCKET, KEY), {"content_length": 7, "metadata": metadata})
+        self.assertEqual(adapter.inspect_resource("object", f"{BUCKET}/{KEY}")["ownership_marker"], MARKER)
+        self.fails(BucketNotEmpty, adapter.delete_bucket, BUCKET, applied=False)
+        adapter.delete_resource("object", f"{BUCKET}/{KEY}")
+        adapter.delete_resource("bucket", BUCKET)
+        absent = {"exists": False, "ownership_marker": None}
+        self.assertEqual(adapter.inspect_resource("object", f"{BUCKET}/{KEY}"), absent)
+        self.assertEqual(adapter.inspect_resource("bucket", BUCKET), absent)
+
+    def test_ignored_create_tag_is_visible(self):
+        self.stub.store_create_tags = False
+        self.adapter.create_bucket(BUCKET, MARKER)
+        self.assertEqual(self.adapter.inspect_resource("bucket", BUCKET), {"exists": True, "ownership_marker": None})
+
+    def test_names_outside_the_framework_are_never_changed(self):
+        for action, arguments in (
+            (self.adapter.create_bucket, ("customer", MARKER)),
+            (self.adapter.delete_bucket, ("customer",)),
+            (self.adapter.delete_resource, ("bucket", "customer")),
+            (self.adapter.put_object, ("customer", KEY, b"", {})),
+            (self.adapter.put_object, (BUCKET, "customer", b"", {})),
+            (self.adapter.delete_object, (BUCKET, "customer")),
+            (self.adapter.delete_resource, ("object", f"customer/{KEY}")),
+        ):
+            with self.subTest(action=action.__name__, arguments=arguments):
+                self.fails(AdapterError, action, *arguments, applied=False)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_size_limit_applies_both_ways(self):
+        self.fails(RequestNotSent, self.adapter.put_object, BUCKET, KEY, b"x" * 1025, {}, applied=False)
+        self.assertEqual(self.stub.requests, [])
+        self.stub.objects[(BUCKET, KEY)] = (b"x" * 1025, {})
+        self.fails(UnexpectedAnswer, self.adapter.get_object, BUCKET, KEY)
+
+
+class ErrorTests(AdapterTestCase):
+    def test_service_errors(self):
+        for status, code, kind, applied in (
+            (409, "BucketAlreadyExists", ResourceAlreadyExists, False),
+            (409, "BucketAlreadyOwnedByYou", ResourceAlreadyExists, False),
+            (403, "AccessDenied", PermissionDenied, False),
+            (403, "SomethingNew", PermissionDenied, False),
+            (400, "ExpiredToken", PermissionDenied, False),
+            (503, "SlowDown", ServiceBusy, True),
+            (500, "InternalError", ProductError, True),
+            (501, "NotImplemented", ProductError, True),
+        ):
+            with self.subTest(code=code):
+                self.stub.answers["CreateBucket"] = (status, code, None)
+                error = self.fails(kind, self.adapter.create_bucket, BUCKET, MARKER, applied=applied)
+                self.assertEqual(error.code, code)
+
+    def test_server_text_is_not_trusted(self):
+        self.stub.answers["CreateBucket"] = (500, "synthetic-secret-value http://x/?a=b", None)
+        error = self.fails(ProductError, self.adapter.create_bucket, BUCKET, MARKER)
+        self.assertEqual((error.code, str(error)), ("ProductError", "the service returned an error"))
+        self.assertIsNone(error.__cause__)
+
+    def test_only_s3_can_say_a_resource_is_absent(self):
+        no_id = {"x-amz-request-id": None}
+        for operation, target in (("HeadBucket", ("bucket", BUCKET)), ("HeadObject", ("object", f"{BUCKET}/{KEY}"))):
+            for answer, kind in (
+                ((404, "", no_id), UnexpectedAnswer),  # a load balancer's own 404
+                ((200, "", no_id), UnexpectedAnswer),
+                ((403, "", None), PermissionDenied),
+                ((500, "", None), ProductError),
+                ((503, "", None), ServiceBusy),
+            ):
+                with self.subTest(operation=operation, answer=answer):
+                    self.stub.answers[operation] = answer
+                    self.fails(kind, self.adapter.inspect_resource, *target)
+
+    def test_unreadable_marker_is_an_error_not_a_missing_marker(self):
+        self.adapter.create_bucket(BUCKET, MARKER)
+        for status, code, kind in ((403, "AccessDenied", PermissionDenied), (500, "InternalError", ProductError)):
+            with self.subTest(code=code):
+                self.stub.answers["GetBucketTagging"] = (status, code, None)
+                self.fails(kind, self.adapter.inspect_resource, "bucket", BUCKET)
+
+    def test_delete_accepted_by_something_else_is_not_success(self):
+        self.stub.answers["DeleteBucket"] = (204, "", {"x-amz-request-id": None})
+        self.fails(UnexpectedAnswer, self.adapter.delete_bucket, BUCKET)
+
+
+class ConnectionTests(AdapterTestCase):
+    def test_no_connection_means_not_applied(self):
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))  # bound but not listening
+            adapter = self.build(endpoint=f"http://127.0.0.1:{unused.getsockname()[1]}")
+            self.fails(RequestNotSent, adapter.create_bucket, BUCKET, MARKER, applied=False)
+
+    def test_lost_and_late_answers_are_uncertain_and_sent_once(self):
+        def late(handler):
+            time.sleep(1)
+            return drop(handler)
+
+        for label, answer, kind in (("lost", drop, ResponseLost), ("late", late, RequestTimeout)):
+            with self.subTest(label=label):
+                self.stub.requests.clear()
+                self.stub.answers["CreateBucket"] = answer
+                self.fails(kind, self.adapter.create_bucket, BUCKET, MARKER, applied=True)
+                self.assertEqual(self.stub.operations(), ["CreateBucket"])
+
+    def test_errors_and_redirects_are_never_resent(self):
+        elsewhere = Stub()
+        self.addCleanup(elsewhere.close)
+        no_region = {"Location": f"{elsewhere.url}/{BUCKET}"}  # boto3 would ask HeadBucket for the region
+        location = {**no_region, "x-amz-bucket-region": "eu-west-1"}
+        calls = {
+            "CreateBucket": lambda: self.adapter.create_bucket(BUCKET, MARKER),
+            "HeadBucket": lambda: self.adapter.inspect_resource("bucket", BUCKET),
+            "PutObject": lambda: self.adapter.put_object(BUCKET, KEY, b"x", {}),
+            "DeleteObject": lambda: self.adapter.delete_object(BUCKET, KEY),
+        }
+        for operation, call in calls.items():
+            for status, code, headers in (
+                (500, "InternalError", None), (503, "SlowDown", None), (429, "TooManyRequests", None),
+                (400, "RequestTimeout", None), (301, "PermanentRedirect", location), (302, "", location),
+                (307, "TemporaryRedirect", location), (400, "AuthorizationHeaderMalformed", location),
+                (400, "IllegalLocationConstraintException", location), (301, "PermanentRedirect", no_region),
+            ):
+                with self.subTest(operation=operation, status=status, code=code):
+                    self.stub.requests.clear()
+                    self.stub.answers[operation] = (status, code, headers)
+                    with self.assertRaises(AdapterError) as caught:
+                        call()
+                    self.assertEqual(type(caught.exception) is UnexpectedAnswer, status < 400)
+                    self.assertEqual(self.stub.operations(), [operation])
+        self.assertEqual(elsewhere.requests, [])
+
+    def test_partial_and_slow_bodies_are_not_accepted(self):
+        def partial(handler):
+            handler.send_response(200)
+            handler.send_header("x-amz-request-id", "stub")
+            handler.send_header("Content-Length", "100")
+            handler.end_headers()
+            handler.wfile.write(b"short")
+            handler.wfile.flush()
+            return drop(handler)
+
+        def stalled(handler):
+            handler.send_response(200)
+            handler.send_header("x-amz-request-id", "stub")
+            handler.send_header("Content-Length", "100")
+            handler.end_headers()
+            handler.wfile.write(b"short")
+            handler.wfile.flush()
+            time.sleep(1)
+            return drop(handler)
+
+        def trickle(handler):  # never silent long enough for a socket timeout
+            handler.send_response(200)
+            handler.send_header("x-amz-request-id", "stub")
+            handler.send_header("Content-Length", "20")
+            handler.end_headers()
+            for _ in range(20):
+                handler.wfile.write(b"x")
+                handler.wfile.flush()
+                time.sleep(0.1)
+            return "handled"
+
+        for label, answer, kind in (
+            ("partial", partial, ResponseLost), ("stalled", stalled, ResponseLost), ("trickle", trickle, RequestTimeout),
+        ):
+            with self.subTest(label=label):
+                self.stub.answers["GetObject"] = answer
+                started = time.monotonic()
+                self.fails(kind, self.adapter.get_object, BUCKET, KEY)
+                self.assertLess(time.monotonic() - started, 1.2)
+
+
+class ConfigurationTests(AdapterTestCase):
+    def test_environment_and_home_files_are_ignored(self):
+        trap = Stub()
+        self.addCleanup(trap.close)
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / ".aws" / "config"
+            config.parent.mkdir()
+            config.write_text(f"[default]\naws_access_key_id = wrong\naws_secret_access_key = wrong\n"
+                              f"endpoint_url = {trap.url}\nmax_attempts = 9\nca_bundle = /missing\n"
+                              "s3 =\n    use_accelerate_endpoint = true\n    payload_signing_enabled = false\n", encoding="utf-8")
+            (config.parent / "credentials").write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+            hostile = {
+                "HOME": directory,
+                "AWS_CONFIG_FILE": str(config), "AWS_SHARED_CREDENTIALS_FILE": str(config), "AWS_PROFILE": "missing",
+                "AWS_ACCESS_KEY_ID": "wrong", "AWS_SECRET_ACCESS_KEY": "wrong", "AWS_SESSION_TOKEN": "wrong",
+                "AWS_ENDPOINT_URL": trap.url, "AWS_ENDPOINT_URL_S3": trap.url, "AWS_MAX_ATTEMPTS": "9",
+                "AWS_USE_FIPS_ENDPOINT": "true", "AWS_USE_DUALSTACK_ENDPOINT": "true", "AWS_CSM_ENABLED": "true",
+                "HTTP_PROXY": trap.url, "http_proxy": trap.url, "ALL_PROXY": trap.url, "AWS_REGION": "wrong-1",
+            }
+            with patch.dict(os.environ, hostile):
+                adapter = self.build()
+                adapter.create_bucket(BUCKET, MARKER)
+                self.stub.answers["HeadBucket"] = (500, "InternalError", None)
+                self.fails(ProductError, adapter.inspect_resource, "bucket", BUCKET)
+        self.assertEqual(self.stub.operations(), ["CreateBucket", "HeadBucket"])
+        self.assertEqual(trap.requests, [])
+        headers = self.stub.requests[0][1]
+        self.assertIn("Credential=synthetic-access/", headers["Authorization"])
+        self.assertIn("/us-east-1/s3/", headers["Authorization"])
+        self.assertEqual(headers["X-Amz-Security-Token"], "synthetic-session")
+
+    def test_unsafe_endpoints_are_refused(self):
+        for endpoint in ("http://storage.example", "http://10.0.0.1:9000", "https://user:pass@storage.example",
+                         "https://storage.example/path", "https://storage.example?x=1", "storage.example", "ftp://127.0.0.1", ""):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                self.build(endpoint=endpoint)
+        self.build(endpoint="https://storage.example:9000")
+
+    def test_untrusted_certificate_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key, certificate = Path(directory) / "key.pem", Path(directory) / "cert.pem"
+            subprocess.run(
+                [shutil.which("openssl") or "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                 "-subj", "/CN=stub", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(certificate)],
+                check=True, capture_output=True,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(certificate, key)
+            self.stub.server.socket = context.wrap_socket(self.stub.server.socket, server_side=True)
+            endpoint = self.stub.url.replace("http:", "https:")
+            self.fails(ResponseLost, self.build(endpoint=endpoint).create_bucket, BUCKET, MARKER)
+            self.assertEqual(self.stub.requests, [])
+            self.build(endpoint=endpoint, ca_bundle=str(certificate)).create_bucket(BUCKET, MARKER)
+            self.assertEqual(self.stub.operations(), ["CreateBucket"])
+
+    def test_credentials_do_not_appear_in_text(self):
+        for text in (repr(CREDENTIALS), str(CREDENTIALS), repr(self.adapter)):
+            self.assertNotIn("synthetic-", text)
+        cleaned = sanitize({"m": " ".join(CREDENTIALS.secret_values())}, CREDENTIALS.secret_values())
+        self.assertNotIn("synthetic", cleaned["m"])
+
+    def test_engine_still_refuses_a_real_target(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            RunEngine(profile=PROFILE, profile_sha256=PROFILE_HASH, adapter=self.adapter, output_root=directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

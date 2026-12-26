@@ -38,21 +38,34 @@ A delete is `DELETE_CONFIRMED` only after a separate read shows the resource is 
 
 Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives `FAIL`; `authorization`, `connectivity` and `conflict` give `INCONCLUSIVE`; anything else gives `ERROR`. Leave `may_have_applied` as `True` unless the request certainly had no effect.
 
+## The S3 adapter
+
+`s3_adapter.py` uses `boto3`. It is **not connected** to the engine or command line, and has only run against `tests/s3_stub.py` on this machine. The engine still refuses real targets.
+
+- It sends each request once. Retries and region redirects are blocked, because either could repeat a write without the framework knowing.
+- It ignores `~/.aws`, `AWS_*` variables and proxy settings. Endpoint, credential and certificate bundle are passed in.
+- It changes only buckets and objects whose names start with `avf-`.
+- An answer without an S3 request ID proves nothing, so a load balancer's 404 is not taken as "gone".
+- Error text from the service is dropped. Only a plain error code is kept.
+
+`boto3` is pinned exactly because two of these guards depend on its internals. After changing the version, run `tests.test_s3_adapter`.
+
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests
-python3 -m unittest tests.test_fake_execution.OwnershipTests   # one group
-python3 -m unittest tests.test_run_safety                      # cancellation, locks, evidence, secrets
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python -m unittest tests.test_fake_execution.OwnershipTests   # one group
+.venv/bin/python -m unittest tests.test_run_safety                      # cancellation, locks, evidence, secrets
+.venv/bin/python -m unittest tests.test_s3_adapter                      # boto3 adapter against a local stand-in
 ```
 
 When you change a report field, update the schema in `schemas/`; `tests/test_schemas.py` compares the two. `FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
 
-## Known limits before a real adapter
+## Known limits before a real run
 
 - **Ownership marker on buckets.** The fake stores a marker atomically with the bucket. Phase 1B must establish how AIStor can do this. Without it, an unanswered bucket create must stop for operator review.
-- **Existence checks.** The fake's `inspect_resource` returns existence and marker together. A real adapter must map this to S3 reads and tell "not found" from "access denied".
-- **Timeouts are simulated.** The fake compares configured latency with the limit; nothing is really interrupted.
+- **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
+- **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends its headers very slowly can exceed it.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
 - **The engine contains its only scenario.** Extract a scenario interface when adding the second.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.

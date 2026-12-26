@@ -39,7 +39,8 @@ The agreed test stages and the rule for blocking an AIStor upgrade are in the [q
 This command validates the example two-cluster profile, then runs one PutObject → GetObject → HeadObject → DeleteObject scenario against an simulated cluster stored in a local file. It does not contact AIStor or prove product compatibility.
 
 ```sh
-python3 -m aistor_validation run \
+python3.11 -m venv .venv && .venv/bin/python -m pip install boto3==1.45.8   # once
+.venv/bin/python -m aistor_validation run \
   --profile examples/fake-environment.json \
   --output-dir .local/runs
 ```
@@ -49,7 +50,7 @@ The run writes `run.json`, `report.html`, `registry.json`, `evidence.json`, and 
 Run all repository tests with:
 
 ```sh
-python3 -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 ## Documentation map

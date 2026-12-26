@@ -13,7 +13,7 @@ Run directories may be under `.local/`. Read only the one the user names.
 4. **Reconcile:**
 
    ```sh
-   python3 -m aistor_validation reconcile --profile <profile> --output-dir <dir> --run-id <id>
+   .venv/bin/python -m aistor_validation reconcile --profile <profile> --output-dir <dir> --run-id <id>
    ```
 
 5. **Interpret the result** with the tables in `docs/guides/operator-guide.md`:

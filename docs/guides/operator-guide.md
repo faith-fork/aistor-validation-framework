@@ -1,11 +1,15 @@
 # Operator guide
 
-This version runs **one scenario against a simulated cluster**. It cannot contact AIStor. Requires Linux and Python 3.9 or later; there are no other dependencies.
+This version runs **one scenario against a simulated cluster**. It cannot contact AIStor. Requires Linux, Python 3.11 or later and `boto3`. Set up once:
+
+```sh
+python3.11 -m venv .venv && .venv/bin/python -m pip install boto3==1.45.8   # once
+```
 
 ## Run
 
 ```sh
-python3 -m aistor_validation run \
+.venv/bin/python -m aistor_validation run \
   --profile examples/fake-environment.json \
   --output-dir .local/runs
 ```
@@ -67,21 +71,21 @@ Press Ctrl-C **once**. The run finishes its current request, cleans up and repor
 Evidence is kept for [at most 7 days](../design/results-and-reporting.md#32-access-retention-and-deletion). The destination must be outside every tested cluster.
 
 ```sh
-python3 -m aistor_validation export --profile examples/fake-environment.json \
+.venv/bin/python -m aistor_validation export --profile examples/fake-environment.json \
   --output-dir .local/runs --run-id <run-id> --destination <directory> --exported-by <your-label>
-python3 -m aistor_validation verify --package <directory>/<run-id> --manifest-sha256 <digest from the receipt>
+.venv/bin/python -m aistor_validation verify --package <directory>/<run-id> --manifest-sha256 <digest from the receipt>
 ```
 
 Save the printed receipt somewhere the runner account cannot change. Without it, `verify` cannot show that the package is unchanged.
 
 ## Choose the runner host
 
-Only one host may test a cluster. On that host, run `python3 -m aistor_validation runner-id` and put the value in the profile as `environment.runner_id_sha256`. A simulation may leave it out; a real target may not. If another run is using the cluster, the command is refused.
+Only one host may test a cluster. On that host, run `.venv/bin/python -m aistor_validation runner-id` and put the value in the profile as `environment.runner_id_sha256`. A simulation may leave it out; a real target may not. If another run is using the cluster, the command is refused.
 
 ## Recover an interrupted run
 
 ```sh
-python3 -m aistor_validation reconcile \
+.venv/bin/python -m aistor_validation reconcile \
   --profile examples/fake-environment.json \
   --output-dir .local/runs \
   --run-id <run-id>
@@ -98,7 +102,7 @@ If the outcome is `UNKNOWN`:
 ## Attest a disposable environment
 
 1. Finish the profile, including `profile_revision` and `"environment_disposition": "DISPOSABLE"`.
-2. Run `python3 -m aistor_validation profile-digest --profile <file>`.
+2. Run `.venv/bin/python -m aistor_validation profile-digest --profile <file>`.
 3. Add a `disposable_attestation` to **each** cluster, naming that cluster's identity, with the digest as `profile_content_sha256`. Fields are listed in the [configuration contract](../operations/configuration-and-environments.md).
 
 Any later profile change invalidates both attestations. An attestation never enables high-risk tests by itself.

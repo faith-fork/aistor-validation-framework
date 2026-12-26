@@ -11,11 +11,12 @@ A framework that tests MinIO AIStor's S3 API and platform features on two lab cl
 ## Commands
 
 ```sh
-python3 -m unittest discover -s tests
-python3 -m aistor_validation run --profile examples/fake-environment.json --output-dir .local/runs
+python3.11 -m venv .venv && .venv/bin/python -m pip install boto3==1.45.8   # once
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python -m aistor_validation run --profile examples/fake-environment.json --output-dir .local/runs
 ```
 
-Linux, Python 3.9+, standard library only. Ask before adding a dependency.
+Linux, Python 3.11+. `boto3` is the only dependency, pinned in `pyproject.toml` and used only by `s3_adapter.py`. Ask before adding or upgrading one.
 
 ## Never, without the owner's explicit request in the current task
 

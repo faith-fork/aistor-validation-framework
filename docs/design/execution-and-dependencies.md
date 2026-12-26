@@ -161,5 +161,6 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, so it has not been exercised by a run | Review before Phase 1B |
 | Cluster-side runner restriction | Not set up on either cluster, and not proven | First cluster write |
 | Terminal redaction of resolved credentials | Implemented and tested with synthetic values. No real credential is resolved yet: the adapter must add that in `_resolve_known_secrets` | Review before Phase 1B |
+| Real S3 adapter | `s3_adapter.py`, tested only against a local stand-in and not connected to the engine | Review before Phase 1B |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

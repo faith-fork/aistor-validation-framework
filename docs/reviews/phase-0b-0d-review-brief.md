@@ -118,7 +118,7 @@ Points the re-reviewer should challenge:
 - Evidence retention is at most 7 days, by owner decision. Check that the exceptions, the upgrade baseline rule and the decision record are workable.
 - The owner confirmed the one-runner rule, the 60-minute limit and the retention exceptions on 2026-12-26.
 - Report version 2, the manifest, `run_status`, the runner lock and terminal redaction are now implemented against the fake, on `phase-1b-safety-foundations`. That code needs its own review.
-- `tests/schema_check.py` is a small checker written for this project, because the framework uses only the standard library. It covers only the keywords these schemas use, and refuses others.
+- `tests/schema_check.py` is a small checker written for this project, because the framework used only the standard library at the time. It covers only the keywords these schemas use, and refuses others.
 - High-risk confirmations and the cluster-side restriction are requirements, not working code.
 
 **What to re-review:** `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` to the head of `phase-1b-safety-foundations`. Record the exact commit in the decision.
