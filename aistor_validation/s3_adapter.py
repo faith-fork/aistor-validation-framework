@@ -46,7 +46,7 @@ from .errors import (
 OWNED_PREFIX = "avf-"
 MARKER_TAG = "avf-ownership-marker"
 STAND_IN_HEADER = "x-avf-test-stand-in"
-ACCOUNT_INFO_PATH = "/minio/admin/v4/accountinfo"  # what mc calls AccountInfo; not yet seen to work on a cluster
+ACCOUNT_INFO_PATH = "/minio/admin/v4/accountinfo"  # what mc calls AccountInfo
 MAX_POLICY_BYTES = 20 * 1024  # the AWS limit for a bucket policy
 MAX_POLICY_DEPTH = 20
 SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"

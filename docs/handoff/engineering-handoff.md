@@ -69,9 +69,9 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 ## Immediate implementation order
 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
-2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted, and the owner closed Phase 1B at `df775fc`. **Before the next cluster run,** `00323bc` and later changes need an independent review. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
+2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted, and the owner closed Phase 1B at `df775fc`. `00323bc` and later changes were independently reviewed at `dc52f2c`; the fixes made after that were not. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
-4. Next is the [core S3 plan](../testing/core-s3-plan.md). Its batch A is built and tested only locally. Keep the Keycloak layout open.
+4. Next is the [core S3 plan](../testing/core-s3-plan.md). Its batch A [passed](../testing/core-s3-plan.md#result-of-batch-a) once on `cl1miniossl`; batch B, multipart uploads, is next. Keep the Keycloak layout open.
 5. Do not run anything on a cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions

@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and [reviewed](../reviews/phase-1b-safety-self-review.md). The owner authorized one run of it on `cl1miniossl`.
+**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and [reviewed](../reviews/phase-1b-safety-self-review.md). It [passed](#result-of-batch-a) once on `cl1miniossl`. Another run needs the owner's request.
 
 ## Goal
 
@@ -8,11 +8,34 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 ## Before the first new cluster run
 
-1. An independent review of the changes in `00323bc` and later (condition of closing [Phase 1B](phase-1b-entry-plan.md#exit-criteria)).
+1. *Done at `dc52f2c`.* An independent review of the changes in `00323bc` and later (condition of closing [Phase 1B](phase-1b-entry-plan.md#exit-criteria)). The fixes that followed were checked only by their author.
 2. *Done.* The scenarios are in `scenarios.py`, separate from the engine.
 3. Let one run hold several scenarios, with one report. Today each run holds one.
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
-5. The owner updates the policy of the runner's user: `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
+5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
+
+## Result of batch A
+
+All five tests passed on `cl1miniossl` on 2026-12-26, AIStor release `2026-09-19T17:05:25Z`, framework commit `b327e6e`, with the bucket ownership probe `cl1-probe-2`. Nothing was left behind. Each ran once.
+
+| Run | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|---|
+| `cl1-obj-002-1` | `S3-OBJ-002` overwrite an object | 4 of 4 | `SAME` | `SUCCEEDED` | `a7ac1b112ac3991900e5d6d097fc7a8f79c5d1563c3122be22177b90ac892f6b` |
+| `cl1-obj-006-1` | `S3-OBJ-006` list objects | 9 of 9 | `SAME` | `SUCCEEDED` | `e96460dd566a0d74fc3f1742a6fff18b99755f35ac07cf0ad019ed93fc5f7728` |
+| `cl1-obj-004-1` | `S3-OBJ-004` copy an object | 6 of 6 | `SAME` | `SUCCEEDED` | `9c6895728d3c57590cd13e1130e939e5267ec714fe207495989f1ab4324c2aa4` |
+| `cl1-obj-008-1` | `S3-OBJ-008` partial and conditional reads | 6 of 6 | `SAME` | `SUCCEEDED` | `f326d3404fe5583e7e181d3afb98ca3c18d16ecb165fc6668b96e07684dab5ab` |
+| `cl1-obj-010-1` | `S3-OBJ-010` object tags | 3 of 3 | `SAME` | `SUCCEEDED` | `b4d59d3ac19d28798779cb83bf06c6853a732bd97057b9cec482a10d28823ed4` |
+
+This covers small files in an unversioned bucket, one request at a time. "Same" means only that these checks match the AWS pages they cite. It is not a statement of support by MinIO.
+
+Also seen on this release:
+
+- The limited user can read its own policy through the AccountInfo request, and the report shows it. It matches the policy that was set.
+- The new buckets had no bucket policy.
+- The permission names in the runner's policy work for object tags and bucket policies.
+- Reading the tags of a file without tags answers 200 with an empty list. AWS does not document this case.
+
+The packages were exported and verified, and are deleted by 2 January 2027 like [the earlier ones](phase-1b-entry-plan.md#evidence).
 
 ## Order
 
@@ -37,7 +60,7 @@ Batch A leaves out what the AWS pages read on 2026-12-26 do not state: copying a
 
 ## The report
 
-Each run writes `report.html`. It shows what the test is about, the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, the permissions the test needs, the result compared with AWS documentation, and the policies attached to the bucket and to the test user. Reading the user's own policy uses the request that `mc` calls AccountInfo; whether AIStor answers it as expected is not confirmed. If not, the report says that the policy could not be read.
+Each run writes `report.html`. It shows what the test is about, the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, the permissions the test needs, the result compared with AWS documentation, and the policies attached to the bucket and to the test user. Reading the user's own policy uses the request that `mc` calls AccountInfo, which worked in batch A. If a cluster does not answer it, the report says that the policy could not be read.
 
 | Still missing | Added with |
 |---|---|

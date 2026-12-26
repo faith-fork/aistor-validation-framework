@@ -82,7 +82,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **One scenario per run.** Several scenarios in one run, with one report, are not built yet. The in-process fake supports only the first scenarios; the others need the S3 stand-in in `tests/`.
 - **The probe requirement is not tamper-proof** either: someone who can write to the output directory can fake a passing probe run.
 - **The AIStor release is read once,** at the start of a run. A change during the run is not noticed.
-- **Reading the test user's own policy is unconfirmed on AIStor.** If the answer is not understood, the report says so, and the outcome does not change. The report omits options of a request, such as a byte range, and the read-only identity and credential checks at the start of a run.
+- **Policies are read for the report only.** If the answer is not understood, the report says so, and the outcome does not change. The report omits options of a request, such as a byte range, and the read-only identity and credential checks at the start of a run.
 - **Bucket quotas.** A refusal because of a quota is reported as `FAIL / product_error`. AIStor's error code for it is not confirmed.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
