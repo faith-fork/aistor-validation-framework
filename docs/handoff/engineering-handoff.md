@@ -69,7 +69,7 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 ## Immediate implementation order
 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
-2. Decide on [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) and the changes made after `2aadf25`. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); check the Phase 1B exit criteria next.
+2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted. Decide on the changes made after `2aadf25` and on closing Phase 1B. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
 5. Do not run anything on a cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.

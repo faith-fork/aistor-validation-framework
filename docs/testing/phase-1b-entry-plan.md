@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). `S3-OBJ-CRUD-001` then passed on its second run ([result](#result-of-the-second-object-run)). The [exit criteria](#exit-criteria) are not all met. This document does not authorize a run.
+**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). `S3-OBJ-CRUD-001` then passed on its second run ([result](#result-of-the-second-object-run)). Closing the phase needs the owner's decision ([exit criteria](#exit-criteria)). This document does not authorize a run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -102,6 +102,19 @@ Every answer carried a request ID. Nothing was left. During the run, an administ
 
 This covers one small object in an unversioned bucket. It says nothing about large, concurrent or versioned objects, policies, encryption or replication.
 
+### Evidence
+
+The four runs were exported and verified on 2026-12-26. The packages are on the runner host, outside both clusters, and are deleted by 2 January 2027 ([rule](../design/results-and-reporting.md#32-access-retention-and-deletion)).
+
+| Run | Scenario | Commit | Test / cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `cl1-probe-1` | `S3-BKT-PROBE-001` | `3c451c6` | `FAIL` / `FAILED` | `4f5075c8948bd30e9534103962af07e4245668d567f01a71d8069d7b4ed8c5e5` |
+| `cl1-probe-2` | `S3-BKT-PROBE-002` | `28ab48c` | `PASS` / `SUCCEEDED` | `70360d322dc1c292ccb1caf1f22f6b0d95131e32741213475bc5d24ae04868d2` |
+| `cl1-object-1` | `S3-OBJ-CRUD-001` | `b6f77e7` | `FAIL` / `SUCCEEDED` | `e2b903d84e6ce67f587acbdcf428b3d0a15fcada3f7c9793d9fe4fd0ca797015` |
+| `cl1-object-2` | `S3-OBJ-CRUD-001` | `51798f8` | `PASS` / `SUCCEEDED` | `68abf1bcaf47486f538aec313fdae667cda254b9b30941a5a32777329dcac910` |
+
+The commits come from the session that ran them; the reports hold only the framework version. The bucket left by `cl1-probe-1` was deleted by hand, so its report still says `FAILED`.
+
 ## Scope
 
 In: one cluster, one tenant-scoped credential, the probe above, then one small object put, get, head and delete.
@@ -110,7 +123,10 @@ Out: the second cluster, IAM provisioning, KMS, Keycloak, replication, Object Lo
 
 ## Exit criteria
 
-- Each step above has sanitized evidence tied to the AIStor release.
-- The dropped-reply case ends in an honest `UNKNOWN`, shown locally.
-- No bucket from the run remains, or each one is listed.
-- The ownership decision is recorded as an ADR and independently reviewed.
+| Criterion | Status on 2026-12-26 |
+|---|---|
+| Each step above has sanitized evidence tied to the AIStor release | Met: [exported runs](#evidence) |
+| The dropped-reply case ends in an honest `UNKNOWN`, shown locally | Met: `tests/test_fake_execution.py`, `tests/test_s3_engine.py` |
+| No bucket from the run remains, or each one is listed | Met: the one left bucket was listed and deleted by hand |
+| The ownership decision is recorded as an ADR and independently reviewed | Met: [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md), accepted |
+| The owner closes the phase | **Open.** The fixes for the [fourth review](../reviews/phase-1b-safety-self-review.md#added-after-the-approval) were checked only by their author |

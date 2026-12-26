@@ -1,6 +1,6 @@
 # ADR-0007: Mark a bucket after its create is confirmed
 
-- **Status:** Proposed. The owner chose this approach on 2026-12-26; a separate Claude agent reviewed it at `d9e6453`, its requested changes are made, and the owner's decision is pending
+- **Status:** Accepted by the owner on 2026-12-26, after a separate Claude agent reviewed it at `d9e6453` and the requested changes were made
 - **Date:** 2026-12-26
 
 ## Context

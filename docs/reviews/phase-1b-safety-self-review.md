@@ -101,7 +101,7 @@ A fourth review, at `d9e6453`, covered them. It found no wrong deletion, no leak
 |---|---|---|---|
 | M1 | Medium | After removal by hand, a stored object could become `NOT_CREATED` and cleanup `SUCCEEDED` | It becomes `MISSING`; the guide is corrected |
 | M2 | Medium | No test failed when the repeated-create check was removed | Test added |
-| M3 | Medium | The exit evidence is not in the repository | **Open:** needs an export location from the owner |
+| M3 | Medium | The exit evidence is not in the repository | Exported and [recorded](../testing/phase-1b-entry-plan.md#evidence) |
 | L1 | Low | An object run did not name its probe run | Recorded with its manifest digest |
 | L2 | Low | The probe requirement can be forged | More conditions are checked; the limit is documented |
 | L3 | Low | A damaged probe directory could crash or block the run | Refused |
@@ -110,4 +110,4 @@ A fourth review, at `d9e6453`, covered them. It found no wrong deletion, no leak
 | L6 | Low | Checks without a test | Tests added |
 | L8, L9 | Low | Format rule unclear; outdated documents | Corrected |
 
-These latest fixes were checked only by their author.
+These latest fixes were checked only by their author. The owner accepted ADR-0007 afterwards, on 2026-12-26.
