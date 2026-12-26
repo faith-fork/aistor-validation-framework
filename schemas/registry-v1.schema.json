@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "registry.json, version 1",
+  "description": "Every resource the run may own. content_sha256 covers the canonical JSON of all other fields; it detects damage, not tampering.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "execution_target",
+    "ownership_marker",
+    "resources",
+    "content_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "execution_target": {
+      "const": "FAKE_ADAPTER"
+    },
+    "ownership_marker": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/resource"
+      }
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resource_id",
+        "run_id",
+        "cluster_alias",
+        "cluster_identity",
+        "scenario_id",
+        "resource_type",
+        "name",
+        "cleanup_action",
+        "state",
+        "created_at_utc"
+      ],
+      "properties": {
+        "resource_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cluster_alias": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cluster_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenario_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cleanup_action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "CREATE_INTENT",
+            "CREATE_CONFIRMED",
+            "STATE_UNKNOWN",
+            "NOT_CREATED",
+            "NOT_OWNED",
+            "DELETE_INTENT",
+            "DELETE_CONFIRMED",
+            "CLEANUP_FAILED",
+            "MISSING",
+            "RETAINED_INTENTIONALLY"
+          ]
+        },
+        "created_at_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        },
+        "unknown_since_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        }
+      }
+    }
+  }
+}

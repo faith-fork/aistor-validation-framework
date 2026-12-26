@@ -90,15 +90,20 @@ Examples:
 
 ### One runner host per cluster
 
-Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock.
+Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock. The owner has not yet confirmed this rule.
+
+Rules 1–5 are checks on the host itself. They cannot see a second host that has its own profile, so rule 6 makes the cluster refuse it.
 
 1. **Host check.** The profile names the permitted host as `runner_id_sha256`: the SHA-256 of `avf-runner-v1:` followed by the contents of `/etc/machine-id`, without the newline. The runner refuses to start if the value is missing, the machine ID is missing, or they do not match. The value is part of the profile content that attestations cover.
 2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the verified cluster identity. The directory is `/run/lock/aistor-validation`, fixed for the host, writable only by the runner account, and cannot be changed by the profile or command line. A different output directory therefore cannot bypass it.
 3. **Several clusters.** Take every lock before starting, in sorted order of cluster identity. If one is held, release the rest and refuse.
 4. **Release.** The lock lasts until cleanup ends. The operating system releases it if the process dies, so there is no expiry to tune.
-5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile and record new attestations.
+5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile, record new attestations and update rule 6.
+6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up; the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. Record both results. If the denial cannot be shown, no write is allowed.
 
-**Limits.** This prevents accidental overlap, not a deliberate bypass: someone with cluster credentials can make a second profile for another host, cloned machines may share a machine ID, and a container may have its own machine ID and `/run/lock`. Run the framework directly on the host. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
+AIStor [documents `aws:SourceIp`](https://docs.min.io/aistor/administration/iam/access/) and recommends it only for denying access, because forwarded headers can spoof it. The [trusted-proxy setting](https://docs.min.io/aistor/reference/aistor-server/settings/core/) decides which headers count. Behind a load balancer or shared address the check may see the wrong address, which is why it must be proven on each cluster. Both pages were read through search results on 2026-12-26; nothing has been tested on AIStor.
+
+**Limits.** This prevents accidental overlap, not a deliberate bypass. Someone could use a different credential, change the policy or spoof an address. Hosts behind one shared address look the same to the cluster, cloned machines may share a machine ID, and a container may have its own machine ID and `/run/lock`. Run the framework directly on the host. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
 
 ### Changing existing configuration
 
@@ -154,6 +159,7 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
 | `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` is always `UNKNOWN` | Review before Phase 1B |
 | One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, so it has not been exercised by a run | Review before Phase 1B |
+| Cluster-side runner restriction | Not set up on either cluster, and not proven | First cluster write |
 | Terminal redaction of resolved credentials | Implemented and tested with synthetic values. No real credential is resolved yet: the adapter must add that in `_resolve_known_secrets` | Review before Phase 1B |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

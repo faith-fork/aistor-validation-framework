@@ -4,12 +4,12 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 
 ## Project status
 
-**Current milestone:** Phase 1A fake-adapter vertical slice; Phase 0B/0C/0D review gates remain open
+**Current milestone:** Phase 1A fake-adapter vertical slice; Phase 0C/0D review gates remain open
 **Implementation status:** Phase 1A fake-adapter slice independently approved ([record](docs/reviews/phase-1a-independent-review.md)); no real AIStor adapter exists
 **Target platform:** MinIO AIStor on Linux bare metal
 **Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 
-Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, but Phase 0B is not approved: an independent review requested changes, and the corrections await re-review ([record](docs/reviews/phase-0b-0d-review-brief.md)). AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. The Phase 1A fake-adapter slice exercises orchestration only; live cluster mutations remain separately gated.
+Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, and Phase 0B is independently approved for AWS metadata only ([record](docs/reviews/phase-0b-0d-review-brief.md)). AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. The Phase 1A fake-adapter slice exercises orchestration only; live cluster mutations remain separately gated.
 
 ## Initial objectives
 

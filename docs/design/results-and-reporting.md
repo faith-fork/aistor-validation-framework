@@ -57,13 +57,13 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 |---|---|---|
 | `run.json` | Results, evidence and resource registry in one document | 2 ([schema](../../schemas/run-v2.schema.json)) |
 | `report.html` | The same data for people | Not applicable |
-| `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | 1 |
-| `run-state.json` | Progress, used for recovery | 1 |
+| `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | 1 ([evidence](../../schemas/evidence-v1.schema.json), [registry](../../schemas/registry-v1.schema.json)) |
+| `run-state.json` | Progress, used for recovery | 1 ([schema](../../schemas/run-state-v1.schema.json)) |
 | `manifest.json` | Integrity record, described below | 1 ([schema](../../schemas/manifest-v1.schema.json)) |
 
 A breaking change to a file's fields raises its version. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
 
-The JSON Schemas define every field, type and allowed value. The tests check version 2 and the manifest against real framework output. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
+The JSON Schemas define every field, type and allowed value. The tests check real framework output against every current schema, and check the three working files each time they are written. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
 
 | Field | Level | Allowed values |
 |---|---|---|
@@ -92,13 +92,15 @@ Run directories are mode 0700 and files 0600, owned by the runner account. Expor
 
 **Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
 
+The owner decided the 7-day limit. The author proposed the exceptions below, and the owner has not confirmed them:
+
 | Kept longer | Why | Until |
 |---|---|---|
 | `registry.json` and `run-state.json` of a run with unresolved cleanup or intentionally retained resources | Without them the framework cannot prove ownership, so it could never safely remove what is left on the cluster | Those resources are resolved |
 | Decision record: release, build, date, decision, scenario IDs with outcomes, and the manifest digest | States what was decided. It is a summary, not evidence, and cannot be re-verified after 7 days | No limit |
 | Deletion record: run ID, manifest digest, time, and who deleted it | Shows the rule was followed | No limit |
 
-- The owner's decision is standing approval to delete evidence once it is 7 days old. Deleting it earlier needs the owner's approval for the named runs.
+- The 7-day maximum means evidence must be deleted by then, without separate approval for each run. Deleting it earlier needs the owner's approval for the named runs.
 - Deletion is an operator task; the framework has no deletion command yet. Before deleting, check that cleanup is resolved.
 - Copy anything needed for a defect report into that report, sanitized, before the 7 days end.
 - Upgrade comparisons need both runs, so the baseline must be [recent](../operations/upgrade-regression.md#4-baseline-integrity).

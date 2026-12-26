@@ -24,7 +24,7 @@ Phases 2–4 follow the stage order in the [qualification plan](../testing/quali
 ## Phase 0B status
 
 - The AWS S3 snapshot, provenance, normalized inventory, operation mapping, classification corrections, reproducibility tooling, and automated tests are committed in the branch ancestry.
-- **Not approved.** Codex requested changes at `2741116` on 2026-12-26; the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)). The criterion in the table above governs: AIStor qualification and scenarios belong to later phases. Do not treat implementation completion or passing tests as approval. Record the reviewer, reviewed commit, decision, findings, and date after the independent review is completed.
+- **Approved by Codex on 2026-12-26 at `bd03e61`**, for AWS metadata only ([record](../reviews/phase-0b-0d-review-brief.md)). The criterion in the table above governs: AIStor qualification and scenarios belong to later phases. Do not treat implementation completion or passing tests as approval. Record the reviewer, reviewed commit, decision, findings, and date after the independent review is completed.
 - AIStor-specific action, resource, and condition-key support still requires release-specific evidence. AWS metadata does not establish AIStor behavior.
 
 ## Phase 0C status
@@ -47,7 +47,7 @@ The result model must preserve independent facts:
 
 A documented-supported capability may fail a test. A scenario may pass while cleanup fails. Neither fact overwrites the other. Run records also need exact AIStor version/build, verified cluster identity, environment profile revision, test identity alias, configuration, scenario/catalogue revision, and evidence references.
 
-**Not approved.** Codex requested changes at `2741116` on 2026-12-26; the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)).
+**Not approved.** Codex requested changes at `2741116` and again at `bd03e61` on 2026-12-26; the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)).
 
 Before Phase 0D exits, contracts must define:
 

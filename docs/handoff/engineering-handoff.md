@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-safety-foundations`, building the Phase 1B safety gates against the fake; not reviewed. It is based on `phase-0b-0d-review-corrections`, which resolves the Phase 0B and 0D review and awaits re-review.
+- Current workstream: `phase-1b-safety-foundations`, building the Phase 1B safety gates against the fake; not reviewed. It is based on `phase-0b-0d-review-corrections`, which resolves the Phase 0B and 0D review. Phase 0D still awaits re-review.
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
@@ -24,7 +24,7 @@ Different deployment fingerprints support comparison but do not match an expecte
 
 ### Phase 0B — AWS IAM metadata
 
-The snapshot, normalization, mappings, action classifications, provenance, reproducibility tooling, and tests are present in the branch ancestry. AWS-published authorization metadata does not establish AIStor behavior. **Phase 0B is not approved**: Codex requested changes at `2741116`, and the corrections await re-review ([record](../reviews/phase-0b-0d-review-brief.md)). It must remain pending until a reviewer records the reviewed commit, decision, findings, and date.
+The snapshot, normalization, mappings, action classifications, provenance, reproducibility tooling, and tests are present in the branch ancestry. AWS-published authorization metadata does not establish AIStor behavior. **Codex approved Phase 0B at `bd03e61` on 2026-12-26**, for AWS metadata only ([record](../reviews/phase-0b-0d-review-brief.md)).
 
 ### Phase 0C — capability, scenario, and built-in IAM design
 
@@ -68,8 +68,8 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 
 ## Immediate implementation order
 
-1. Phase 1A is approved. Have Codex re-review the Phase 0D contract corrections, and record the decision against an exact commit.
-2. Have Codex re-review the Phase 0B corrections in the same session, with a separate decision. Neither phase is approved until then.
+1. Phase 1A (at `c2ff277`) and Phase 0B are approved. Have an independent reviewer decide on the Phase 0D corrections and, separately, on the new code on `phase-1b-safety-foundations`, against exact commits.
+2. Design the real S3 adapter with `boto3`, which the owner approved as a dependency on 2026-12-26. Do not run it against a cluster until every Phase 1B gate is met.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
 5. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.

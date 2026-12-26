@@ -2,7 +2,7 @@
 
 - **Content to review:** commit `27411166e70757897ee20215c84ba348b030e280`
 - **Prepared by:** Claude Code, 2026-12-26. Claude Code also amended the Phase 0D contracts during Phase 1A, so it cannot approve them.
-- **Status:** Codex requested changes to both phases. The corrections await re-review. Phase 0B and Phase 0D are **not approved**.
+- **Status:** **Phase 0B approved by Codex on 2026-12-26 at `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1`**, for AWS metadata only; it is not evidence about AIStor. **Phase 0D is not approved**: its second-review findings are corrected and await re-review.
 
 ## Rules for the reviewer
 
@@ -83,7 +83,8 @@ For each part:
 |---|---|---|---|---|
 | 0B | Codex | `27411166e70757897ee20215c84ba348b030e280` | REQUEST CHANGES | 2026-12-26 |
 | 0D | Codex | `27411166e70757897ee20215c84ba348b030e280` | REQUEST CHANGES | 2026-12-26 |
-| 0B | *pending re-review* | | | |
+| 0B | Codex | `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` | APPROVE | 2026-12-26 |
+| 0D | Codex | `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` | REQUEST CHANGES | 2026-12-26 |
 | 0D | *pending re-review* | | | |
 
 ## Findings and resolution
@@ -103,13 +104,21 @@ All seven Phase 0B claims held. For Phase 0D, claims 3, 6 and 7 held, claims 1, 
 | 0D | Low | AWS parity missing from some contracts | Added to the test-case contract, roadmap and handoff |
 | 0D | Clarification | "Deterministic" names | Defined as stable through recovery, not derivable from the run ID |
 
+### Second review of Phase 0D
+
+| Severity | Finding | Resolution |
+|---|---|---|
+| Medium | Retention attributed to an unconfirmed owner decision | The owner did set the one-week maximum on 2026-12-26. The exceptions were the author's, and are now marked as unconfirmed. The "standing approval" wording is removed |
+| Medium | No schemas for the separate evidence, registry and run-state files | Schemas added. Tests check each file every time it is written |
+| Medium | Competing hosts are not prevented | Added a [cluster-side restriction](../design/execution-and-dependencies.md#one-runner-host-per-cluster) that must be proven before the first write. It is a gate, not yet set up or tested |
+
 Points the re-reviewer should challenge:
 
 - Configuration set on a resource that the same run created is allowed, because it is removed with the resource. The review suggested blocking configuration changes more broadly.
-- Evidence retention is at most 7 days, by owner decision. Check that the exceptions, the upgrade baseline rule and the decision record are workable.
+- Evidence retention is at most 7 days, by owner decision. Check that the proposed exceptions, the upgrade baseline rule and the decision record are workable.
 - The 60-minute confirmation limit and the one-runner rule are defaults chosen by the author. The owner has not confirmed them.
-- Report version 2 and the manifest exist as schemas only. Version 1 is checked against real framework output.
+- Report version 2, the manifest, `run_status`, the runner lock and terminal redaction are now implemented against the fake, on `phase-1b-safety-foundations`. That code needs its own review.
 - `tests/schema_check.py` is a small checker written for this project, because the framework uses only the standard library. It covers only the keywords these schemas use, and refuses others.
-- The other new Phase 0D contracts are requirements, not working code.
+- High-risk confirmations and the cluster-side restriction are requirements, not working code.
 
-**What to re-review:** `04b4f9edc56935ab67397375ca146e0bbddccd93` to the head of `phase-0b-0d-review-corrections`. Record the exact commit in the decision. No file in `aistor_validation/` changed.
+**What to re-review:** `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1` to the head of `phase-1b-safety-foundations`. Record the exact commit in the decision.

@@ -1,6 +1,10 @@
 import copy
+import json
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+from aistor_validation import atomicio, engine, evidence, registry
 from aistor_validation.registry import ResourceRegistry
 from tests.schema_check import check_schema, errors
 from tests.test_fake_execution import (
@@ -75,7 +79,10 @@ def example_v2():
 
 class SchemaTests(TemporaryDirectoryTestCase):
     def test_schemas_use_only_checked_keywords(self):
-        self.assertEqual(set(SCHEMAS), {"run-v1.schema.json", "run-v2.schema.json", "manifest-v1.schema.json"})
+        self.assertEqual(set(SCHEMAS), {
+            "run-v1.schema.json", "run-v2.schema.json", "manifest-v1.schema.json",
+            "evidence-v1.schema.json", "registry-v1.schema.json", "run-state-v1.schema.json",
+        })
         for name, schema in SCHEMAS.items():
             with self.subTest(name=name):
                 check_schema(schema)
@@ -83,7 +90,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
             check_schema({"properties": {"x": {"maxLength": 3}}})
 
     def test_registry_states_match_the_code(self):
-        for schema in (RUN_V1, RUN_V2):
+        for schema in (RUN_V1, RUN_V2, SCHEMAS["registry-v1.schema.json"]):
             allowed = schema["$defs"]["resource"]["properties"]["state"]["enum"]
             self.assertEqual(set(allowed), ResourceRegistry.STATES)
 
@@ -121,6 +128,59 @@ class SchemaTests(TemporaryDirectoryTestCase):
                 report = read_json(self.dir / label / RUN_ID / "run.json")
                 self.assertEqual(errors(report, RUN_V2), [])
         self.assertTrue(report["run"]["reconciliations"])
+
+    def test_every_written_working_file_matches_its_schema(self):
+        # Check each file every time it is written, not only at the end.
+        checked = {name: 0 for name in ("evidence", "registry", "run-state")}
+        real = atomicio.atomic_write_json
+
+        def checking(path, document):
+            name = Path(path).name[: -len(".json")]
+            if name in checked:
+                saved = json.loads(json.dumps(document))
+                self.assertEqual(errors(saved, SCHEMAS[f"{name}-v1.schema.json"]), [], name)
+                checked[name] += 1
+            real(path, document)
+
+        with patch.object(engine, "atomic_write_json", checking), \
+                patch.object(evidence, "atomic_write_json", checking), \
+                patch.object(registry, "atomic_write_json", checking):
+            for label, adapter in {
+                "pass": FakeS3Adapter(cluster_identity="fake-deployment-a"),
+                "identity": FakeS3Adapter(cluster_identity="other"),
+                "denied": FakeS3Adapter(cluster_identity="fake-deployment-a", permissions=set()),
+                "adapter-error": FakeS3Adapter(
+                    cluster_identity="fake-deployment-a", faults=FakeFaults(crash_with={"HeadObject": RuntimeError("x")})
+                ),
+                "lost-reply": FakeS3Adapter(
+                    cluster_identity="fake-deployment-a", faults=FakeFaults(lose_response_after={"CreateBucket"})
+                ),
+                "failed-cleanup": FakeS3Adapter(
+                    cluster_identity="fake-deployment-a", faults=FakeFaults(product_error={"DeleteBucket"})
+                ),
+            }.items():
+                new_engine(self.dir / label, adapter).run()
+            new_engine(self.dir / "failed-cleanup", adapter).reconcile_and_cleanup()
+        self.assertTrue(all(count > 5 for count in checked.values()), checked)
+
+    def test_working_file_schemas_refuse_drift(self):
+        new_engine(self.dir).run()
+        for name, path, value in (
+            ("evidence", ("records", 0, "status"), "OK"),
+            ("evidence", ("records", 0, "extra"), 1),
+            ("evidence", ("schema_version",), 2),
+            ("registry", ("resources", 0, "state"), "GONE"),
+            ("registry", ("content_sha256",), ...),
+            ("run-state", ("stage",), "RUNNING"),  # but it has a final run_status
+            ("run-state", ("run_status",), None),  # but it is COMPLETED
+            ("run-state", ("ended_at_utc",), ...),
+            ("run-state", ("extra",), 1),
+        ):
+            with self.subTest(name=name, path=path):
+                document = read_json(self.dir / RUN_ID / f"{name}.json")
+                schema = SCHEMAS[f"{name}-v1.schema.json"]
+                self.assertEqual(errors(document, schema), [])
+                self.assertTrue(errors(change(document, path, value), schema))
 
     def test_real_report_drift_is_refused(self):
         new_engine(self.dir).run()

@@ -9,7 +9,7 @@ Phase 1B proves that the safety model holds on a real cluster. It is not a featu
 1. A reviewer who did not write Phase 1A approves it, and the findings are resolved.
 2. Phase 0B and Phase 0D are independently approved.
 3. Each cluster has its own recorded attestation, and its expected identity is matched to an authoritative source.
-4. The owner authorizes the run, naming the cluster and the credential alias.
+4. The owner authorizes the run, naming the cluster and the credential alias. It is a dedicated credential, not root or admin, limited to `avf-` buckets and to the runner host ([rule 6](../design/execution-and-dependencies.md#one-runner-host-per-cluster)).
 5. *Built on `phase-1b-safety-foundations`; needs independent review.* Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
 6. *Built on the same branch; needs independent review.* The [contracts marked "Phase 1B"](../design/execution-and-dependencies.md#implementation-status) and the [evidence package](../design/results-and-reporting.md#31-evidence-package) are implemented, tested against the fake and independently reviewed.
 
@@ -24,6 +24,8 @@ If a bucket create reaches the server but the reply is lost, the framework must 
 | Whether AIStor accepts, ignores or rejects tags at creation | **Unknown.** No documentation found |
 
 ### Probe, on one cluster, with one or two empty `avf-` buckets
+
+First show that the credential works from the runner host and is denied from another host. Stop if it is not denied.
 
 1. Create a bucket with a tag, then read the tag back. An accepted request whose tag is missing means "ignored".
 2. Create the same bucket again with the same credential. If AIStor returns success instead of a conflict, a success reply does **not** prove that this run created the bucket.
