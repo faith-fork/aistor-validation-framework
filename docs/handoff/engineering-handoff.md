@@ -4,11 +4,11 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval. A separate Claude agent has reviewed it up to `b6a86b8`, and the findings are corrected; the owner has not approved it as a whole. The owner authorized two probe runs on `cl1miniossl` on 2026-12-26; the second passed ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-run)).
+- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval. A separate Claude agent has reviewed it up to `d9e6453`, and the findings are corrected; the owner has not approved it as a whole. On 2026-12-26 the owner authorized two probe runs and two object runs on `cl1miniossl`; the second of each passed ([results](../testing/phase-1b-entry-plan.md#result-of-the-second-run)).
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
-- Live cluster writes: not authorized by this handoff and remain gated by verified identity, credential scope, approved profile, and explicit task authorization.
+- Further live cluster writes: not authorized by this handoff and remain gated by verified identity, credential scope, approved profile, and explicit task authorization.
 
 ## Product goal
 
@@ -18,7 +18,7 @@ Build a repeatable validation product that can answer what works, what fails, wh
 
 The owner reports configured aliases `cl1miniossl` and `cl2miniossl`. Owner-run authenticated S3 `ListBuckets` and read-only `mc admin info --json` checks succeeded on 2026-12-25. The sanitized report contained different deployment-ID fingerprints (`a3034e8f97866bc1`, `3f9fdbeddebfd7cd`) and matching version/build fields (`2026-09-19T17:05:25Z`, commit `cea38c7e83d1ebafea7b9b5d1be53878deaa9772`). The owner confirms topology counts of 9 servers/46 drives and 4 servers/96 drives as expected. These counts supersede the initial 4 nodes × 4 drives per cluster planning assumption.
 
-Different deployment fingerprints support comparison but do not match an expected human-readable identity without an independently supplied expected-ID source. Credential scope was operator-attested, not independently verified. AIStor edition and identity-provider/KMS/replication configurations remain unknown. No framework resource provisioning or cluster mutation has occurred.
+Different deployment fingerprints support comparison but do not match an expected human-readable identity without an independently supplied expected-ID source. Credential scope was operator-attested, not independently verified. AIStor edition and identity-provider/KMS/replication configurations remain unknown. The framework has written only to `cl1miniossl`: small test buckets and one small object, all removed.
 
 ## Phase status
 
@@ -69,17 +69,17 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 ## Immediate implementation order
 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
-2. Decide on [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) and the changes made after `b6a86b8`. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); check the Phase 1B exit criteria next.
+2. Decide on [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) and the changes made after `2aadf25`. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); check the Phase 1B exit criteria next.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
-5. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
+5. Do not run anything on a cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions
 
 - Expected human-readable identity for each cluster and an authoritative matching source.
 - Independently verified scope of discovery and future setup credentials.
 - AIStor edition/license and applicable release-specific feature evidence.
-- A recorded attestation for each cluster. The owner says both are dedicated and hold nothing to preserve, but no profile records it yet.
+- A recorded attestation for `cl2miniossl`. The one for `cl1miniossl` is in the private profile on the runner host.
 - Keycloak realm layout for customer ADs ([ADR-0006](../decisions/ADR-0006-tenancy-and-identity.md), proposed).
 - Where exported evidence and receipts are stored outside the clusters. Retention is [decided](../design/results-and-reporting.md#32-access-retention-and-deletion).
 - Exact versioned environment-profile schema and secret-reference resolver.

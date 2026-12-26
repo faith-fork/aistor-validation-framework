@@ -93,4 +93,21 @@ The owner authorized the first probe run once these fixes were made. A third rev
 | 5 | Low | Probe failures had the wrong reason | Corrected |
 | 6, 7 | Low | ADR-0007 claimed too much; documents contradicted each other | Corrected |
 
-These fixes, and the object scenario with its probe requirement (`f5f37f0`), were checked only by their author.
+The owner chose to run the object test before the object scenario, its probe requirement (`f5f37f0`) and these fixes had been independently reviewed.
+
+A fourth review, at `d9e6453`, covered them. It found no wrong deletion, no leak and no false clean pass, and requested **changes** to the code, to ADR-0007 and before closing Phase 1B.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | Medium | After removal by hand, a stored object could become `NOT_CREATED` and cleanup `SUCCEEDED` | It becomes `MISSING`; the guide is corrected |
+| M2 | Medium | No test failed when the repeated-create check was removed | Test added |
+| M3 | Medium | The exit evidence is not in the repository | **Open:** needs an export location from the owner |
+| L1 | Low | An object run did not name its probe run | Recorded with its manifest digest |
+| L2 | Low | The probe requirement can be forged | More conditions are checked; the limit is documented |
+| L3 | Low | A damaged probe directory could crash or block the run | Refused |
+| L4 | Low | A hidden object could count as deleted | It becomes `MISSING` |
+| L5, L7 | Low | `null` version IDs; quota refusals | Comment corrected; quota documented as a limit |
+| L6 | Low | Checks without a test | Tests added |
+| L8, L9 | Low | Format rule unclear; outdated documents | Corrected |
+
+These latest fixes were checked only by their author.

@@ -411,7 +411,7 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
 
 
 def _refuse_versions(answer: dict[str, Any]) -> None:
-    """Unversioned buckets never send these. The policy grants nothing that could remove versions."""
+    """Treat any version ID, even "null", as versioned. The policy grants nothing that could remove versions."""
     if answer.get("VersionId") or answer.get("DeleteMarker"):
         raise BucketVersioned("the bucket keeps versions")
 

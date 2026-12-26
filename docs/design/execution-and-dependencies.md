@@ -62,8 +62,8 @@ A name alone does not prove ownership: a delete also requires the run's ownershi
 |---|---|---|---|
 | `CREATE_INTENT` | The create may have been sent; the process then died | Becomes `STATE_UNKNOWN` | No |
 | `CREATE_CONFIRMED` | The create succeeded | Our marker: delete. Absent: `MISSING`. Other or no marker: refuse, cleanup `FAILED` | No |
-| `STATE_UNKNOWN` | No clear answer, or a name conflict that may be our own earlier create | Our marker: delete. Another marker: `NOT_OWNED`. No marker: leave it, and `MISSING` if it later disappears. Never seen, and absent for the settle period: `NOT_CREATED` | No |
-| `DELETE_INTENT`, `CLEANUP_FAILED` | A delete was sent or failed | Absent: `DELETE_CONFIRMED`. Our marker: delete again | No |
+| `STATE_UNKNOWN` | No clear answer, or a name conflict that may be our own earlier create | Our marker: delete. Another marker: `NOT_OWNED`. No marker, or a versioned bucket: leave it, and `MISSING` if it later disappears. Never seen, and absent for the settle period: `NOT_CREATED` | No |
+| `DELETE_INTENT`, `CLEANUP_FAILED` | A delete was sent or failed | Absent: `DELETE_CONFIRMED`, or `MISSING` if the bucket turned out to be versioned. Our marker: delete again | No |
 | `MISSING` | Something else removed it | Looks again each time, and deletes it if it reappears with our marker | Only by the operator |
 | `RETAINED_INTENTIONALLY` | Object Lock or another retention rule forbids deletion | Nothing. **Not implemented:** no code sets this state | At the end of retention |
 | `DELETE_CONFIRMED`, `NOT_CREATED`, `NOT_OWNED` | Finished | Nothing | Yes |

@@ -61,7 +61,7 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 | `run-state.json` | Progress, used for recovery | 1 ([schema](../../schemas/run-state-v1.schema.json)) |
 | `manifest.json` | Integrity record, described below | 1 ([schema](../../schemas/manifest-v1.schema.json)) |
 
-These formats may still change in place until the first run against a real cluster. From then on, a breaking change to a file's fields raises its version. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
+These formats may still change in place until the first run against a real cluster. From then on, a breaking change to a file's fields raises its version. Adding an optional field is not breaking: newer code reads older files. Older code may refuse newer files. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
 
 The JSON Schemas define every field, type and allowed value. The tests check real framework output against every current schema, and check the three working files each time they are written. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
 

@@ -1,6 +1,7 @@
 """The path to a real cluster, exercised against an https server on this machine. Not evidence about AIStor."""
 
 import copy
+import fcntl
 import io
 import json
 import os
@@ -16,6 +17,7 @@ from aistor_validation import atomicio, cli, credentials, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
 from aistor_validation.engine import OBJECT_ID, PROBE_ID, RunConflict
+from aistor_validation.package import file_sha256, write_manifest
 from aistor_validation.errors import PermissionDenied, RequestTimeout
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.s3_adapter import CredentialNotLimited, S3Adapter, ServiceBusy, UnexpectedAnswer
@@ -162,6 +164,14 @@ class ProbeTests(RealTargetTestCase):
         results = {a["name"]: a["passed"] for a in self.report()["scenarios"][0]["assertions"]}
         self.assertEqual(results, {"tag_set_after_create_is_stored": False, "repeated_create_conflicts": True})
         self.assertEqual(self.stub.operations().count("CreateBucket"), 2)
+
+    def test_a_repeated_create_that_succeeds_fails_the_probe(self):
+        self.stub.repeat_create_succeeds = True  # so a success answer would not prove ownership (ADR-0007)
+        code, output = self.cli("run")
+        self.assertEqual(
+            (code, output["observed_test_outcome"], output["reason"]), (1, "FAIL", "ownership_rule_not_supported")
+        )
+        self.assertFalse(self.report()["clean_pass"])
 
     def test_other_failures_do_not_question_the_ownership_rule(self):
         def ignore(handler):
@@ -326,6 +336,116 @@ class ObjectTests(RealTargetTestCase):
             self.assertEqual(self.cli("reconcile", "--settle-seconds", "0")[1]["cleanup_outcome"], "FAILED")
         states = {r["resource_type"]: r["state"] for r in self.report()["resource_registry"]}
         self.assertNotEqual(states["object"], "DELETE_CONFIRMED")
+
+    def states(self):
+        return {r["resource_type"]: r["state"] for r in self.report()["resource_registry"]}
+
+    def test_stored_object_removed_by_hand_is_missing(self):
+        self.stub.versioned = True
+        self.objects()
+        self.stub.objects.clear()  # an administrator removed every version
+        for _ in range(2):
+            _, output = self.cli("reconcile", "--settle-seconds", "0")
+            self.assertEqual((output["cleanup_outcome"], self.states()["object"]), ("UNKNOWN", "MISSING"))
+
+    def test_versioned_put_is_remembered(self):
+        self.stub.versioned = True
+        self.stub.answers["HeadObject"] = (503, "SlowDown", None)  # so only the put answer tells
+        self.objects()
+        self.stub.answers.clear()
+        self.stub.objects.clear()
+        self.assertEqual(self.cli("reconcile", "--settle-seconds", "0")[1]["cleanup_outcome"], "UNKNOWN")
+        self.assertEqual(self.states()["object"], "MISSING")
+
+    def test_versioned_delete_is_remembered(self):
+        def enable(handler):
+            self.stub.versioned = True
+            self.stub.answers["HeadObject"] = (503, "SlowDown", None)  # so only the delete answer tells
+
+        self.stub.answers["DeleteObject"] = enable
+        self.objects()
+        self.stub.delete_markers.clear()  # a plain 404 from here on
+        self.stub.answers.clear()
+        self.assertEqual(self.cli("reconcile")[1]["cleanup_outcome"], "UNKNOWN")
+        self.assertEqual(self.states()["object"], "MISSING")
+
+    def test_seen_object_stays_missing_when_its_bucket_is_deleted_first(self):
+        def store_unmarked_then_drop(handler):
+            bucket, _, key = handler.path.partition("?")[0].strip("/").partition("/")
+            self.stub.objects[(bucket, key)] = (b"", {})
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            handler.close_connection = True
+            return "handled"
+
+        self.stub.answers["PutObject"] = store_unmarked_then_drop
+        self.objects()
+        self.stub.objects.clear()  # removed by hand
+        self.stub.answers["HeadObject"] = (503, "SlowDown", None)
+        self.cli("reconcile")
+        self.assertEqual(self.states(), {"object": "MISSING", "bucket": "DELETE_CONFIRMED"})
+        self.stub.answers.clear()
+        self.assertEqual(self.cli("reconcile")[1]["cleanup_outcome"], "UNKNOWN")
+
+    def test_report_names_the_probe_it_relied_on(self):
+        self.objects()
+        digest = file_sha256(self.output / "probe/manifest.json")
+        self.assertEqual(self.report()["run"]["ownership_probe"], {"run_id": "probe", "manifest_sha256": digest})
+        self.assertNotIn("ownership_probe", self.report("probe")["run"])
+
+    def refuse(self, probe, run_id):
+        _, output = self.objects(probe=probe, run_id=run_id)
+        self.assertEqual((output["run_status"], output["reason"]), ("ABORTED", "ownership_probe_not_passed_here"))
+        self.assert_nothing_written()
+
+    def test_inconsistent_probe_is_refused(self):
+        original = json.loads((self.output / "probe/run.json").read_text())
+
+        def rewrite(change):
+            report = copy.deepcopy(original)
+            change(report)
+            (self.output / "probe/run.json").write_text(json.dumps(report))
+            (self.output / "probe/manifest.json").unlink()
+            write_manifest(self.output / "probe", **{k: report["run"][k] for k in (
+                "run_id", "run_status", "cleanup_outcome", "framework_version", "catalogue_revision")},
+                created_at_utc="2026-01-01T00:00:00Z", previous_manifest_sha256=None)
+
+        rewrite(lambda r: None)
+        self.assertEqual(self.objects(run_id="rewritten")[0], 0)  # so the refusals below come from the change
+        self.stub.requests.clear()
+        for number, change in enumerate((
+            lambda r: r["run"].update(run_status="ABORTED"),
+            lambda r: r["run"].update(evidence_status="INCOMPLETE"),
+            lambda r: r["scenarios"][0].update(observed_test_outcome="FAIL"),
+            lambda r: r["scenarios"][0].update(cleanup_outcome="FAILED"),
+            lambda r: r["scenarios"][0]["assertions"].pop(),
+            lambda r: r["run"].update(run_id="other"),
+        )):
+            with self.subTest(number):
+                rewrite(change)
+                self.refuse("probe", f"changed-{number}")
+
+    def test_unusable_probe_directories_are_refused(self):
+        lock = self.output / "probe/.run.lock"
+        with open(lock) as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.refuse("probe", "locked")
+        lock.unlink()
+        os.mkfifo(lock)
+        self.refuse("probe", "fifo")
+        (self.output / "other").mkdir()
+        self.refuse("other", "not-a-run")
+        self.assertEqual(list((self.output / "other").iterdir()), [])
+        lock.unlink()
+        lock.touch()
+        (self.output / "probe/manifest.json").write_text("[" * 200_000)
+        self.refuse("probe", "nested")
+
+    def test_probe_with_unknown_release_never_counts(self):
+        self.stub.versions = []
+        self.assertEqual(self.cli("run", run_id="unknown")[0], 0)
+        self.assertIsNone(self.report("unknown")["clusters"][0]["aistor_version"])
+        self.stub.requests.clear()
+        self.refuse("unknown", "r1")
 
     def test_lost_put_reply_is_cleaned_by_marker(self):
         def store_then_drop(handler):

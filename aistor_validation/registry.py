@@ -25,7 +25,7 @@ RECORD_FIELDS = {
     "state",
     "created_at_utc",
 }
-OPTIONAL_FIELDS = {"unknown_since_utc", "seen_unmarked_at_utc"}
+OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc"}
 
 
 class OwnershipViolation(RuntimeError):

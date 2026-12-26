@@ -82,6 +82,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
+            **({"ownership_probe": state["ownership_probe"]} if "ownership_probe" in state else {}),
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",

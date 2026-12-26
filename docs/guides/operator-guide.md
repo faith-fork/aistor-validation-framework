@@ -1,6 +1,6 @@
 # Operator guide
 
-By default this runs **against a simulated cluster** and cannot contact AIStor. One small probe can run [against a real lab cluster](#run-the-probe-on-a-real-cluster). Requires Linux, Python 3.11 or later and `boto3`. Set up once:
+By default this runs **against a simulated cluster** and cannot contact AIStor. Two small scenarios can run [against a real lab cluster](#run-the-probe-on-a-real-cluster). Requires Linux, Python 3.11 or later and `boto3`. Set up once:
 
 ```sh
 python3.11 -m venv .venv && .venv/bin/python -m pip install boto3==1.45.8   # once
@@ -108,9 +108,9 @@ If cleanup is `UNKNOWN`, or `FAILED` again after a reconcile:
 
   In both cases check that the bucket is empty and that its name and creation time match the run. Then delete it with a plain bucket delete, which fails if it is not empty.
 - **An object is left, and cleanup says `OwnershipViolation` or `BucketVersioned`:** reconciling again does not help. In `run.json` find the object's exact bucket and key. Check that its size and time match the run and that the bucket holds nothing else. Delete that one object by its exact name, then the bucket with a plain delete. If the bucket keeps versions, an administrator must delete every version and delete marker of that key. **Never use a forced or recursive delete.**
-
-After removing something by hand, reconcile once more. The resource becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not see it being removed.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
+
+After removing something by hand, reconcile once more. The resource usually becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not remove it. If the framework had already sent its own delete and that failed, absence counts as `DELETE_CONFIRMED`. Record the removal by hand in both cases.
 
 ## Attest a disposable environment
 

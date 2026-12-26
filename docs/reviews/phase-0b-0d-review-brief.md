@@ -2,7 +2,7 @@
 
 - **Content to review:** commit `27411166e70757897ee20215c84ba348b030e280`
 - **Prepared by:** Claude Code, 2026-12-26. Claude Code also amended the Phase 0D contracts during Phase 1A, so it cannot approve them.
-- **Status:** **Phase 0B approved by Codex on 2026-12-26 at `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1`**, for AWS metadata only; it is not evidence about AIStor. **Phase 0D is not approved**: its second-review findings are corrected and await re-review.
+- **Status:** **Phase 0B approved by Codex on 2026-12-26 at `bd03e61bd4be46daf8af73f219fbc88fdad0eaf1`**, for AWS metadata only; it is not evidence about AIStor. **Phase 0D was approved by the owner on 2026-12-26 at `2aadf25`.**
 
 ## Rules for the reviewer
 

@@ -79,6 +79,9 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence. A create that takes effect later leaves an empty bucket recorded as `NOT_CREATED`.
 - **The engine contains its scenarios.** There are two kinds. Extract a scenario interface when adding a third.
+- **The probe requirement is not tamper-proof** either: someone who can write to the output directory can fake a passing probe run.
+- **The AIStor release is read once,** at the start of a run. A change during the run is not noticed.
+- **Bucket quotas.** A refusal because of a quota is reported as `FAIL / product_error`. AIStor's error code for it is not confirmed.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
 - **The credential limit check is partial.** It refuses a credential that can look at any bucket. One that covers some other names, or can delete but not list, passes. The policy is the real control; the adapter also refuses to change anything outside `avf-` names.

@@ -108,7 +108,7 @@ def verify_package(directory: Path, expected_manifest_sha256: str) -> dict[str, 
 def _load(path: Path, what: str) -> dict[str, Any]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise PackageError(f"the {what} cannot be read") from exc
     if not isinstance(document, dict):
         raise PackageError(f"the {what} cannot be read")

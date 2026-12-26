@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). This document does not authorize a run.
+**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and passed there the same day ([result](#result-of-the-second-run)). `S3-OBJ-CRUD-001` then passed on its second run ([result](#result-of-the-second-object-run)). The [exit criteria](#exit-criteria) are not all met. This document does not authorize a run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -10,8 +10,8 @@ Phase 1B proves that the safety model holds on a real cluster. It is not a featu
 2. Phase 0B and Phase 0D are independently approved.
 3. Each cluster has its own recorded attestation, and its expected identity is matched to an authoritative source.
 4. The owner authorizes the run, naming the cluster and the credential alias. It is a dedicated credential, not root or admin, limited to `avf-` buckets and stored only on the runner host ([rule 6](../design/execution-and-dependencies.md#one-runner-host-per-cluster)).
-5. *Built on `phase-1b-safety-foundations`; needs independent review.* Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
-6. *Built on the same branch; needs independent review.* The [contracts marked "Phase 1B"](../design/execution-and-dependencies.md#implementation-status) and the [evidence package](../design/results-and-reporting.md#31-evidence-package) are implemented, tested against the fake and independently reviewed.
+5. *Approved at `2aadf25`.* Terminal output redacts the resolved credential values, not only recognized shapes, and a test proves it.
+6. *Approved at `2aadf25`.* The [contracts marked "Phase 1B"](../design/execution-and-dependencies.md#implementation-status) and the [evidence package](../design/results-and-reporting.md#31-evidence-package) are implemented, tested against the fake and independently reviewed.
 
 ## The bucket ownership question
 

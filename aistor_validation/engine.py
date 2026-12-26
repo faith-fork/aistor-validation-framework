@@ -18,12 +18,12 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, ResourceAlreadyExists
+from .errors import AdapterError, BucketVersioned, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
-from .reporting import build_report, write_reports
+from .reporting import build_report, is_clean_pass, write_reports
 from .runner import REAL_TARGET, SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
 
 if TYPE_CHECKING:
@@ -280,8 +280,11 @@ class RunEngine:
         )
         if not identity_matches:
             return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
-        if self._needs_probe() and not self._probe_passed():
-            return self._finish(run_status="ABORTED", reason="ownership_probe_not_passed_here")
+        if self._needs_probe():
+            digest = self._passing_probe_digest()
+            if digest is None:
+                return self._finish(run_status="ABORTED", reason="ownership_probe_not_passed_here")
+            self.state["ownership_probe"] = {"run_id": self.probe_run, "manifest_sha256": digest}
         if missing:
             return self._finish(
                 run_status="COMPLETED",
@@ -321,24 +324,35 @@ class RunEngine:
     def _needs_probe(self) -> bool:
         return self.adapter.execution_target == REAL_TARGET and self.scenario_id != PROBE_ID
 
-    def _probe_passed(self) -> bool:
-        """Did the named run prove bucket ownership on this very cluster and release? Any doubt is a no."""
+    def _passing_probe_digest(self) -> str | None:
+        """The named run's manifest digest, if it proved bucket ownership on this very cluster and release.
+
+        Any doubt is a no. This detects mistakes and damage, not forgery by someone who can write here.
+        """
         directory = self.output_dir.parent / str(self.probe_run)
         try:
-            with self._exclusive_run_lock(create=False, directory=directory):
-                verify_package(directory, file_sha256(directory / MANIFEST))
+            # Not the run's own lock helper: this must neither create a file there nor wait.
+            descriptor = os.open(directory / LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            with os.fdopen(descriptor, "rb"):
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                digest = file_sha256(directory / MANIFEST)
+                verify_package(directory, digest)
                 report = json.loads((directory / "run.json").read_text(encoding="utf-8"))
-            cluster = report["clusters"][0]
-            return (
+            run, scenario, cluster = report["run"], report["scenarios"][0], report["clusters"][0]
+            passed = (
                 report["clean_pass"] is True
-                and report["scenarios"][0]["scenario_id"] == PROBE_ID
-                and report["run"]["execution_target"] == REAL_TARGET
+                and is_clean_pass({**run, **scenario})
+                and run["run_id"] == self.probe_run
+                and scenario["scenario_id"] == PROBE_ID
+                and [a["name"] for a in scenario["assertions"]] == list(REQUIRED_ASSERTIONS[PROBE_ID])
+                and run["execution_target"] == REAL_TARGET
                 and cluster["observed_identity"] == self.adapter.cluster_identity
                 and cluster["aistor_version"] == self.adapter.aistor_version
                 and self.adapter.aistor_version not in (None, "MIXED")
             )
-        except (RunConflict, PackageError, OSError, ValueError, KeyError, IndexError, TypeError):
-            return False
+            return digest if passed else None
+        except (PackageError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+            return None
 
     def _execute_scenario(self) -> tuple[str, str]:
         try:
@@ -449,6 +463,8 @@ class RunEngine:
                 self.registry.set_state(resource_id, "NOT_CREATED")
             else:
                 self._mark_unknown(resource_id)
+                if isinstance(exc, BucketVersioned):  # stored, so never "not created"
+                    self._note_seen(resource_id)
             raise
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
         return resource_id
@@ -481,6 +497,8 @@ class RunEngine:
                 self._cleanup_resource(record, settle_seconds)
             except Exception as exc:
                 errors.append(str(getattr(exc, "code", type(exc).__name__)))
+                if isinstance(exc, BucketVersioned):
+                    self._note_seen(record["resource_id"])
         try:
             self._resolve_objects_of_deleted_buckets()
         except Exception as exc:
@@ -516,7 +534,7 @@ class RunEngine:
         observed = self._inspect(resource_type, name)
         uncertain = owned["state"] == "STATE_UNKNOWN"
         if not observed["exists"]:
-            if uncertain and "seen_unmarked_at_utc" in owned:  # it did exist, so "never created" would be false
+            if "seen_at_utc" in owned:  # it did exist, and this run did not verifiably remove it
                 self.registry.set_state(resource_id, "MISSING")
             elif uncertain:
                 # An unanswered create could still land; only conclude after the settle period.
@@ -532,7 +550,7 @@ class RunEngine:
                 if observed["ownership_marker"] is not None:
                     self.registry.set_state(resource_id, "NOT_OWNED")
                 else:  # stays unknown, for operator review
-                    self.registry.set_state(resource_id, "STATE_UNKNOWN", seen_unmarked_at_utc=utc_now())
+                    self.registry.set_state(resource_id, "STATE_UNKNOWN", seen_at_utc=utc_now())
                 return
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
 
@@ -560,7 +578,11 @@ class RunEngine:
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
         self.registry.set_state(record["resource_id"], "DELETE_INTENT")
         operation = "DeleteBucket" if resource_type == "bucket" else "DeleteObject"
-        self._call(operation, name, action, mutation=True, **fields)
+        try:
+            self._call(operation, name, action, mutation=True, **fields)
+        except BucketVersioned:  # only hidden: a later "not found" must not count as deleted
+            self._note_seen(record["resource_id"])
+            raise
 
     def _resolve_objects_of_deleted_buckets(self) -> None:
         """An object cannot exist, or appear later, once its owned bucket is gone."""
@@ -568,7 +590,7 @@ class RunEngine:
         deleted = {r["name"] for r in records if r["resource_type"] == "bucket" and r["state"] == "DELETE_CONFIRMED"}
         for record in records:
             if record["state"] == "STATE_UNKNOWN" and record["name"].partition("/")[0] in deleted:
-                self.registry.set_state(record["resource_id"], "NOT_CREATED")
+                self.registry.set_state(record["resource_id"], "MISSING" if "seen_at_utc" in record else "NOT_CREATED")
 
     def reconcile_and_cleanup(self, settle_seconds: float = DEFAULT_SETTLE_SECONDS) -> tuple[str, list[str]]:
         """Resume safe cleanup after an interrupted or incompletely cleaned run."""
@@ -657,6 +679,10 @@ class RunEngine:
 
     def _mark_unknown(self, resource_id: str) -> None:
         self.registry.set_state(resource_id, "STATE_UNKNOWN", unknown_since_utc=utc_now())
+
+    def _note_seen(self, resource_id: str) -> None:
+        """The service showed that this exists and cannot be verifiably removed. Its absence then means MISSING."""
+        self.registry.set_state(resource_id, self.registry.records[resource_id]["state"], seen_at_utc=utc_now())
 
     @staticmethod
     def _age_seconds(timestamp: str) -> float:
@@ -776,8 +802,7 @@ class RunEngine:
         atomic_write_json(self.state_path, {**document, "content_sha256": content_sha256(document)})
 
     @contextmanager
-    def _exclusive_run_lock(self, *, create: bool, directory: Path | None = None) -> Iterator[None]:
-        directory = directory or self.output_dir
+    def _exclusive_run_lock(self, *, create: bool) -> Iterator[None]:
         if create:
             self.output_dir.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -785,9 +810,9 @@ class RunEngine:
             except FileExistsError as exc:
                 raise RunConflict("run ID was already used; reconcile it or choose a new ID") from exc
             fsync_directory(self.output_dir.parent)  # or a power loss could lose the ownership records
-        elif directory.is_symlink() or not directory.is_dir():
+        elif self.output_dir.is_symlink() or not self.output_dir.is_dir():
             raise RunConflict("run ID does not exist")
-        with open(directory / LOCK_FILE, "a", opener=_open_private) as lock_file:
+        with open(self.output_dir / LOCK_FILE, "a", opener=_open_private) as lock_file:
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:

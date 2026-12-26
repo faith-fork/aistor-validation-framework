@@ -6,7 +6,7 @@
 
 This catalogue turns the operation and feature inventories into behavioral tests. It is intentionally scenario-oriented: one scenario may call multiple S3 operations, and one API operation may be exercised by many scenarios.
 
-## Framework-only fake-adapter scenario
+## Framework scenarios
 
 | Scenario ID | Scenario | Operations / behavior | Profile | Risk |
 |---|---|---|---|---|
@@ -14,7 +14,7 @@ This catalogue turns the operation and feature inventories into behavioral tests
 | S3-BKT-PROBE-002 | Bucket ownership probe | Create, tag, read the tag back, repeat the create, delete by tag, verify removal | developer | low |
 | S3-OBJ-CRUD-001 | Small object put, get, head and delete | The same steps as `S3-OBJ-CRUD-FAKE-001`, allowed on a real cluster after a passing ownership probe there | developer | low |
 
-This scenario validates framework orchestration only. Its result is tagged `execution_target: FAKE_ADAPTER`, has `documented_support_status: UNKNOWN`, and is excluded from AIStor compatibility and API coverage counts.
+`S3-OBJ-CRUD-FAKE-001` validates framework orchestration only. Its result is tagged `execution_target: FAKE_ADAPTER`, has `documented_support_status: UNKNOWN`, and is excluded from AIStor compatibility and API coverage counts.
 
 ## 1. Scenario conventions
 
