@@ -84,7 +84,23 @@ Same cluster, release, credential and day, with `S3-OBJ-CRUD-001`. One run, not 
 | Get, head and delete the object | Not reached |
 | Cleanup | The object was absent; the bucket was deleted, then 404 when looked up |
 
-AIStor said that its storage is full. The cause is not known. This says nothing about whether object operations work. The report of that run says `FAIL / product_error`; the framework now reports this answer as `INCONCLUSIVE / storage_full`.
+AIStor said that its storage is full, and it was: every drive was 99-100% used by older data. This says nothing about whether object operations work. The report of that run says `FAIL / product_error`; the framework now reports this answer as `INCONCLUSIVE / storage_full`.
+
+### Result of the second object run
+
+Same cluster, release, credential and day, after the owner freed space. `S3-OBJ-CRUD-001`, one run, clean pass:
+
+| Step | Observed |
+|---|---|
+| Create and tag the bucket | 200 and 200 |
+| Store the object | 200 |
+| Get and head the object | 200 and 200; content, size, metadata and marker matched |
+| Delete the object | 204, then 404 when looked up |
+| Delete the bucket | 204, then 404 when looked up |
+
+Every answer carried a request ID. Nothing was left. During the run, an administrator's heal was removing leftover data from another bucket. All servers and drives were online, with at least 6 GB free on each drive.
+
+This covers one small object in an unversioned bucket. It says nothing about large, concurrent or versioned objects, policies, encryption or replication.
 
 ## Scope
 
