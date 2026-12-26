@@ -24,7 +24,7 @@
 | M7 | Assertion evidence always `SUCCESS` | Records the actual result and both values |
 | M8 | HTML incomplete; files not tagged | Notice, all fields, `FAKE_ADAPTER` in every run file |
 | M9 | Identity check could not fail in the CLI | Fake cluster has its own stored identity; `--simulated-identity` |
-| M10 | Attestation bound to a label only | Bound to a content digest; future times refused |
+| M10 | Attestation bound to a label only | Separate per cluster; bound to its identity and a content digest; future times refused |
 | M11 | Missing run metadata | Profile, catalogue and framework revisions, attempt |
 | L1–L6 | Names, exit codes, lost assertions, rewritten history, end times, scope | Fixed |
 | L7 | Portability undeclared | `pyproject.toml` and docs state Linux and Python 3.9+ |
@@ -33,6 +33,17 @@
 ## For the next reviewer
 
 Review the diff from `64457b0` to the head of `phase-1a-review-fixes`. Start with `_create`, `_cleanup_resource` and `reconcile_and_cleanup` in `aistor_validation/engine.py`, then the known limits in the [developer guide](../guides/developer-guide.md). Fake results are not evidence of AIStor behavior.
+
+Inspect the code independently; do not rely on the table above. Try to disprove these claims:
+
+1. No path deletes a resource without a registry record and a matching ownership marker.
+2. PASS is impossible with a missing or false assertion.
+3. Reconciling repeatedly is safe and never widens what may be deleted.
+4. A process death at any point ends in verified cleanup or an honest `UNKNOWN`.
+5. No secret, raw exception or signed URL reaches a file or the terminal.
+6. One cluster's attestation cannot be used for the other.
+
+A design-level assessment by ChatGPT on 2026-12-26 supported the direction. It was based on a summary, not the code, so it is not the independent review.
 
 | Reviewer | Commit | Decision | Date |
 |---|---|---|---|

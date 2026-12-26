@@ -26,13 +26,13 @@ Stage 6 requires emptying one cluster. That is an operator action, never framewo
 | Topic | Answer |
 |---|---|
 | AWS reference | AWS documentation only |
-| `cl1miniossl`, `cl2miniossl` | Lab clusters |
+| `cl1miniossl`, `cl2miniossl` | Dedicated lab clusters with nothing to preserve; may be destroyed after validation |
 | Key manager | MinIO KMS |
 | Tenancy | Separate buckets; no fixed limit on users or buckets |
 | Production replication | Primarily bucket replication |
 | Upgrade blockers | The three listed below |
 
-The lab statement is not a disposable attestation. Before any cluster write, each profile still needs one recorded by an operator.
+This statement is not a runtime safety control. Before any cluster write, an operator must record a separate attestation for each cluster in the profile.
 
 ## Release gate
 

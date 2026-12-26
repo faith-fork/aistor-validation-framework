@@ -70,14 +70,15 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 1. Have someone other than the author review the Phase 1A fixes and the Phase 0D contracts; record the decision against exact commits.
 2. Keep the final Phase 0B independent approval explicitly pending until a reviewer records the decision.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
-4. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
+4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
+5. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions
 
 - Expected human-readable identity for each cluster and an authoritative matching source.
 - Independently verified scope of discovery and future setup credentials.
 - AIStor edition/license and applicable release-specific feature evidence.
-- Disposable attestation for each cluster. The owner says both are lab clusters, which is not yet a recorded attestation.
+- A recorded attestation for each cluster. The owner says both are dedicated and hold nothing to preserve, but no profile records it yet.
 - Keycloak realm layout for customer ADs ([ADR-0006](../decisions/ADR-0006-tenancy-and-identity.md), proposed).
 - Evidence storage/export destination and retention policy outside the clusters.
 - Exact versioned environment-profile schema and secret-reference resolver.

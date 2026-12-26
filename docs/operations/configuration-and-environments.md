@@ -51,15 +51,19 @@ The profile contract requires these fields when `DISPOSABLE` is selected:
 environment:
   profile_revision: qualification-profile-v2
   environment_disposition: DISPOSABLE
-  disposable_attestation:
-    attested_by: operator-alias
-    attested_at_utc: "2026-12-26T12:00:00Z"
-    profile_revision: qualification-profile-v2
-    profile_content_sha256: <output of the profile-digest command>
-    no_customer_data_or_preservation_workloads: true
+  clusters:
+    - alias: cluster-a            # other cluster fields omitted
+      expected_identity: deployment-a
+      disposable_attestation:     # required separately on every cluster
+        cluster_identity: deployment-a
+        attested_by: operator-alias
+        attested_at_utc: "2026-12-26T12:00:00Z"
+        profile_revision: qualification-profile-v2
+        profile_content_sha256: <output of the profile-digest command>
+        no_customer_data_or_preservation_workloads: true
 ```
 
-The example is illustrative and is not an attestation for the current clusters. The digest covers the whole profile except the attestation, so any later edit invalidates it. The time must be UTC and not in the future.
+The example is illustrative and is not an attestation for the current clusters. One cluster's attestation never applies to the other. The digest covers the whole profile except the attestations, so any later edit invalidates it. The time must be UTC and not in the future.
 
 The Phase 1A validator accepts JSON only. It refuses unknown fields, duplicate fields and any credential reference that is not a plain `fake://` or `secretref://` path.
 

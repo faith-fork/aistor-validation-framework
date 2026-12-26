@@ -76,6 +76,6 @@ If the outcome is `UNKNOWN`:
 
 1. Finish the profile, including `profile_revision` and `"environment_disposition": "DISPOSABLE"`.
 2. Run `python3 -m aistor_validation profile-digest --profile <file>`.
-3. Add `disposable_attestation` with the digest as `profile_content_sha256`. Fields are listed in the [configuration contract](../operations/configuration-and-environments.md).
+3. Add a `disposable_attestation` to **each** cluster, naming that cluster's identity, with the digest as `profile_content_sha256`. Fields are listed in the [configuration contract](../operations/configuration-and-environments.md).
 
-Any later profile change invalidates the attestation. An attestation never enables high-risk tests by itself.
+Any later profile change invalidates both attestations. An attestation never enables high-risk tests by itself.

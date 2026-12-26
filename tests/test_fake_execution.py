@@ -70,14 +70,16 @@ class EnvironmentProfileTests(unittest.TestCase):
 
     def attest(self, **overrides):
         self.environment["environment_disposition"] = "DISPOSABLE"
-        self.environment["disposable_attestation"] = {
-            "attested_by": "operator-alias",
-            "attested_at_utc": "2026-01-01T00:00:00Z",
-            "profile_revision": self.environment["profile_revision"],
-            "profile_content_sha256": profile_content_sha256(self.profile),
-            "no_customer_data_or_preservation_workloads": True,
-            **overrides,
-        }
+        for cluster in self.environment["clusters"]:
+            cluster["disposable_attestation"] = {
+                "attested_by": "operator-alias",
+                "attested_at_utc": "2026-01-01T00:00:00Z",
+                "cluster_identity": cluster["expected_identity"],
+                "profile_revision": self.environment["profile_revision"],
+                "profile_content_sha256": profile_content_sha256(self.profile),
+                "no_customer_data_or_preservation_workloads": True,
+            }
+        self.environment["clusters"][1]["disposable_attestation"].update(overrides)
 
     def test_example_is_valid(self):
         validate_profile(self.profile)
@@ -99,9 +101,22 @@ class EnvironmentProfileTests(unittest.TestCase):
         self.attest()
         validate_profile(self.profile)
 
+    def test_every_cluster_needs_its_own_attestation(self):
+        first, second = self.environment["clusters"]
+        self.attest()
+        copied = copy.deepcopy(first["disposable_attestation"])
+        del second["disposable_attestation"]
+        self.rejected()
+        second["disposable_attestation"] = copied
+        self.assertIn("clusters[1]", self.rejected())
+        self.setUp()
+        self.attest()
+        self.environment["disposable_attestation"] = copied  # the old shared form
+        self.rejected()
+
     def test_attestation_is_bound_to_profile_content(self):
         self.attest()
-        self.environment["clusters"][0]["expected_identity"] = "some-other-cluster"
+        self.environment["name"] = "edited"
         self.assertIn("content", self.rejected())
 
     def test_attestation_rejects_bad_values(self):

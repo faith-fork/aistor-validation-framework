@@ -1,6 +1,6 @@
 # ADR-0006: Tenancy by identity policy, with one Keycloak claim provider
 
-- **Status:** Tenancy, separate buckets and MinIO KMS accepted by the owner on 2026-12-26. The Keycloak layout is **proposed**.
+- **Status:** Tenancy, separate buckets and MinIO KMS accepted by the owner on 2026-12-26. The Keycloak layout is **proposed, and deferred to the Keycloak stage**.
 - **Date:** 2026-12-26
 
 ## Context
@@ -21,8 +21,16 @@ Confirm each statement against the documentation for the release under test.
 1. Isolation rests on policies attached to users and groups. Bucket policies are tested as a feature, not relied on as the tenant boundary.
 2. Each tenant gets its own buckets. Tenant, user and bucket counts are run inputs with no built-in maximum.
 3. Built-in users are tested first, then Keycloak.
-4. **Proposed:** one shared Keycloak realm federates the operator's AD and each customer's AD, and is the single claim-based provider. The policy claim comes from an operator-controlled mapping, never from an attribute or group a customer's AD administrator can edit.
+4. **Proposed:** one shared Keycloak realm connects the operator's AD and each customer's AD, and is the single claim-based provider. The policy claim comes from an operator-controlled mapping, never from an attribute or group a customer's AD administrator can edit.
 5. The key manager is MinIO KMS.
+
+6. The framework must not hard-code a realm layout. Identity-provider configuration must allow one shared realm or separate realms. Nothing for this is built in Phase 1A or 1B.
+
+## To settle at the Keycloak stage
+
+- **Federation or brokering.** User federation reads a directory such as AD over LDAP, so Keycloak needs network access to it. Identity brokering sends the user to the customer's own login service, for example over OIDC or SAML. They differ in who holds passwords, how groups arrive and how quickly a disabled user loses access. "Connected" above does not choose between them.
+- Impact of one realm error or compromise on every customer.
+- Username and group collisions, and customer onboarding and offboarding.
 
 ## Consequences
 

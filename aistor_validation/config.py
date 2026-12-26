@@ -25,18 +25,18 @@ ENVIRONMENT_FIELDS = {
     "classification",
     "environment_disposition",
     "high_risk_scenarios_enabled",
-    "disposable_attestation",
     "clusters",
     "limits",
 }
 ATTESTATION_FIELDS = {
+    "cluster_identity",
     "attested_by",
     "attested_at_utc",
     "profile_revision",
     "profile_content_sha256",
     "no_customer_data_or_preservation_workloads",
 }
-CLUSTER_FIELDS = {"alias", "expected_identity", "credentials"}
+CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation"}
 CREDENTIAL_FIELDS = {"tenant", "admin"}
 LIMIT_FIELDS = {"max_workers", "request_timeout_seconds", "max_object_size_bytes"}
 
@@ -64,10 +64,13 @@ def read_profile(path: str | Path) -> tuple[Any, str]:
 
 
 def profile_content_sha256(profile: Any) -> str:
-    """Digest of everything an attestation covers, excluding the attestation itself."""
-    if not isinstance(profile, dict) or not isinstance(profile.get("environment"), dict):
-        raise ProfileError("environment is required")
-    environment = {k: v for k, v in profile["environment"].items() if k != "disposable_attestation"}
+    """Digest of everything the attestations cover, excluding the attestations themselves."""
+    environment = profile.get("environment") if isinstance(profile, dict) else None
+    clusters = environment.get("clusters") if isinstance(environment, dict) else None
+    if not isinstance(clusters, list) or not all(isinstance(cluster, dict) for cluster in clusters):
+        raise ProfileError("environment.clusters is required")
+    covered = [{k: v for k, v in cluster.items() if k != "disposable_attestation"} for cluster in clusters]
+    environment = {**environment, "clusters": covered}
     canonical = json.dumps({**profile, "environment": environment}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -89,8 +92,6 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
         raise ProfileError("environment_disposition must be PRESERVATION_REQUIRED or DISPOSABLE")
     if environment.get("high_risk_scenarios_enabled", False) is not False:
         raise ProfileError("Phase 1A does not support enabling high-risk scenarios")
-    if disposition == "DISPOSABLE" or "disposable_attestation" in environment:
-        _validate_attestation(profile, environment, now or datetime.now(timezone.utc))
 
     clusters = environment.get("clusters")
     if not isinstance(clusters, list) or len(clusters) != 2:
@@ -112,6 +113,9 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
             raise ProfileError("cluster aliases and expected identities must be distinct")
         aliases.add(alias)
         identities.add(identity)
+        # Disposition is never inherited: each cluster needs its own attestation.
+        if disposition == "DISPOSABLE" or "disposable_attestation" in cluster:
+            _validate_attestation(profile, cluster, location, now or datetime.now(timezone.utc))
 
     limits = environment.get("limits")
     _fields(limits, LIMIT_FIELDS, "environment.limits")
@@ -124,29 +128,32 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
     _reference(profile.get("test_identity_alias"), "test_identity_alias")
 
 
-def _validate_attestation(profile: dict[str, Any], environment: dict[str, Any], now: datetime) -> None:
-    attestation = environment.get("disposable_attestation")
+def _validate_attestation(profile: dict[str, Any], cluster: dict[str, Any], location: str, now: datetime) -> None:
+    attestation = cluster.get("disposable_attestation")
+    location = f"{location}.disposable_attestation"
     if not isinstance(attestation, dict):
-        raise ProfileError("DISPOSABLE requires disposable_attestation")
-    _fields(attestation, ATTESTATION_FIELDS, "disposable_attestation")
-    _label(attestation.get("attested_by"), "disposable_attestation.attested_by")
+        raise ProfileError(f"DISPOSABLE requires {location}")
+    _fields(attestation, ATTESTATION_FIELDS, location)
+    _label(attestation.get("attested_by"), f"{location}.attested_by")
     attested_at = attestation.get("attested_at_utc")
     if not isinstance(attested_at, str):
-        raise ProfileError("disposable_attestation.attested_at_utc is required")
+        raise ProfileError(f"{location}.attested_at_utc is required")
     try:
         timestamp = datetime.fromisoformat(attested_at.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ProfileError("disposable_attestation.attested_at_utc must be ISO 8601") from exc
+        raise ProfileError(f"{location}.attested_at_utc must be ISO 8601") from exc
     if timestamp.utcoffset() != timedelta(0):
-        raise ProfileError("disposable_attestation.attested_at_utc must be in UTC")
+        raise ProfileError(f"{location}.attested_at_utc must be in UTC")
     if timestamp > now + CLOCK_SKEW:
-        raise ProfileError("disposable_attestation.attested_at_utc is in the future")
+        raise ProfileError(f"{location}.attested_at_utc is in the future")
     if attestation.get("no_customer_data_or_preservation_workloads") is not True:
-        raise ProfileError("disposable_attestation must confirm no customer data/workloads need preservation")
-    if attestation.get("profile_revision") != environment["profile_revision"]:
-        raise ProfileError("disposable_attestation must match the current environment profile_revision")
+        raise ProfileError(f"{location} must confirm no customer data/workloads need preservation")
+    if attestation.get("cluster_identity") != cluster["expected_identity"]:
+        raise ProfileError(f"{location} must name this cluster's expected identity")
+    if attestation.get("profile_revision") != profile["environment"]["profile_revision"]:
+        raise ProfileError(f"{location} must match the current environment profile_revision")
     if attestation.get("profile_content_sha256") != profile_content_sha256(profile):
-        raise ProfileError("disposable_attestation does not match the current profile content")
+        raise ProfileError(f"{location} does not match the current profile content")
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
