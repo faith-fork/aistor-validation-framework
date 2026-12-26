@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and [reviewed](../reviews/phase-1b-safety-self-review.md). It [passed](#result-of-batch-a) once on `cl1miniossl`. Another run needs the owner's request.
+**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Another run needs the owner's request.
 
 ## Goal
 
@@ -14,9 +14,22 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
-## Batch B, before it runs
+## Result of batch B
 
-`S3-MPU-001`, `S3-MPU-002`, `S3-MPU-003` and `S3-MPU-005` are built and tested only against the local stand-in. Before they run:
+All four multipart tests passed on `cl1miniossl` on 2026-12-26, AIStor release `2026-09-19T17:05:25Z`, framework commit `6379465`, with the bucket ownership probe `cl1-probe-2`. Nothing was left behind. Each ran once.
+
+| Run | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|---|
+| `cl1-mpu-001-1` | `S3-MPU-001` upload a large file in parts | 4 of 4 | `SAME` | `SUCCEEDED` | `a81cc264c8bca77809449326052bce64ca625220748be3867e304891fb60bffa` |
+| `cl1-mpu-002-1` | `S3-MPU-002` cancel an upload in parts | 4 of 4 | `SAME` | `SUCCEEDED` | `f86589ddefc6874ae89762e1f24a0947dfaec9c25ea02845cadbb62503cd1db3` |
+| `cl1-mpu-003-1` | `S3-MPU-003` replace a part of an upload | 2 of 2 | `SAME` | `SUCCEEDED` | `ca62231278832bea809e579ad0957641837c541a39a9e29f27afe50b0161126d` |
+| `cl1-mpu-005-1` | `S3-MPU-005` refuse a wrong completion | 4 of 4 | `SAME` | `SUCCEEDED` | `3c46287bccbe08b32b97af42602895734be1a5dba0d87faef8bc4f132fb86e72` |
+
+The largest file was 5 MiB and 990 bytes, in two parts, sent one after the other. This says nothing about very large files, many or parallel parts, checksums or encryption. "Same" has the same meaning as for [batch A](#result-of-batch-a). The packages were exported and verified, and are deleted by 2 January 2027.
+
+Not seen: whether this release deletes a bucket that still holds an unfinished upload. The framework never tries that.
+
+What was required before the run:
 
 1. *Done at `35851dd`.* An independent review, also of the fixes made after `dc52f2c`. The fixes that followed were checked only by their author.
 2. *Done on 2026-12-26.* The owner approves three more permissions for the runner's user: `s3:AbortMultipartUpload`, `s3:ListBucketMultipartUploads` and `s3:ListMultipartUploadParts` ([steps](../operations/runner-credential.md#change-the-policy)).
