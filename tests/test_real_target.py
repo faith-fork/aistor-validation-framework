@@ -262,6 +262,15 @@ class ObjectTests(RealTargetTestCase):
         self.assertEqual({r["state"] for r in report["resource_registry"]}, {"DELETE_CONFIRMED"})
         self.assertEqual(sorted(r["resource_type"] for r in report["resource_registry"]), ["bucket", "object"])
 
+    def test_core_scenarios_end_to_end(self):
+        for number in (2, 4, 6, 8, 10):
+            scenario = f"S3-OBJ-{number:03}"
+            with self.subTest(scenario):
+                code, _ = self.cli("run", "--scenario", scenario, "--probe-run", "probe", run_id=scenario)
+                report = self.report(scenario)
+                self.assertEqual((code, report["clean_pass"], report["scenarios"][0]["aws_parity"]), (0, True, "SAME"))
+                self.assertEqual(errors(report, RUN_V2), [])
+
     def test_unreviewed_scenario_is_refused_even_with_a_passing_probe(self):
         for number, scenario in enumerate(sorted(n for n, s in SCENARIOS.items() if s.steps and not s.on_real_cluster)):
             with self.subTest(scenario):

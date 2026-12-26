@@ -346,7 +346,7 @@ SCENARIOS = {
             Check("overwrite_replaces_metadata", "The metadata is that of the second version", _CONSISTENCY),
             Check("overwrite_lists_object_once", "The listing shows the file exactly once", _CONSISTENCY),
         ),
-        _overwrite, largest_object=64,
+        _overwrite, largest_object=64, on_real_cluster=True,
     ),
     "S3-OBJ-006": Scenario(
         "List objects",
@@ -366,7 +366,7 @@ SCENARIOS = {
             Check("list_v1_pages_are_complete", "V1 pages together hold every file once", f"{_API}ListObjects.html"),
             Check("list_v1_respects_page_size", "No V1 page is larger than asked", f"{_API}ListObjects.html"),
         ),
-        _listing,
+        _listing, on_real_cluster=True,
     ),
     "S3-OBJ-004": Scenario(
         "Copy an object",
@@ -383,7 +383,7 @@ SCENARIOS = {
             Check("copy_with_new_metadata_replaces_it", "The second copy has the new metadata", f"{_API}CopyObject.html"),
             Check("copy_leaves_source_unchanged", "The original is unchanged (SHA-256 and metadata)", f"{_API}CopyObject.html"),
         ),
-        _copy, permissions=frozenset({"s3:GetObjectTagging", "s3:PutObjectTagging"}),
+        _copy, permissions=frozenset({"s3:GetObjectTagging", "s3:PutObjectTagging"}), on_real_cluster=True,
     ),
     "S3-OBJ-008": Scenario(
         "Partial and conditional reads",
@@ -399,7 +399,7 @@ SCENARIOS = {
             Check("if_none_match_same_is_not_modified", "If-None-Match with the right ETag says \"not modified\" (304)", f"{_API}GetObject.html"),
             Check("if_none_match_other_returns_object", "If-None-Match with another ETag returns the file (status and SHA-256)", f"{_API}GetObject.html"),
         ),
-        _partial_reads,
+        _partial_reads, on_real_cluster=True,
     ),
     "S3-OBJ-010": Scenario(
         "Object tags",
@@ -415,5 +415,6 @@ SCENARIOS = {
         ),
         _object_tags,
         permissions=frozenset({"s3:DeleteObjectTagging", "s3:GetObjectTagging", "s3:PutObjectTagging"}),
+        on_real_cluster=True,
     ),
 }

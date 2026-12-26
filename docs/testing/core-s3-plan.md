@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and tested only locally. It may not run on a cluster yet: that needs an independent review and the owner's authorization.
+**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and [reviewed](../reviews/phase-1b-safety-self-review.md). The owner authorized one run of it on `cl1miniossl`.
 
 ## Goal
 
