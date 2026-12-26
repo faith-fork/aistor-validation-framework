@@ -51,7 +51,7 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 
 ### 3.1 Evidence package
 
-**Status:** requirements. The manifest, export, directory permissions and retention are not implemented; Phase 1B needs all but retention tooling. Every file below except `manifest.json` exists today.
+**Status:** requirements. The manifest, export, directory permissions and retention are not implemented; Phase 1B needs all but deletion tooling. Every file below except `manifest.json` exists today.
 
 | File | Content | `schema_version` |
 |---|---|---|
@@ -75,15 +75,18 @@ A breaking change to a file's fields raises its version. A reader refuses a vers
 
 Run directories are mode 0700 and files 0600, owned by the runner account. Exported copies are readable only by people the owner names. Reports are sanitized but still describe the environment, so do not publish them.
 
-| Evidence | Keep for at least |
-|---|---|
-| Run used for a release decision, including its baseline | 12 months after that release leaves production |
-| Any other finished run | 90 days after it ends |
-| Run with unresolved cleanup, or resources retained intentionally | Until those resources are resolved, then the period above |
-| Run linked to an open defect, investigation or hold | Until it is closed, then the period above |
-| Export receipts and deletion records | As long as the framework is in use |
+**Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
 
-The project owner owns this schedule. The framework never deletes evidence. Deletion needs the owner's written approval naming the run IDs, and leaves a record with the run ID, manifest digest, approver and time.
+| Kept longer | Why | Until |
+|---|---|---|
+| `registry.json` and `run-state.json` of a run with unresolved cleanup or intentionally retained resources | Without them the framework cannot prove ownership, so it could never safely remove what is left on the cluster | Those resources are resolved |
+| Decision record: release, build, date, decision, scenario IDs with outcomes, and the manifest digest | States what was decided. It is a summary, not evidence, and cannot be re-verified after 7 days | No limit |
+| Deletion record: run ID, manifest digest, time, and who deleted it | Shows the rule was followed | No limit |
+
+- The owner's decision is standing approval to delete evidence once it is 7 days old. Deleting it earlier needs the owner's approval for the named runs.
+- Deletion is an operator task; the framework has no deletion command yet. Before deleting, check that cleanup is resolved.
+- Copy anything needed for a defect report into that report, sanitized, before the 7 days end.
+- Upgrade comparisons need both runs, so the baseline must be [recent](../operations/upgrade-regression.md#4-baseline-integrity).
 
 ## 4. Report formats
 

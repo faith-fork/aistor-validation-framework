@@ -83,5 +83,5 @@ Generate HTML, JSON, and CSV outputs. Report API coverage and scenario coverage 
 - Unsupported, unknown, skipped, inconclusive, and failed outcomes are distinct.
 - Every result includes test ID, expected behavior, observed behavior, and evidence.
 - Reports identify API coverage and scenario coverage.
-- A later run can be compared with a baseline run without overwriting historical data.
+- A later run can be compared with a baseline run, without overwriting it, while both are within the 7-day evidence limit.
 - No test can target a bucket or identity not registered as framework-owned.

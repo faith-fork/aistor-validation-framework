@@ -105,5 +105,6 @@ All seven Phase 0B claims held. For Phase 0D, claims 3, 6 and 7 held, claims 1, 
 Points the re-reviewer should challenge:
 
 - Configuration set on a resource that the same run created is allowed, because it is removed with the resource. The review suggested blocking configuration changes more broadly.
-- The 60-minute confirmation limit and the retention periods are defaults chosen by the author. The owner has not confirmed them.
+- Evidence retention is at most 7 days, by owner decision. Check that the exceptions, the upgrade baseline rule and the decision record are workable.
+- The 60-minute confirmation limit and the one-runner rule are defaults chosen by the author. The owner has not confirmed them.
 - The new Phase 0D contracts are requirements, not working code.

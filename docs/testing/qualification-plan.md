@@ -31,6 +31,7 @@ Stage 6 requires emptying one cluster. That is an operator action, never framewo
 | Tenancy | Separate buckets; no fixed limit on users or buckets |
 | Production replication | Primarily bucket replication |
 | Upgrade blockers | The three listed below |
+| Evidence retention | At most 7 days |
 
 This statement is not a runtime safety control. Before any cluster write, an operator must record a separate attestation for each cluster in the profile.
 
@@ -46,7 +47,7 @@ New differences from AWS, newly unsupported operations and incomplete runs need 
 
 ## What a release run includes
 
-- The same scenarios, profile and catalogue revision as the baseline run.
+- A baseline run on the current release, no more than 7 days before the comparison, using the same scenarios, profile and catalogue revision.
 - **Upgrade persistence:** data written on the old release stays readable and correct, including versions, retention, legal holds, tags and encrypted objects.
 - **Mixed versions:** replication while the clusters briefly run different releases. AIStor requires [matching versions](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), so this characterizes upgrade-window risk rather than supported behavior.
 - **New features:** existing tests cannot find them. Compare the release notes and API compatibility page with the previous snapshot, and add catalogue entries.
