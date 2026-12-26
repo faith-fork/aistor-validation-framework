@@ -68,7 +68,7 @@ Press Ctrl-C **once**. The run finishes its current request, cleans up and repor
 
 ## Export the evidence
 
-Evidence is kept for [at most 7 days](../design/results-and-reporting.md#32-access-retention-and-deletion). The destination must be outside every tested cluster.
+Evidence is kept for [at most 7 days](../design/results-and-reporting.md#32-access-retention-and-deletion). The destination must be outside every tested cluster, the output directory and any other run or package.
 
 ```sh
 .venv/bin/python -m aistor_validation export --profile examples/fake-environment.json \
@@ -82,6 +82,12 @@ Save the printed receipt somewhere the runner account cannot change. Without it,
 
 Only one host may test a cluster. On that host, run `.venv/bin/python -m aistor_validation runner-id` and put the value in the profile as `environment.runner_id_sha256`. A simulation may leave it out; a real target may not. If another run is using the cluster, the command is refused.
 
+Real runs lock in `/run/lock/aistor-validation`, which is normally cleared at boot. If the runner account is not root, have an administrator create `/etc/tmpfiles.d/aistor-validation.conf`, so that it is created at each boot:
+
+```text
+d /run/lock/aistor-validation 0700 <runner-account> <runner-group> -
+```
+
 ## Recover an interrupted run
 
 ```sh
@@ -91,12 +97,13 @@ Only one host may test a cluster. On that host, run `.venv/bin/python -m aistor_
   --run-id <run-id>
 ```
 
-Use the **same, unmodified** profile. Reconciling never repeats the scenario; it only finishes cleanup. A settled run is left untouched.
+Use the **same, unmodified** profile. Reconciling never repeats the scenario; it only finishes cleanup. A settled run is left untouched. If evidence is missing or damaged, cleanup still runs, but the report says `evidence_status: INCOMPLETE` and is never a clean pass. An altered `run-state.json` is refused.
 
 If the outcome is `UNKNOWN`:
 
 - **A resource is `STATE_UNKNOWN`:** a create got no answer and the resource is absent. Reconcile again after five minutes. `--settle-seconds` changes that wait; lower it only when a late create is impossible.
-- **A resource is `MISSING`:** something else removed it. Find out what.
+- **A resource is `MISSING`:** something else removed it. Find out what, and [record it](../design/execution-and-dependencies.md#resource-states).
+- **A resource is `STATE_UNKNOWN` but exists:** it has no ownership marker, so the framework leaves it. Check it by hand.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
 ## Attest a disposable environment

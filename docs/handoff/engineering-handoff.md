@@ -81,10 +81,10 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 - AIStor edition/license and applicable release-specific feature evidence.
 - A recorded attestation for each cluster. The owner says both are dedicated and hold nothing to preserve, but no profile records it yet.
 - Keycloak realm layout for customer ADs ([ADR-0006](../decisions/ADR-0006-tenancy-and-identity.md), proposed).
-- Evidence storage/export destination and retention policy outside the clusters.
+- Where exported evidence and receipts are stored outside the clusters. Retention is [decided](../design/results-and-reporting.md#32-access-retention-and-deletion).
 - Exact versioned environment-profile schema and secret-reference resolver.
 - How a real adapter can mark bucket ownership atomically. The fake's recovery relies on this.
-- Policy for resources intentionally retained by compliance retention.
+- Building the [retention contract](../design/execution-and-dependencies.md#resource-states) before any Object Lock scenario.
 
 ## Handoff rule
 

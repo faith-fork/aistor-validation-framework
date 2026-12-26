@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
-from .atomicio import atomic_write_json
+from .atomicio import atomic_write_json, content_sha256
 from .evidence import sanitize
 
 
@@ -43,11 +42,6 @@ def resource_prefix(run_id: str, marker: str) -> str:
     """S3-legal prefix, unique per execution even if a run ID is reused elsewhere."""
     slug = re.sub(r"[^a-z0-9]+", "-", run_id.lower()).strip("-")[:20].strip("-") or "run"
     return f"avf-{slug}-{marker[:16]}-"
-
-
-def _digest(document: dict[str, Any]) -> str:
-    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ResourceRegistry:
@@ -102,7 +96,7 @@ class ResourceRegistry:
         if not isinstance(document, dict) or not isinstance(document.get("resources"), list):
             raise OwnershipViolation("resource registry structure is invalid")
         recorded_digest = document.pop("content_sha256", None)
-        if recorded_digest != _digest(document):
+        if recorded_digest != content_sha256(document):
             raise OwnershipViolation("resource registry integrity check failed")
         if (
             document.get("schema_version") != 1
@@ -199,5 +193,5 @@ class ResourceRegistry:
         # Redacting a registry would corrupt cleanup, so refuse instead.
         if sanitize(document, self.known_secrets) != document:
             raise OwnershipViolation("registry content contains secret-like material")
-        atomic_write_json(self.path, {**document, "content_sha256": _digest(document)})
+        atomic_write_json(self.path, {**document, "content_sha256": content_sha256(document)})
         self.records = records

@@ -36,7 +36,9 @@
     "run_status",
     "stage",
     "previous_manifest_sha256",
-    "scenario_started_at_utc"
+    "scenario_started_at_utc",
+    "content_sha256",
+    "evidence_status"
   ],
   "properties": {
     "run_id": {
@@ -200,6 +202,16 @@
         "null"
       ],
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "evidence_status": {
+      "enum": [
+        "COMPLETE",
+        "INCOMPLETE"
+      ]
     }
   },
   "allOf": [

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .evidence import ACCESS_KEY_PATTERN
+from .evidence import ACCESS_KEY_PATTERN, is_sensitive_name
 
 
 REFERENCE_PATTERN = re.compile(
@@ -107,6 +107,8 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
         location = f"clusters[{index}]"
         _fields(cluster, CLUSTER_FIELDS, location)
         alias = _label(cluster.get("alias"), f"{location}.alias").casefold()
+        if is_sensitive_name(alias):  # it would be redacted from the registry, which cleanup needs
+            raise ProfileError(f"{location}.alias must not contain a word such as token or secret")
         identity = _label(cluster.get("expected_identity"), f"{location}.expected_identity").casefold()
         credentials = cluster.get("credentials")
         _fields(credentials, CREDENTIAL_FIELDS, f"{location}.credentials")

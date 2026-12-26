@@ -28,9 +28,11 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | Result | State | Cleanup |
 |---|---|---|
 | Success | `CREATE_CONFIRMED` | Delete if the marker matches |
-| Already exists | `NOT_OWNED` | Never touch |
+| Already exists | `STATE_UNKNOWN` | It may be our own create whose answer was lost: delete only if the marker matches; another marker means `NOT_OWNED` |
 | Certainly not applied | `NOT_CREATED` | Nothing to do |
 | Anything else | `STATE_UNKNOWN` | Inspect; delete only if the marker matches |
+
+Every delete goes through `_delete_owned`, which needs a registry record and our marker, read just before. S3 has no way to make that check and the delete one step, so something that replaces the resource in between is not noticed.
 
 A delete is `DELETE_CONFIRMED` only after a separate read shows the resource is gone.
 
@@ -71,7 +73,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
 - **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
-- **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected.
+- **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.
 - **The host-wide lock is untested in real use.** Simulations lock beside their simulated cluster.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -15,25 +16,26 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import __version__
-from .atomicio import atomic_write_json, durable_unlink, remove_stale_temporaries
+from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
 from .errors import AdapterError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
-from .package import LOCK_FILE, MANIFEST, export_package, file_sha256, write_manifest
+from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
 from .reporting import build_report, write_reports
 from .runner import RunnerRefused, cluster_locks, lock_directory, verify_runner
 
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
-CATALOGUE_REVISION = "2026-12-26.1"
+CATALOGUE_REVISION = "2026-12-26.2"
 SUPPORT_STATUS = "UNKNOWN"
 PAYLOAD = b"fake adapter CRUD validation payload\n"
 REQUIRED_ASSERTIONS = (
     "get_object_payload_matches",
     "head_content_length_matches",
     "head_metadata_matches",
+    "head_ownership_marker_matches",
     "delete_object_removed_payload",
 )
 # How long an unanswered create may still take effect on the server.
@@ -46,7 +48,6 @@ OUTCOME_BY_CATEGORY = {
     "connectivity": ("INCONCLUSIVE", "connectivity_failure"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
-RUN_FILES = ("run-state.json", "registry.json", "evidence.json", "run.json", "report.html", MANIFEST)
 STATE_VERSION = 1
 
 
@@ -148,8 +149,6 @@ class RunEngine:
 
     def run(self) -> dict[str, Any]:
         with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
-            if any((self.output_dir / name).exists() for name in RUN_FILES):
-                raise RunConflict("run ID was already used; reconcile it or choose a new ID")
             return self._run_locked()
 
     def _run_locked(self) -> dict[str, Any]:
@@ -181,6 +180,7 @@ class RunEngine:
             "observed_test_outcome": "INCONCLUSIVE",
             "cleanup_outcome": "NOT_REQUIRED",
             "cleanup_errors": [],
+            "evidence_status": "COMPLETE",
             "reason": "execution_in_progress",
             "assertions": [],
             "ownership_marker": marker,
@@ -211,8 +211,9 @@ class RunEngine:
         if self.cancel_requested:
             return self._finish(run_status="CANCELLED", observed_test_outcome="SKIPPED", reason="run_cancelled")
 
-        # The registry must exist before RUNNING, so its later absence is detectable.
+        # Both must exist before RUNNING, so their later absence is detectable.
         self.registry.initialize(marker)
+        self.evidence.initialize()
         self._persist_state(
             permission_preflight="PASSED_FAKE_SIMULATION",
             cleanup_outcome="UNKNOWN",
@@ -274,10 +275,13 @@ class RunEngine:
         head = self._call("HeadObject", object_name, lambda: self.adapter.head_object(bucket, key))
         self._assert("head_content_length_matches", object_name, len(PAYLOAD), head["content_length"])
         self._assert("head_metadata_matches", object_name, self.run_id, head["metadata"].get("test-run-id"))
+        self._assert(
+            "head_ownership_marker_matches", object_name, marker, head["metadata"].get("avf-ownership-marker")
+        )
 
         self._checkpoint()
-        self.registry.set_state(object_id, "DELETE_INTENT")
-        self._call("DeleteObject", object_name, lambda: self.adapter.delete_object(bucket, key), mutation=True)
+        self._delete_owned("object", object_name, self._inspect("object", object_name),
+                           lambda: self.adapter.delete_object(bucket, key))
         self._assert(
             "delete_object_removed_payload", object_name, "absent", self._presence("object", object_name)
         )
@@ -299,7 +303,8 @@ class RunEngine:
         try:
             self._call(operation, name, action, mutation=True, **fields)
         except ResourceAlreadyExists:
-            self.registry.set_state(resource_id, "NOT_OWNED")
+            # Usually someone else's, but it may be our own create whose first answer was lost.
+            self._mark_unknown(resource_id)  # cleanup decides by the marker
             raise
         except Exception as exc:
             if isinstance(exc, AdapterError) and not exc.may_have_applied:
@@ -346,7 +351,7 @@ class RunEngine:
             name=record["name"],
         )
         resource_id, resource_type, name = owned["resource_id"], owned["resource_type"], owned["name"]
-        if owned["state"] in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED", "RETAINED_INTENTIONALLY", "MISSING"}:
+        if owned["state"] in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED", "RETAINED_INTENTIONALLY"}:
             return
         if owned["state"] == "CREATE_INTENT":  # interrupted before the result was recorded
             self._mark_unknown(resource_id)
@@ -359,32 +364,43 @@ class RunEngine:
                 # An unanswered create could still land; only conclude after the settle period.
                 if self._age_seconds(owned["unknown_since_utc"]) >= settle_seconds:
                     self.registry.set_state(resource_id, "NOT_CREATED")
-            elif owned["state"] == "CREATE_CONFIRMED":
+            elif owned["state"] in {"CREATE_CONFIRMED", "MISSING"}:
                 self.registry.set_state(resource_id, "MISSING")
             else:
                 self.registry.set_state(resource_id, "DELETE_CONFIRMED")
             return
         if observed["ownership_marker"] != self.registry.marker:
-            if uncertain and observed["ownership_marker"] is not None:
-                self.registry.set_state(resource_id, "NOT_OWNED")
-                return
+            if uncertain:
+                if observed["ownership_marker"] is not None:
+                    self.registry.set_state(resource_id, "NOT_OWNED")
+                return  # without a marker it stays unknown, for operator review
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
 
-        self.registry.set_state(resource_id, "DELETE_INTENT")
         try:
-            self._call(
-                "DeleteBucket" if resource_type == "bucket" else "DeleteObject",
-                name,
-                lambda: self.adapter.delete_resource(resource_type, name),
-                mutation=True,
-                cleanup=True,
-            )
+            self._delete_owned(resource_type, name, observed,
+                               lambda: self.adapter.delete_resource(resource_type, name), cleanup=True)
             if self._presence(resource_type, name) != "absent":
                 raise AdapterError("resource still exists after delete")
         except Exception:
             self.registry.set_state(resource_id, "CLEANUP_FAILED")
             raise
         self.registry.set_state(resource_id, "DELETE_CONFIRMED")
+
+    def _delete_owned(
+        self, resource_type: str, name: str, observed: dict[str, Any], action: Callable[[], Any], **fields: Any
+    ) -> None:
+        """The only way to delete: a registry record and this run's marker, seen just before."""
+        record = self.registry.assert_owned(
+            cluster_alias=self.cluster["alias"],
+            cluster_identity=self.adapter.cluster_identity,
+            resource_type=resource_type,
+            name=name,
+        )
+        if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
+            raise OwnershipViolation("remote resource does not carry this run's ownership marker")
+        self.registry.set_state(record["resource_id"], "DELETE_INTENT")
+        operation = "DeleteBucket" if resource_type == "bucket" else "DeleteObject"
+        self._call(operation, name, action, mutation=True, **fields)
 
     def _resolve_objects_of_deleted_buckets(self) -> None:
         """An object cannot exist, or appear later, once its owned bucket is gone."""
@@ -399,14 +415,20 @@ class RunEngine:
         with self._exclusive_cluster(), self._exclusive_run_lock(create=False):
             self._load_state()
             remove_stale_temporaries(self.output_dir)
-            if self.state["stage"] == "COMPLETED" and self.state["cleanup_outcome"] in SETTLED_CLEANUP:
-                if not (self.output_dir / MANIFEST).exists():  # the process died just before writing it
-                    self._write_manifest()
+            if (
+                self.state["stage"] == "COMPLETED"
+                and self.state["cleanup_outcome"] in SETTLED_CLEANUP
+                and (self.output_dir / MANIFEST).exists()
+            ):
                 return self.state["cleanup_outcome"], list(self.state["cleanup_errors"])
+            # Damaged evidence never blocks cleanup, but the run can no longer be a clean pass.
+            scenario_started = self.state["scenario_started_at_utc"] is not None
+            self._retire_manifest()
             try:
-                self.evidence.load()
-            except EvidenceError as exc:
-                raise RunConflict("run evidence is unreadable; refusing to overwrite it") from exc
+                self.evidence.load(required=scenario_started)
+            except EvidenceError:
+                self._persist_state(evidence_status="INCOMPLETE")
+                self._set_evidence_aside()
 
             changes: dict[str, Any] = {}
             if self.state["run_status"] is None:
@@ -415,7 +437,7 @@ class RunEngine:
                 changes.update(observed_test_outcome="SKIPPED", reason="run_interrupted")
             elif self.state["stage"] == "RUNNING":
                 changes["reason"] = "runner_interrupted_before_scenario_completed"
-            if self.state["stage"] == "PREPARING":  # no mutation is possible in this stage
+            if not scenario_started:  # no mutation was possible
                 outcome, errors = "NOT_REQUIRED", []
             else:
                 try:
@@ -443,6 +465,9 @@ class RunEngine:
             state = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RunConflict("run state is missing or unreadable; refusing cleanup") from exc
+        # The digest also proves that no field is missing: this framework wrote all of them.
+        if not isinstance(state, dict) or state.pop("content_sha256", None) != content_sha256(state):
+            raise RunConflict("run state was changed or damaged; refusing cleanup")
         expected = {
             "schema_version": STATE_VERSION,
             "run_id": self.run_id,
@@ -452,13 +477,8 @@ class RunEngine:
             "expected_cluster_identity": self.cluster["expected_identity"],
         }
         if (
-            not isinstance(state, dict)
-            or any(state.get(key) != value for key, value in expected.items())
+            any(state.get(key) != value for key, value in expected.items())
             or state.get("stage") not in ("PREPARING", "RUNNING", "CLEANUP_PENDING", "COMPLETED")
-            or not isinstance(state.get("ownership_marker"), str)
-            or not isinstance(state.get("cleanup_errors"), list)
-            or not isinstance(state.get("reconciliations"), list)
-            or not {"cleanup_outcome", "run_status", "previous_manifest_sha256"} <= set(state)
             or (state["run_status"] is None) == (state["stage"] == "COMPLETED")
             or self.adapter.cluster_identity != self.cluster["expected_identity"]
         ):
@@ -525,11 +545,6 @@ class RunEngine:
         return response
 
     def _finish(self, **changes: Any) -> dict[str, Any]:
-        manifest = self.output_dir / MANIFEST
-        if manifest.exists():
-            # Save its digest first. While the manifest is absent, the package is visibly unfinished.
-            self._persist_state(previous_manifest_sha256=file_sha256(manifest))
-            durable_unlink(manifest)
         self.state.update(changes)
         self.state.setdefault("ended_at_utc", utc_now())
         result = {key: value for key, value in self.state.items() if key != "stage"}
@@ -538,6 +553,34 @@ class RunEngine:
         self._persist_state(stage="COMPLETED")
         self._write_manifest()
         return result
+
+    def _retire_manifest(self) -> None:
+        """Check the package, then remove its manifest before cleanup changes any file."""
+        manifest = self.output_dir / MANIFEST
+        if not manifest.exists():
+            return
+        digest, status = None, self.state["evidence_status"]
+        try:
+            digest = file_sha256(manifest)
+            # If the digest is already saved, an earlier reconcile checked it and died here.
+            if self.state["previous_manifest_sha256"] != digest:
+                verify_package(self.output_dir, digest)
+        except PackageError:
+            status = "INCOMPLETE"
+        self._persist_state(previous_manifest_sha256=digest, evidence_status=status)
+        durable_unlink(manifest)
+
+    def _set_evidence_aside(self) -> None:
+        """Keep damaged evidence for inspection and start a new, empty record."""
+        damaged = self.output_dir / "evidence.json"
+        if damaged.exists():
+            number = next(n for n in itertools.count(1) if not self._aside(n).exists())
+            os.rename(damaged, self._aside(number))
+            fsync_directory(self.output_dir)
+        self.evidence.initialize()
+
+    def _aside(self, number: int) -> Path:
+        return self.output_dir / f"damaged-evidence-{number}.json"
 
     def _write_manifest(self) -> None:
         write_manifest(
@@ -552,14 +595,18 @@ class RunEngine:
 
     def _persist_state(self, **changes: Any) -> None:
         self.state.update(changes)
-        atomic_write_json(self.state_path, sanitize(self.state, self.known_secrets))
+        document = sanitize(self.state, self.known_secrets)
+        atomic_write_json(self.state_path, {**document, "content_sha256": content_sha256(document)})
 
     @contextmanager
     def _exclusive_run_lock(self, *, create: bool) -> Iterator[None]:
         if create:
             self.output_dir.parent.mkdir(parents=True, exist_ok=True)
-            self.output_dir.mkdir(mode=0o700, exist_ok=True)
-        elif not self.output_dir.is_dir():
+            try:
+                self.output_dir.mkdir(mode=0o700)
+            except FileExistsError as exc:
+                raise RunConflict("run ID was already used; reconcile it or choose a new ID") from exc
+        elif self.output_dir.is_symlink() or not self.output_dir.is_dir():
             raise RunConflict("run ID does not exist")
         with open(self.output_dir / LOCK_FILE, "a", opener=_open_private) as lock_file:
             try:

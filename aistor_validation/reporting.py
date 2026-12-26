@@ -35,6 +35,9 @@ def is_clean_pass(run: dict[str, Any]) -> bool:
         run.get("run_status") == "COMPLETED"
         and run.get("observed_test_outcome") == "PASS"
         and run.get("cleanup_outcome") in CLEAN_CLEANUP_OUTCOMES
+        and run.get("evidence_status") == "COMPLETE"
+        and bool(run.get("assertions"))
+        and all(assertion["passed"] is True for assertion in run["assertions"])
     )
 
 
@@ -57,7 +60,7 @@ def build_report(
                     "run_id", "run_status", "execution_target", "framework_version", "catalogue_revision",
                     "environment_name", "environment_profile_revision", "environment_profile_sha256",
                     "environment_disposition", "ownership_marker", "started_at_utc", "ended_at_utc",
-                    "cleanup_outcome", "reconciliations",
+                    "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
             "reason": RUN_REASONS[state["run_status"]],

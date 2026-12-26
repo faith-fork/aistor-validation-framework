@@ -32,7 +32,7 @@ Each test result includes:
 - capability and API IDs;
 - `documented_support_status`, its versioned evidence reference, and applicable AIStor release/build;
 - `observed_test_outcome` and reason for this execution;
-- independent `aws_parity` with its AWS documentation reference ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); not implemented yet);
+- independent `aws_parity` with its AWS documentation reference ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); the field exists, but is always `UNKNOWN` until the comparison is built);
 - independent `cleanup_outcome`, cleanup attempts, retained-resource reasons, and registry references;
 - expected versus observed behavior;
 - request operation, sanitized parameters, HTTP status, relevant headers, and error code;
@@ -61,7 +61,7 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 | `run-state.json` | Progress, used for recovery | 1 ([schema](../../schemas/run-state-v1.schema.json)) |
 | `manifest.json` | Integrity record, described below | 1 ([schema](../../schemas/manifest-v1.schema.json)) |
 
-A breaking change to a file's fields raises its version. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
+These formats may still change in place until the first run against a real cluster. From then on, a breaking change to a file's fields raises its version. A reader refuses a version it does not know. Older reports use [version 1](../../schemas/run-v1.schema.json). They are all simulations, are never converted, and those runs can no longer be reconciled by this version.
 
 The JSON Schemas define every field, type and allowed value. The tests check real framework output against every current schema, and check the three working files each time they are written. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
 
@@ -74,13 +74,14 @@ The JSON Schemas define every field, type and allowed value. The tests check rea
 | `cleanup_outcome` | Scenario and run | `NOT_REQUIRED`, `SUCCEEDED`, `FAILED`, `RETAINED_INTENTIONALLY`, `UNKNOWN` |
 
 - The run's `cleanup_outcome` is the worst of its scenarios, in this order: `FAILED`, `UNKNOWN`, `RETAINED_INTENTIONALLY`, `SUCCEEDED`, `NOT_REQUIRED`.
-- `clean_pass` is true only if the run is `COMPLETED`, at least one scenario ran, every scenario is `PASS`, and all cleanup is `SUCCEEDED` or `NOT_REQUIRED`.
+- `clean_pass` is true only if the run is `COMPLETED`, at least one scenario ran, every scenario is `PASS` with every assertion passed, `evidence_status` is `COMPLETE`, and all cleanup is `SUCCEEDED` or `NOT_REQUIRED`.
+- `evidence_status` is `COMPLETE` or `INCOMPLETE`. It becomes `INCOMPLETE`, permanently, when reconcile finds that the package, its evidence or its manifest was missing files, changed or unreadable. Cleanup still runs, damaged evidence is kept as `damaged-evidence-<n>.json`, and the run can never be a clean pass.
 - A support status or parity value other than `UNKNOWN` needs a source link and access date.
 - The schemas cannot check everything. The writer must also ensure that evidence and resource IDs exist, that IDs are unique, and that the run's cleanup outcome follows the order above.
 
-`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run removes the old manifest first, then writes a new one that records the old one's digest. A run directory without a manifest is unfinished: reconcile it.
+`manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run first verifies the package, then removes the old manifest, and at the end writes a new one that records the old one's digest. A run directory without a manifest is unfinished: reconcile it. That rebuilds the reports from the state, evidence and registry, each of which carries its own digest.
 
-**Export.** Copy the package outside every tested cluster and outside the run directory, then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
+**Export.** Copy the package outside every tested cluster. The framework refuses the output directory and any directory that holds a run or package. Then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
 
 **Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file, link or directory is present, the manifest or `run.json` has an unknown version, or the two describe different runs. Evidence that fails verification cannot support a release decision.
 
@@ -90,18 +91,18 @@ The JSON Schemas define every field, type and allowed value. The tests check rea
 
 Run directories are mode 0700 and files 0600, owned by the runner account. Exported copies are readable only by people the owner names. Reports are sanitized but still describe the environment, so do not publish them.
 
-**Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
+**Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). The run ends at `ended_at_utc`. If a stopped run was never reconciled it has no such time, so count from the last change of its `run-state.json`; reconciling later does not restart the 7 days. This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
 
 The owner decided the 7-day limit and confirmed these exceptions on 2026-12-26:
 
 | Kept longer | Why | Until |
 |---|---|---|
-| `registry.json` and `run-state.json` of a run with unresolved cleanup or intentionally retained resources | Without them the framework cannot prove ownership, so it could never safely remove what is left on the cluster | Those resources are resolved |
+| `registry.json` and `run-state.json` of a run with unresolved cleanup or intentionally retained resources | Without them the framework cannot prove ownership, so it could never safely remove what is left on the cluster | Those resources are [resolved](execution-and-dependencies.md#resource-states) |
 | Decision record: release, build, date, decision, scenario IDs with outcomes, and the manifest digest | States what was decided. It is a summary, not evidence, and cannot be re-verified after 7 days | No limit |
 | Deletion record: run ID, manifest digest, time, and who deleted it | Shows the rule was followed | No limit |
 
 - The 7-day maximum means evidence must be deleted by then, without separate approval for each run. Deleting it earlier needs the owner's approval for the named runs.
-- Deletion is an operator task; the framework has no deletion command yet. Before deleting, check that cleanup is resolved.
+- Deletion is an operator task; the framework has no deletion command yet. Before deleting, check the cleanup outcome. If it is not `SUCCEEDED` or `NOT_REQUIRED`, keep `registry.json` and `run-state.json` and delete the rest. A later reconcile can still clean up from those two files. Its report has no scenario evidence, is marked `INCOMPLETE` and is not a clean pass; delete that report within 7 days too.
 - Copy anything needed for a defect report into that report, sanitized, before the 7 days end.
 - Upgrade comparisons need both runs, so the baseline must be [recent](../operations/upgrade-regression.md#4-baseline-integrity).
 

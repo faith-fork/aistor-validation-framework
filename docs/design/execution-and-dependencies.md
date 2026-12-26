@@ -10,6 +10,10 @@ stateDiagram-v2
     Requested --> Preflight
     Preflight --> Planned: valid target and inputs
     Preflight --> Aborted: unsafe or invalid
+    Preflight --> Cancelled: nothing to clean
+    Planned --> Cancelled: nothing to clean
+    Preflight --> Interrupted: process or host died
+    Planned --> Interrupted: process or host died
     Planned --> Provisioning
     Provisioning --> Running
     Provisioning --> Cleanup
@@ -50,7 +54,22 @@ Preflight evaluates documented support, runtime prerequisites, permission eviden
 
 Before issuing a create or mutation request, persist an ownership intent containing run ID, verified cluster identity, scenario ID, resource type, run-scoped name, and intended cleanup action. The name includes the run's random ownership marker. The marker is saved before the first create, so names stay the same through recovery but cannot be worked out from the run ID alone. After the response, persist the returned identifiers and observed lifecycle state. Cleanup is allowed only for registry entries whose cluster identity and ownership state match the active run. Unknown or unregistered resources are never deleted.
 
-Registry lifecycle states must distinguish at least `CREATE_INTENT`, `CREATE_CONFIRMED`, `DELETE_INTENT`, `DELETE_CONFIRMED`, `RETAINED_INTENTIONALLY`, `CLEANUP_FAILED`, and `STATE_UNKNOWN`. Phase 1A adds `NOT_CREATED`, `NOT_OWNED` (the name belongs to someone else) and `MISSING` (removed by something else). A name alone does not prove ownership: a delete also requires the run's ownership marker on the remote resource. On restart, reconcile remote state against the registry before resuming. Do not blindly repeat a non-idempotent create or delete when the prior request may have succeeded. Persist the scenario outcome and cleanup outcome separately.
+A name alone does not prove ownership: a delete also requires the run's ownership marker on the remote resource. On restart, reconcile remote state against the registry before resuming. Do not blindly repeat a non-idempotent create or delete when the prior request may have succeeded. Persist the scenario outcome and cleanup outcome separately.
+
+### Resource states
+
+| State | Meaning | What cleanup or reconcile does | Resolved? |
+|---|---|---|---|
+| `CREATE_INTENT` | The create may have been sent; the process then died | Becomes `STATE_UNKNOWN` | No |
+| `CREATE_CONFIRMED` | The create succeeded | Our marker: delete. Absent: `MISSING`. Other or no marker: refuse, cleanup `FAILED` | No |
+| `STATE_UNKNOWN` | No clear answer, or a name conflict that may be our own earlier create | Our marker: delete. Another marker: `NOT_OWNED`. No marker: leave it. Absent for the settle period: `NOT_CREATED` | No |
+| `DELETE_INTENT`, `CLEANUP_FAILED` | A delete was sent or failed | Absent: `DELETE_CONFIRMED`. Our marker: delete again | No |
+| `MISSING` | Something else removed it | Looks again each time, and deletes it if it reappears with our marker | Only by the operator |
+| `RETAINED_INTENTIONALLY` | Object Lock or another retention rule forbids deletion | Nothing. **Not implemented:** no code sets this state | At the end of retention |
+| `DELETE_CONFIRMED`, `NOT_CREATED`, `NOT_OWNED` | Finished | Nothing | Yes |
+
+- **Operator resolution.** For `MISSING`, or `STATE_UNKNOWN` without a marker, the operator finds out what happened. They then write the resource name, explanation, time and their name in the deletion record. After that the recovery files may be deleted. The framework never changes such a resource by itself.
+- **Retention contract**, required before any scenario may retain a resource: the scenario declares it in its cleanup contract; the registry record gets a reason and a `retain_until_utc` read back from the cluster; the run is not a clean pass; and after that time `reconcile` checks the marker and deletes the resource like any other. Until this is built, such scenarios may not be added.
 
 ## Environment disposition and high-risk gates
 
@@ -95,11 +114,22 @@ Only one host may run the framework against a given cluster, with one run at a t
 Rules 1–5 are checks on the host itself. They cannot see a second host that has its own profile, so rule 6 makes the cluster refuse it.
 
 1. **Host check.** The profile names the permitted host as `runner_id_sha256`: the SHA-256 of `avf-runner-v1:` followed by the contents of `/etc/machine-id`, without the newline. The runner refuses to start if the value is missing, the machine ID is missing, or they do not match. The value is part of the profile content that attestations cover.
-2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the verified cluster identity. The directory is `/run/lock/aistor-validation`, fixed for the host, writable only by the runner account, and cannot be changed by the profile or command line. A different output directory therefore cannot bypass it.
+2. **Cluster lock.** Before any request that changes a cluster, `run` and `reconcile` take a non-blocking `flock` on a file named after the SHA-256 of the profile's expected cluster identity. The run stops before any change if the cluster's verified identity differs. The directory is `/run/lock/aistor-validation`, fixed for the host, writable only by the runner account, and cannot be changed by the profile or command line. Never delete a lock file there while a run is active. A different output directory therefore cannot bypass it.
 3. **Several clusters.** Take every lock before starting, in sorted order of cluster identity. If one is held, release the rest and refuse.
 4. **Release.** The lock lasts until cleanup ends. The operating system releases it if the process dies, so there is no expiry to tune.
 5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile, record new attestations and update rule 6.
-6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up; the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. Record both results. If the denial cannot be shown, no write is allowed.
+6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up; the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. If the denial cannot be shown, no write is allowed.
+
+**Record of the restriction.** The operator saves one JSON record per cluster, outside the clusters:
+
+| Field | Content |
+|---|---|
+| Subject | Cluster identity, AIStor version, credential alias (never the credential) and `runner_id_sha256` |
+| Allowed request and denied request | For each: operation, UTC time, HTTP status, request ID. The denied one also states that it came from another host |
+| Policy | SHA-256 of the policy document |
+| Recorded by | Operator label |
+
+It is valid until the policy, credential, runner address, proxy or load-balancer setup, or AIStor version changes. Today a person checks it before authorizing a run. The real-target code must refuse writes without a valid record before Phase 1B starts.
 
 AIStor [documents `aws:SourceIp`](https://docs.min.io/aistor/administration/iam/access/) and recommends it only for denying access, because forwarded headers can spoof it. The [trusted-proxy setting](https://docs.min.io/aistor/reference/aistor-server/settings/core/) decides which headers count. Behind a load balancer or shared address the check may see the wrong address, which is why it must be proven on each cluster. Both pages were read through search results on 2026-12-26; nothing has been tested on AIStor.
 
@@ -159,8 +189,9 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
 | `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` is always `UNKNOWN` | Review before Phase 1B |
 | One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, so it has not been exercised by a run | Review before Phase 1B |
-| Cluster-side runner restriction | Not set up on either cluster, and not proven | First cluster write |
+| Cluster-side runner restriction and its record | Not set up on either cluster, not proven, and not checked by code | First cluster write |
 | Terminal redaction of resolved credentials | Implemented and tested with synthetic values. No real credential is resolved yet: the adapter must add that in `_resolve_known_secrets` | Review before Phase 1B |
 | Real S3 adapter | `s3_adapter.py`, tested only against a local stand-in and not connected to the engine | Review before Phase 1B |
+| Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

@@ -8,7 +8,8 @@
     "schema_version",
     "run_id",
     "execution_target",
-    "records"
+    "records",
+    "content_sha256"
   ],
   "properties": {
     "schema_version": {
@@ -26,6 +27,10 @@
       "items": {
         "$ref": "#/$defs/evidence"
       }
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   },
   "$defs": {

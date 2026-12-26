@@ -24,6 +24,19 @@ Every automated test case must be declarative and reviewable before execution.
 | evidence | Required sanitized artifacts |
 | references | Specification and product documentation |
 
+### Risk levels
+
+Use the highest level that applies. If unsure, choose the higher one.
+
+| Level | A scenario is at this level if it can |
+|---|---|
+| low | Change only resources it created, all of which it can delete at once |
+| medium | Create identities, policies or credentials, or leave its own resources behind for a limited time |
+| high | Affect another run or tenant, cause heavy load, create data that cannot be deleted before a retention date, or change replication |
+| critical | Change cluster-wide settings, KMS keys or identity providers, stop nodes or disks, or risk data the run did not create |
+
+High and critical need the [per-run confirmation](execution-and-dependencies.md#high-risk-confirmation). A reviewer who did not write the scenario checks the level.
+
 ## Test structure
 
 A test consists of:
@@ -41,7 +54,7 @@ At execution time, evaluate target identity, credential-role prerequisites, envi
 
 Before a remote create/mutation, persist a resource-ownership intent. Bind each registry entry to the run ID, verified cluster identity, test ID, resource type/name, intended cleanup, and lifecycle state. Refuse deletion when ownership is absent or ambiguous. Changing configuration the run did not create is [deferred](execution-and-dependencies.md#changing-existing-configuration). Reconcile uncertain operations after interruption before retrying.
 
-Every test result stores separate fields for documented support, observed execution, AWS parity ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); not implemented yet), and cleanup. None overwrites another. A `DOCUMENTED_SUPPORTED` claim may coexist with a failed test. A passed test may coexist with failed cleanup. Observed behavior may differ from AWS while the test passes. Reports must preserve every field and must not call the latter a clean run.
+Every test result stores separate fields for documented support, observed execution, AWS parity ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); always `UNKNOWN` until the comparison is built), and cleanup. None overwrites another. A `DOCUMENTED_SUPPORTED` claim may coexist with a failed test. A passed test may coexist with failed cleanup. Observed behavior may differ from AWS while the test passes. Reports must preserve every field and must not call the latter a clean run.
 
 Evidence must be redacted before it is persisted. Store request/response metadata, relevant nonsensitive headers, request IDs, timing, assertions, and references to sanitized artifacts; do not retain secret headers, signed query values, credentials, or object bodies by default. Required campaign evidence must be exported and verified outside the clusters before operator-controlled teardown.
 

@@ -51,7 +51,7 @@ def example_v2():
             "environment_disposition": "PRESERVATION_REQUIRED", "execution_profile": "smoke", "filters": [],
             "limits": {"max_concurrency": 1, "max_object_size_bytes": 1024, "request_timeout_seconds": 5},
             "change_reference": None, "ownership_marker": "m", "started_at_utc": TIME, "ended_at_utc": TIME,
-            "cleanup_outcome": "SUCCEEDED", "reconciliations": [],
+            "cleanup_outcome": "SUCCEEDED", "evidence_status": "COMPLETE", "reconciliations": [],
         },
         "clusters": [{
             "alias": "a", "expected_identity": "i", "observed_identity": "i", "identity_verification": "PASSED",
@@ -204,6 +204,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
         for path, value in (
             (("run", "run_status"), "CANCELLED"),
             (("run", "cleanup_outcome"), "UNKNOWN"),
+            (("run", "evidence_status"), "INCOMPLETE"),
             ((*scenario, "observed_test_outcome"), "FAIL"),
             ((*scenario, "aws_parity"), "DIFFERENT"),
             ((*scenario, "cleanup_outcome"), "FAILED"),
@@ -218,6 +219,7 @@ class SchemaTests(TemporaryDirectoryTestCase):
             (("run", "run_status"), "CANCELLED"),  # still claims a clean pass
             (("run", "run_status"), ...),
             (("run", "cleanup_outcome"), "UNKNOWN"),
+            (("run", "evidence_status"), "INCOMPLETE"),
             (("run", "execution_target"), "FAKE_ADAPTER"),  # without the simulation notice
             (("scenarios",), []),
             ((*scenario, "aws_parity"), ...),

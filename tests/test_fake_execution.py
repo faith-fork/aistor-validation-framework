@@ -17,6 +17,7 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 from aistor_validation import cli
+from aistor_validation.atomicio import content_sha256
 from aistor_validation.config import ProfileError, load_profile, profile_content_sha256, validate_profile
 from aistor_validation.engine import InvalidRunId, RunConflict, RunEngine
 from aistor_validation.evidence import EvidenceRecorder, sanitize
@@ -27,7 +28,7 @@ from aistor_validation.fake_s3 import (
     SimulatedInterruption,
 )
 from aistor_validation.package import file_sha256, verify_package
-from aistor_validation.registry import OwnershipViolation, ResourceRegistry, _digest, resource_prefix
+from aistor_validation.registry import OwnershipViolation, ResourceRegistry, resource_prefix
 from aistor_validation.reporting import render_html, write_reports
 from tests import crash_runner
 from tests.schema_check import errors
@@ -196,6 +197,7 @@ class ScenarioTests(TemporaryDirectoryTestCase):
                 ("get_object_payload_matches", True),
                 ("head_content_length_matches", True),
                 ("head_metadata_matches", True),
+                ("head_ownership_marker_matches", True),
                 ("delete_object_removed_payload", True),
             ],
         )
@@ -306,7 +308,8 @@ class OwnershipTests(TemporaryDirectoryTestCase):
     def test_existing_bucket_survives_a_name_conflict(self):
         marker = "a" * 32
         existing = f"{resource_prefix(RUN_ID, marker)}crud"
-        for owner in (None, "b" * 32):
+        # Without a marker the bucket may still be ours, so the cleanup result must not look settled.
+        for owner, cleanup in ((None, "UNKNOWN"), ("b" * 32, "NOT_REQUIRED")):
             with self.subTest(owner=owner):
                 adapter = fake()
                 adapter.buckets[existing] = owner
@@ -315,7 +318,7 @@ class OwnershipTests(TemporaryDirectoryTestCase):
                     result = engine.run()
                 self.assertEqual(
                     (result["observed_test_outcome"], result["reason"], result["cleanup_outcome"]),
-                    ("INCONCLUSIVE", "resource_name_conflict", "NOT_REQUIRED"),
+                    ("INCONCLUSIVE", "resource_name_conflict", cleanup),
                 )
                 self.assertIn(existing, adapter.buckets)
                 self.assertNotIn("DeleteBucket", adapter.operations)
@@ -332,7 +335,7 @@ class OwnershipTests(TemporaryDirectoryTestCase):
         with self.assertRaises(SimulatedInterruption):
             engine.run()
         name = next(iter(adapter.buckets))
-        for owner, outcome in ((None, "FAILED"), ("someone-else", "NOT_REQUIRED")):
+        for owner, outcome in ((None, "UNKNOWN"), ("someone-else", "NOT_REQUIRED")):
             with self.subTest(owner=owner):
                 adapter.buckets[name] = owner
                 self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup()[0], outcome)
@@ -403,7 +406,7 @@ class OwnershipTests(TemporaryDirectoryTestCase):
                 document.pop("content_sha256")
                 mutate(document)
                 # A recomputed digest proves the specific check, not just the integrity check.
-                path.write_text(json.dumps({**document, "content_sha256": _digest(document)}), encoding="utf-8")
+                path.write_text(json.dumps({**document, "content_sha256": content_sha256(document)}), encoding="utf-8")
                 with self.assertRaises(OwnershipViolation):
                     ResourceRegistry(path, "abc").load(marker)
 
@@ -496,9 +499,11 @@ class RecoveryTests(TemporaryDirectoryTestCase):
             for action in (new_engine(self.dir).run, new_engine(self.dir).reconcile_and_cleanup):
                 with self.assertRaises(RunConflict):
                     action()
-        first.run()
+        with self.assertRaises(RunConflict):  # the directory exists, even though nothing ran
+            first.run()
+        new_engine(self.dir, run_id="other").run()
         with self.assertRaises(RunConflict):
-            new_engine(self.dir).run()
+            new_engine(self.dir, run_id="other").run()
 
     def test_settled_run_is_not_rewritten(self):
         adapter = fake()
@@ -637,8 +642,9 @@ class RedactionTests(TemporaryDirectoryTestCase):
     def test_planted_secrets_reach_no_output_file(self):
         engine = new_engine(self.dir, fake(crash_with={"GetObject": ValueError(self.SECRET)}),
                             known_secrets=(self.SECRET,))
+        path, engine.evidence.path = engine.evidence.path, self.dir / "aside.json"  # run() creates its own directory
         engine.evidence.add({"operation": "planted", "note": self.SECRET, "headers": {"Authorization": self.SECRET}})
-        engine.evidence.path.rename(self.dir / "aside.json")  # run() refuses pre-existing run files
+        engine.evidence.path = path
         engine.run()
         files = [path for path in self.dir.rglob("*") if path.is_file()]
         self.assertGreaterEqual(len(files), 6)

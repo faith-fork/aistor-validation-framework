@@ -118,6 +118,9 @@
                   "SUCCEEDED",
                   "NOT_REQUIRED"
                 ]
+              },
+              "evidence_status": {
+                "const": "COMPLETE"
               }
             }
           },
@@ -402,7 +405,8 @@
         "started_at_utc",
         "ended_at_utc",
         "cleanup_outcome",
-        "reconciliations"
+        "reconciliations",
+        "evidence_status"
       ],
       "properties": {
         "run_id": {
@@ -519,6 +523,12 @@
           "items": {
             "$ref": "#/$defs/reconciliation"
           }
+        },
+        "evidence_status": {
+          "enum": [
+            "COMPLETE",
+            "INCOMPLETE"
+          ]
         }
       }
     },

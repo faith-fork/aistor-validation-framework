@@ -40,6 +40,12 @@ IDENTITY = PROFILE["environment"]["clusters"][0]["expected_identity"]
 
 
 class SafetyTestCase(TemporaryDirectoryTestCase):
+    def setUp(self):
+        super().setUp()
+        outside = tempfile.TemporaryDirectory()  # exports may not go into the output directory
+        self.addCleanup(outside.cleanup)
+        self.exports = Path(outside.name) / "exports"
+
     def cli(self, *arguments):
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -421,7 +427,7 @@ class PackageTests(SafetyTestCase):
                     new_engine(self.dir, adapter).reconcile_and_cleanup()
             self.assertFalse(path.exists())
             with self.assertRaises(PackageError):
-                export_package(engine.output_dir, self.dir / "exports", RUN_ID)
+                export_package(engine.output_dir, self.exports, RUN_ID)
         self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
         self.assertEqual(read_json(path)["previous_manifest_sha256"], first)
         self.assertEqual(read_json(engine.output_dir / "run.json")["run"]["run_status"], "COMPLETED")
@@ -448,7 +454,7 @@ class PackageTests(SafetyTestCase):
 
     def test_cli_export_and_verify(self):
         self.assertEqual(self.run_cli()[0], 0)
-        destination = self.dir / "exports"
+        destination = self.exports
         arguments = ("--destination", destination, "--exported-by", "operator")
         code, receipt, _ = self.run_cli(*arguments, command="export")
         self.assertEqual((code, receipt["destination"], receipt["exported_by"]),
@@ -466,8 +472,8 @@ class PackageTests(SafetyTestCase):
         engine, _ = self.finished()
         (engine.output_dir / "report.html").write_text("edited", encoding="utf-8")
         with self.assertRaises(PackageError):
-            engine.export(self.dir / "exports")
-        self.assertFalse((self.dir / "exports").exists())
+            engine.export(self.exports)
+        self.assertFalse((self.exports).exists())
 
     def test_export_into_the_run_itself_is_refused(self):
         engine, digest = self.finished()
@@ -485,13 +491,13 @@ class PackageTests(SafetyTestCase):
             Path(target).write_bytes(Path(source).read_bytes() + (b" " if source.name == "run.json" else b""))
 
         with patch("aistor_validation.package.durable_copy", corrupting), self.assertRaises(PackageError):
-            engine.export(self.dir / "exports")
-        self.assertEqual(list((self.dir / "exports").iterdir()), [])
+            engine.export(self.exports)
+        self.assertEqual(list((self.exports).iterdir()), [])
 
     def test_export_of_an_active_run_is_refused(self):
         engine, _ = self.finished()
         with engine._exclusive_run_lock(create=False), self.assertRaises(RunConflict):
-            new_engine(self.dir).export(self.dir / "exports")
+            new_engine(self.dir).export(self.exports)
 
 
 class TerminalSecretTests(SafetyTestCase):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -58,6 +59,12 @@ def remove_stale_temporaries(directory: Path) -> None:
     for path in directory.iterdir():
         if re.fullmatch(r"\.[A-Za-z0-9._-]+\.[0-9]+\.tmp", path.name):
             path.unlink()
+
+
+def content_sha256(document: dict[str, Any]) -> str:
+    """Digest stored inside a run file. It detects damage and casual edits, not tampering."""
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def atomic_write_json(path: str | Path, document: Any) -> None:
