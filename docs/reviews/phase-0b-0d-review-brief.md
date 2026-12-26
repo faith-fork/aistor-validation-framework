@@ -94,7 +94,8 @@ All seven Phase 0B claims held. For Phase 0D, claims 3, 6 and 7 held, claims 1, 
 |---|---|---|---|
 | 0B | Medium | Conflicting definitions of done | The roadmap governs; the other two documents assign AIStor work to later phases |
 | 0B | Low | Permission-only source page not preserved | Dated excerpt added, with a test that it matches. It cannot prove what the page said on 2026-12-24 |
-| 0D | Medium | Evidence lifecycle not specified | [Evidence package, access, retention and deletion](../design/results-and-reporting.md#31-evidence-package) |
+| 0B | Suggestion | Matrix parsing could drop rows silently | The generator now refuses malformed, repeated, unknown or missing rows, with a test for each |
+| 0D | Medium | Evidence lifecycle not specified | [Evidence package, access, retention and deletion](../design/results-and-reporting.md#31-evidence-package), with typed, versioned [schemas](../../schemas/) |
 | 0D | Medium | No cross-machine locking contract | [One runner host per cluster](../design/execution-and-dependencies.md#one-runner-host-per-cluster) |
 | 0D | Medium | Cancellation has no distinct result | [`run_status` and scenario outcomes](../design/execution-and-dependencies.md#cancellation) |
 | 0D | Medium | Stale confirmation undefined | [High-risk confirmation](../design/execution-and-dependencies.md#high-risk-confirmation) |
@@ -107,4 +108,8 @@ Points the re-reviewer should challenge:
 - Configuration set on a resource that the same run created is allowed, because it is removed with the resource. The review suggested blocking configuration changes more broadly.
 - Evidence retention is at most 7 days, by owner decision. Check that the exceptions, the upgrade baseline rule and the decision record are workable.
 - The 60-minute confirmation limit and the one-runner rule are defaults chosen by the author. The owner has not confirmed them.
-- The new Phase 0D contracts are requirements, not working code.
+- Report version 2 and the manifest exist as schemas only. Version 1 is checked against real framework output.
+- `tests/schema_check.py` is a small checker written for this project, because the framework uses only the standard library. It covers only the keywords these schemas use, and refuses others.
+- The other new Phase 0D contracts are requirements, not working code.
+
+**What to re-review:** `04b4f9edc56935ab67397375ca146e0bbddccd93` to the head of `phase-0b-0d-review-corrections`. Record the exact commit in the decision. No file in `aistor_validation/` changed.

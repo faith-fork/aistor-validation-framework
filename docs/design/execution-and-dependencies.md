@@ -151,7 +151,7 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Contract | Today | Needed before |
 |---|---|---|
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
-| `run_status` | Not implemented. An interrupted run is `INCONCLUSIVE`, with a reason | Phase 1B |
+| `run_status`, `aws_parity` and report version 2 | Not implemented. An interrupted run is `INCONCLUSIVE`, with a reason | Phase 1B |
 | One runner host per cluster | Not implemented. The only lock is per run directory | Phase 1B |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

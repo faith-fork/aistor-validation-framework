@@ -59,6 +59,11 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Phase 1A review and fixes](reviews/phase-1a-independent-review.md)
 - [Phase 0B and 0D independent review brief and record](reviews/phase-0b-0d-review-brief.md)
 
+## Schemas
+- [Current report, version 1](../schemas/run-v1.schema.json)
+- [Target report, version 2](../schemas/run-v2.schema.json) (not written yet)
+- [Evidence manifest](../schemas/manifest-v1.schema.json) (not written yet)
+
 ## Tooling
 - [Fake-adapter CLI](../aistor_validation/cli.py)
 - [Fake-adapter execution engine](../aistor_validation/engine.py)

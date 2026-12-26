@@ -11,15 +11,33 @@ from pathlib import Path
 from typing import Any
 
 
+MATRIX_ROW = re.compile(
+    r"\| ([A-Za-z][A-Za-z0-9]+) \| (?:DOCUMENTED_SUPPORTED|DOCUMENTED_UNSUPPORTED|DOCUMENTED_DIFFERENCE"
+    r"|CONDITIONAL|UNKNOWN|OUT_OF_SCOPE_PROFILE) \|.*\|\s*"
+)
+
+
 def parse_operation_matrix(path: Path) -> set[str]:
-    names = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = re.match(
-            r"\| ([A-Za-z][A-Za-z0-9]+) \| (?:DOCUMENTED_SUPPORTED|DOCUMENTED_UNSUPPORTED|DOCUMENTED_DIFFERENCE|CONDITIONAL|UNKNOWN|OUT_OF_SCOPE_PROFILE) \|",
-            line,
-        )
-        if match:
-            names.add(match.group(1))
+    """Read the operation tables, refusing any row that would otherwise be dropped silently."""
+    text = path.read_text(encoding="utf-8")
+    names: set[str] = set()
+    in_matrix = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("## "):
+            in_matrix = line.strip() == "## Operation matrix"
+        if not in_matrix or "|" not in line:
+            continue
+        if line.startswith("| AWS API operation |") or re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+\s*", line):
+            continue
+        match = MATRIX_ROW.fullmatch(line)
+        if match is None:
+            raise ValueError(f"operation matrix line {number} is not a valid row")
+        if match.group(1) in names:
+            raise ValueError(f"operation matrix line {number} repeats {match.group(1)}")
+        names.add(match.group(1))
+    declared = re.findall(r"This matrix contains (\d+) API operations", text)
+    if len(declared) != 1 or int(declared[0]) != len(names):
+        raise ValueError(f"operation matrix has {len(names)} rows, which does not match its declared count")
     return names
 
 
@@ -115,7 +133,11 @@ def normalize(
 def write_outputs(source_path: Path, output_dir: Path, operation_matrix_path: Path, permission_only_evidence_path: Path) -> None:
     source = json.loads(source_path.read_text(encoding="utf-8"))
     permission_only_evidence = json.loads(permission_only_evidence_path.read_text(encoding="utf-8"))
-    inventory, mappings = normalize(source, permission_only_evidence, parse_operation_matrix(operation_matrix_path))
+    matrix_operations = parse_operation_matrix(operation_matrix_path)
+    unmatched = matrix_operations - {operation["Name"] for operation in source["Operations"]}
+    if unmatched:
+        raise ValueError(f"operation matrix names operations absent from the AWS snapshot: {sorted(unmatched)}")
+    inventory, mappings = normalize(source, permission_only_evidence, matrix_operations)
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "s3-iam-inventory.json").write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"

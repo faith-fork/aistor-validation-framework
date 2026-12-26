@@ -84,6 +84,25 @@ class IAMInventoryGenerationTests(unittest.TestCase):
             self.assertNotIn("AuthorizedActions", source_operation, name)
             self.assertEqual(rows[name]["uncertainty_reason"], "AWS source has no S3 AuthorizedActions entry for this operation")
 
+    def test_generator_refuses_a_matrix_that_loses_or_repeats_rows(self):
+        text = OPERATION_MATRIX_PATH.read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines(keepends=True) if line.startswith("| CopyObject |"))
+        for label, damaged in (
+            ("removed", ""),
+            ("misspelled status", row.replace("DOCUMENTED_SUPPORTED", "DOCUMENTED_SUPORTED")),
+            ("missing leading pipe", row[2:]),
+            ("extra space", row.replace("| CopyObject |", "|  CopyObject |")),
+            ("repeated", row + row),
+            ("not in AWS snapshot", row.replace("CopyObject", "CopyObjectt")),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                matrix = Path(directory) / "matrix.md"
+                output = Path(directory) / "out"
+                matrix.write_text(text.replace(row, damaged), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    write_outputs(SOURCE_PATH, output, matrix, PERMISSION_ONLY_EVIDENCE_PATH)
+                self.assertFalse(output.exists())
+
     def test_every_operation_mapping_matches_source_authorized_actions(self):
         _, mappings = normalize(
             self.source, self.permission_only_evidence, parse_operation_matrix(OPERATION_MATRIX_PATH)

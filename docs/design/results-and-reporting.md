@@ -55,13 +55,28 @@ Evidence redaction happens before persistence. Remove authorization and cookie h
 
 | File | Content | `schema_version` |
 |---|---|---|
-| `run.json` | Results, evidence and resource registry in one document | Yes, currently 1 |
+| `run.json` | Results, evidence and resource registry in one document | Writes 1 ([schema](../../schemas/run-v1.schema.json)); must write 2 before the first real run ([schema](../../schemas/run-v2.schema.json)) |
 | `report.html` | The same data for people | Not applicable |
 | `evidence.json`, `registry.json` | Requests and assertions; owned resources. Also used for recovery | Yes, currently 1 |
 | `run-state.json` | Progress, used for recovery | Missing; add before the first real run |
-| `manifest.json` | Integrity record, described below | Starts at 1 |
+| `manifest.json` | Integrity record, described below | Starts at 1 ([schema](../../schemas/manifest-v1.schema.json)) |
 
-A breaking change to a file's fields raises its version. A reader refuses a version it does not know.
+A breaking change to a file's fields raises its version. A reader refuses a version it does not know. Version 1 reports are simulations and are never converted to version 2.
+
+The JSON Schemas define every field, type and allowed value. The tests check version 1 against real framework output. Version 2 and the manifest are contracts only: nothing writes them yet. Version 2 separates run, cluster and scenario data, and adds `run_status` and `aws_parity`:
+
+| Field | Level | Allowed values |
+|---|---|---|
+| `run_status` | Run | `COMPLETED`, `CANCELLED`, `INTERRUPTED`, `ABORTED` |
+| `documented_support_status` | Scenario | `DOCUMENTED_SUPPORTED`, `DOCUMENTED_UNSUPPORTED`, `DOCUMENTED_DIFFERENCE`, `CONDITIONAL`, `NOT_APPLICABLE`, `UNKNOWN` |
+| `observed_test_outcome` | Scenario | `PASS`, `FAIL`, `PARTIAL`, `UNSUPPORTED`, `SKIPPED`, `INCONCLUSIVE`, `ERROR` |
+| `aws_parity` | Scenario | `SAME`, `DIFFERENT`, `UNSUPPORTED`, `AISTOR_ONLY`, `UNKNOWN` |
+| `cleanup_outcome` | Scenario and run | `NOT_REQUIRED`, `SUCCEEDED`, `FAILED`, `RETAINED_INTENTIONALLY`, `UNKNOWN` |
+
+- The run's `cleanup_outcome` is the worst of its scenarios, in this order: `FAILED`, `UNKNOWN`, `RETAINED_INTENTIONALLY`, `SUCCEEDED`, `NOT_REQUIRED`.
+- `clean_pass` is true only if the run is `COMPLETED`, at least one scenario ran, every scenario is `PASS`, and all cleanup is `SUCCEEDED` or `NOT_REQUIRED`.
+- A support status or parity value other than `UNKNOWN` needs a source link and access date.
+- The schemas cannot check everything. The writer must also ensure that evidence and resource IDs exist, that IDs are unique, and that the run's cleanup outcome follows the order above.
 
 `manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run writes a new manifest and records the previous manifest's digest in it.
 
@@ -69,7 +84,7 @@ A breaking change to a file's fields raises its version. A reader refuses a vers
 
 **Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file is present, or a version is unknown. Evidence that fails verification cannot support a release decision.
 
-**Trust boundary.** The manifest alone detects damage only: anyone who can change the files can also rewrite it. Together with a separately held receipt, it detects changes made after export. Neither proves that the runner recorded the truth, nor detects changes made before export.
+**Trust boundary.** These are integrity checks, not authentication: nothing is signed, so they do not prove who produced a package. The manifest alone detects damage only: anyone who can change the files can also rewrite it. Together with a separately held receipt, it detects changes made after export. Neither proves that the runner recorded the truth, nor detects changes made before export.
 
 ### 3.2 Access, retention and deletion
 

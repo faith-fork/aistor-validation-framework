@@ -43,7 +43,7 @@ python3 -m unittest discover -s tests
 python3 -m unittest tests.test_fake_execution.OwnershipTests   # one group
 ```
 
-`FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
+When you change a report field, update the schema in `schemas/`; `tests/test_schemas.py` compares the two. `FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
 
 ## Known limits before a real adapter
 

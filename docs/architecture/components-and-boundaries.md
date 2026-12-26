@@ -15,7 +15,7 @@
 | Assertion library | Semantic and state checks | Mutating target resources except explicit test actions |
 | Resource registry | Ownership, lifecycle, cleanup eligibility | Broad wildcard cleanup |
 | Evidence collector | Sanitized diagnostics and timings | Secret or payload leakage |
-| Result store | Durable run and result history | Rewriting historical outcomes |
+| Result store | Runs and results within the [7-day evidence limit](../design/results-and-reporting.md#32-access-retention-and-deletion), plus decision records | Rewriting historical outcomes |
 | Reporter | Presentation and exports | Recomputing raw test semantics |
 | Comparator | Cross-run matching and delta classification | Comparing incompatible runs as if equivalent |
 
