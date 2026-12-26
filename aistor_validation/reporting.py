@@ -50,6 +50,13 @@ COMMANDS = {
     "CompleteMultipartUpload": (
         "aws s3api complete-multipart-upload --bucket {bucket} --key {key} --upload-id ID --multipart-upload file://PARTS.json",
     ),
+    "DeleteObjects": ("aws s3api delete-objects --bucket {bucket} --delete 'Objects=[{{Key=NAME}},{{Key=NAME}}]'",),
+    "UploadPartCopy": (
+        "aws s3api upload-part-copy --bucket {bucket} --key {key} --upload-id ID --part-number N --copy-source BUCKET/KEY "
+        "--copy-source-range bytes=FIRST-LAST",
+    ),
+    "PresignedGetObject": ("aws s3 presign s3://BUCKET/KEY --expires-in SECONDS", "curl LINK"),
+    "PresignedPutObject": ("curl --upload-file FILE LINK",),
     "AbortMultipartUpload": ("aws s3api abort-multipart-upload --bucket {bucket} --key {key} --upload-id ID",),
     "ListParts": ("aws s3api list-parts --bucket {bucket} --key {key} --upload-id ID",),
     "ListMultipartUploads": (_LIST_UPLOADS,),

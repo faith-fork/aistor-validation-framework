@@ -6,7 +6,9 @@ Cleanup is not a step: the engine removes and verifies whatever is left.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -23,6 +25,12 @@ CANCEL_ID = "S3-MPU-002"
 PAYLOAD = b"aistor-validation CRUD payload\n"
 PART_SIZE = 5 * 1024 * 1024  # the smallest that AWS accepts for every part but the last
 SMALL_PART = b"small part\n" * 90
+NAMES = (
+    "with space.txt", "two  spaces.txt", "a+b.txt", "a b.txt", "a%20b.txt", "100%.txt", "Case.txt", "case.txt",
+    "na\u00efve-\u65e5\u672c\u8a9e.txt", "a&b=c;d,e:f$g@h?.txt", "it's (1)!*~#.txt", "folder//file.txt",
+    "long/" + "/".join(["n" * 200] * 4) + "/",  # filled up to 1,024 bytes when it is used
+)
+LINK_SECONDS, LINK_WAIT = 60, 5
 SOURCES_READ_ON = "2026-12-26"
 _API = "https://docs.aws.amazon.com/AmazonS3/latest/API/API_"
 _GUIDE = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/"
@@ -41,7 +49,9 @@ LOST = Check("stored_object_is_found", "A file that was stored can be read back"
 DATA_CHECKS = frozenset({
     "get_object_payload_matches", "overwrite_returns_new_content", "copy_keeps_content", "copy_with_new_metadata_keeps_content",
     "copy_leaves_source_content", "range_returns_no_wrong_bytes", "partial_reads_return_the_content",
-    "multipart_content_matches", "replaced_part_is_used", LOST.name,
+    "multipart_content_matches", "replaced_part_is_used", LOST.name, "multi_delete_keeps_other_files",
+    "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content", "damaged_uploads_change_nothing",
+    "link_returns_the_content", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
 })
 
 
@@ -446,11 +456,223 @@ def _multipart_refused(run: RunEngine) -> None:
     run._assert("refused_uploads_leave_no_object", bucket, 0, len(page["keys"]), stop=False)
 
 
+# -- edge cases ------------------------------------------------------------------
+
+
+def _all_keys(run: RunEngine, bucket: str) -> list[str]:
+    """The whole listing, following the pages."""
+    keys, position = [], None
+    for _ in range(100):
+        page = run._call("ListObjectsV2", bucket, lambda: run.adapter.list_objects(bucket, position=position))
+        keys += page["keys"]
+        position = page["next"]
+        if not page["truncated"] or not position:
+            break
+    return keys
+
+
+def _delete_many(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket = f"{prefix}delete"
+    first, second, kept, missing = (f"{prefix}{name}.txt" for name in ("first", "second", "kept", "never-stored"))
+
+    run._create_bucket(bucket)
+    for key in (first, second, kept):
+        _put(run, bucket, key, key.encode(), _labels(run))
+    answer = run._delete_objects(bucket, [first, second], missing)
+    observed = ", ".join(sorted(answer["deleted"])) + "".join(f"; {key}: {code}" for key, code in sorted(answer["errors"].items()))
+    run._assert("multi_delete_reports_each_file", bucket, ", ".join(sorted((first, second, missing))), observed, stop=False)
+    observed = ", ".join(run._presence("object", f"{bucket}/{key}") for key in (first, second))
+    run._assert("multi_delete_removes_the_files", bucket, "absent, absent", observed, stop=False)
+    name = f"{bucket}/{kept}"
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, kept))
+    run._assert("multi_delete_keeps_other_files", name, _sha256(kept.encode()), _sha256(body), stop=False)
+
+
+def _names(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket = f"{prefix}names"
+    keys = [f"{prefix}{name}" for name in NAMES]
+    keys = [key.ljust(1024, "z") if key.endswith("/") else key for key in keys]
+    stored, refused, wrong = [], [], []
+
+    run._create_bucket(bucket)
+    for key in keys:
+        name = key.removeprefix(prefix)[:40]
+        observed = _refusal(lambda: _put(run, bucket, key, key.encode(), _labels(run)))
+        if observed == "accepted":
+            stored.append(key)
+        else:
+            refused.append(f"{name}: {observed}")
+    for key in stored:  # only now, so that two names that are mixed up show the wrong content
+        if _get(run, f"{bucket}/{key}", lambda: run.adapter.get_object(bucket, key)) != key.encode():
+            wrong.append(key.removeprefix(prefix)[:40])
+    run._assert("unusual_names_are_accepted", bucket, "none refused", " | ".join(refused) or "none refused", stop=False)
+    run._assert("unusual_names_keep_their_content", bucket, "none wrong", " | ".join(wrong) or "none wrong", stop=False)
+
+    listed, expected = _all_keys(run, bucket), sorted(stored, key=str.encode)
+    observed = "as stored" if listed == expected else "different: " + " | ".join(key.removeprefix(prefix)[:40] for key in listed)
+    run._assert("unusual_names_are_listed_unchanged", bucket, "as stored", observed, stop=False)
+
+    empty = f"{prefix}empty-file"
+    _put(run, bucket, empty, b"", _labels(run))
+    head = run._call("HeadObject", f"{bucket}/{empty}", lambda: run.adapter.head_object(bucket, empty))
+    run._assert("empty_file_is_kept", f"{bucket}/{empty}", 0, head["content_length"], stop=False)
+
+
+def _conditional_writes(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, key = f"{prefix}condition", f"{prefix}file.txt"
+    name, current, wrong = f"{bucket}/{key}", b"first\n", []
+
+    def read(after: str) -> str:
+        answer = _get(run, name, lambda: run.adapter.read_object(bucket, key))
+        if answer["body"] != current:
+            wrong.append(after)
+        return answer["etag"]
+
+    def replace(body: bytes, **condition: str) -> str:
+        """An accepted write must show in the next read, and a refused one must not."""
+        nonlocal current
+        observed = _refusal(lambda: run._change(
+            "object", name, "PutObject", lambda: run.adapter.put_object(bucket, key, body, _labels(run), **condition)))
+        if observed == "accepted":
+            current = body
+        return observed
+
+    run._create_bucket(bucket)
+    observed = _refusal(lambda: run._create("object", name, "PutObject", lambda: run.adapter.put_object(
+        bucket, key, current, _labels(run), IfNoneMatch="*")))
+    run._assert("write_if_absent_works", name, "accepted", observed)
+    read("first write")
+    observed = replace(b"second\n", IfNoneMatch="*")
+    run._assert("write_if_absent_is_refused_if_present", name, "PreconditionFailed", observed, stop=False)
+    read("write if absent")
+    observed = replace(b"third\n", IfMatch='"00000000000000000000000000000000"')
+    run._assert("write_with_old_etag_is_refused", name, "PreconditionFailed", observed, stop=False)
+    etag = read("write with an old ETag")
+    observed = replace(b"fourth\n", IfMatch=etag)
+    run._assert("write_with_current_etag_works", name, "accepted", observed, stop=False)
+    read("write with the current ETag")
+    run._assert("conditional_writes_keep_the_right_content", name, "always right",
+                "wrong after: " + ", ".join(wrong) if wrong else "always right", stop=False)
+
+
+def _checksums(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, key = f"{prefix}checksum", f"{prefix}file.txt"
+    name, good = f"{bucket}/{key}", base64.b64encode(hashlib.sha256(PAYLOAD).digest()).decode()
+
+    def damaged(**checksum: str) -> str:
+        """As if the content had changed on its way."""
+        return _refusal(lambda: run._change("object", name, "PutObject", lambda: run.adapter.put_object(
+            bucket, key, b"damaged on the way\n", _labels(run), **checksum)))
+
+    run._create_bucket(bucket)
+    run._create("object", name, "PutObject",
+                lambda: run.adapter.put_object(bucket, key, PAYLOAD, _labels(run), ChecksumSHA256=good))
+    stored = run._call("HeadObject", name, lambda: run.adapter.stored_checksum(bucket, key))
+    run._assert("checksum_is_kept", name, good, stored, stop=False)
+    observed = damaged(ChecksumSHA256=good)
+    run._assert("damaged_upload_is_refused", name, "refused", observed if observed == "accepted" else "refused", stop=False)
+    run._assert("damaged_upload_error_is_bad_digest", name, "BadDigest", observed, stop=False)
+    observed = damaged(ContentMD5=base64.b64encode(hashlib.md5(PAYLOAD, usedforsecurity=False).digest()).decode())
+    run._assert("damaged_upload_with_md5_is_refused", name, "refused", observed if observed == "accepted" else "refused", stop=False)
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
+    run._assert("damaged_uploads_change_nothing", name, _sha256(PAYLOAD), _sha256(body), stop=False)
+
+
+def _links(run: RunEngine) -> None:
+    prefix, link = run.registry.prefix, run.adapter.presign
+    bucket, key, other, uploaded = f"{prefix}links", f"{prefix}file.txt", f"{prefix}other.txt", f"{prefix}uploaded.txt"
+    name = f"{bucket}/{key}"
+
+    def read(target: str, signature: str) -> dict[str, Any]:
+        return run._call("PresignedGetObject", f"{bucket}/{target}", lambda: run.adapter.use_link("GET", bucket, target, signature))
+
+    run._create_bucket(bucket)
+    _put(run, bucket, key, PAYLOAD, _labels(run))
+    _put(run, bucket, other, b"another file\n", _labels(run))
+    run._assert("read_without_a_link_is_refused", name, 403, read(key, "")["status"], stop=False)
+
+    reading = link("GET", bucket, key, LINK_SECONDS)
+    answer = read(key, reading)
+    run._assert("link_opens_the_file", name, 200, answer["status"], stop=False)
+    # A refusal is no wrong data; the check before this one covers it.
+    content = _sha256(answer["body"]) if answer["status"] == 200 else _sha256(PAYLOAD)
+    run._assert("link_returns_the_content", name, _sha256(PAYLOAD), content, stop=False)
+    run._assert("link_does_not_open_another_file", f"{bucket}/{other}", 403, read(other, reading)["status"], stop=False)
+    # With this run's marker, so that cleanup still works if the write is accepted.
+    answer = run._change("object", name, "PresignedPutObject", lambda: run.adapter.use_link(
+        "PUT", bucket, key, reading, b"written with a link for reading\n", _labels(run)))
+    run._assert("link_for_reading_cannot_write", name, 403, answer["status"], stop=False)
+
+    name, labels = f"{bucket}/{uploaded}", _labels(run)
+    writing = link("PUT", bucket, uploaded, LINK_SECONDS, labels)
+    run._create("object", name, "PresignedPutObject",
+                lambda: run.adapter.put_with_link(bucket, uploaded, writing, b"uploaded with a link\n", labels))
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, uploaded))
+    run._assert("link_upload_stores_the_content", name, _sha256(b"uploaded with a link\n"), _sha256(body), stop=False)
+
+    short = link("GET", bucket, key, 1)
+    run._checkpoint()
+    time.sleep(LINK_WAIT)
+    run._assert("expired_link_is_refused", f"{bucket}/{key}", 403, read(key, short)["status"], stop=False)
+
+
+def _multipart_copy(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket, source, key = f"{prefix}part-copy", f"{prefix}source.bin", f"{prefix}copy.bin"
+    name, content = f"{bucket}/{key}", _block("one") + SMALL_PART
+
+    run._create_bucket(bucket)
+    _put(run, bucket, source, content, _labels(run))
+    upload = _start_upload(run, bucket, key)
+    parts = [
+        run._change("upload", name, "UploadPartCopy", lambda: run.adapter.copy_part(bucket, source, key, upload, number, first, last))
+        for number, first, last in ((1, 0, PART_SIZE - 1), (2, PART_SIZE, len(content) - 1))
+    ]
+    _complete(run, bucket, key, upload, parts)
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
+    run._assert("copied_parts_make_the_same_file", name, _sha256(content), _sha256(body), stop=False)
+    body = _get(run, f"{bucket}/{source}", lambda: run.adapter.get_object(bucket, source))
+    run._assert("part_copy_leaves_the_source", f"{bucket}/{source}", _sha256(content), _sha256(body), stop=False)
+    run._assert("part_copy_upload_is_finished", name, "not listed", _listed(run, bucket, key, upload), stop=False)
+
+
+def _upload_listing(run: RunEngine) -> None:
+    prefix = run.registry.prefix
+    bucket = f"{prefix}uploads"
+    one, two = (f"{prefix}folder/{name}.bin" for name in ("one", "two"))
+
+    def shown(**options: Any) -> str:
+        keys, position, longest = [], None, 0
+        for _ in range(10):
+            page = run._call("ListMultipartUploads", bucket, lambda: run.adapter.uploads_page(bucket, position=position, **options))
+            keys += page["keys"]
+            longest = max(longest, len(page["keys"]))
+            position = page["next"]
+            if not page["truncated"] or not position:
+                break
+        note = "" if longest <= options.get("page_size", 1000) else " (a page is too long)"
+        return (", ".join(key.removeprefix(prefix) for key in keys) or "none") + note
+
+    run._create_bucket(bucket)
+    for key in (two, one):  # not in the order in which they must be listed
+        _start_upload(run, bucket, key)
+    both = "folder/one.bin, folder/two.bin"
+    run._assert("uploads_are_found_by_full_name", bucket, "folder/one.bin", shown(prefix=one), stop=False)
+    run._assert("uploads_are_found_by_start_of_name", bucket, both, shown(prefix=f"{prefix}folder/"), stop=False)
+    run._assert("uploads_of_a_bucket_are_listed", bucket, both, shown(), stop=False)
+    run._assert("uploads_are_listed_in_pages", bucket, both, shown(page_size=1), stop=False)
+
+
 _BUCKET = ("CreateBucket", "PutBucketTagging")
 _UPLOAD = (*_BUCKET, "ListMultipartUploads", "CreateMultipartUpload", "UploadPart")
 _UPLOAD_PERMISSIONS = frozenset({"s3:AbortMultipartUpload", "s3:ListBucketMultipartUploads"})
 _MULTIPART, _COMPLETE = f"{_GUIDE}mpuoverview.html", f"{_API}CompleteMultipartUpload.html"
 _CLEANUP = ("DeleteObject", "DeleteBucket")
+_CONDITIONS, _INTEGRITY = f"{_GUIDE}conditional-writes.html", f"{_GUIDE}checking-object-integrity-upload.html"
 _CONSISTENCY, _TAGGING = f"{_GUIDE}Welcome.html", f"{_GUIDE}object-tagging.html"
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
@@ -626,5 +848,116 @@ SCENARIOS = {
             Check("refused_uploads_leave_no_object", "No file was created", _MULTIPART),
         ),
         _multipart_refused, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE, on_real_cluster=True,
+    ),
+    "S3-OBJ-005": Scenario(
+        "Delete several files at once",
+        "Can an application delete many files with one request? The test stores three files and deletes two of them, "
+        "together with a name that never existed. The answer must name all three, and the third file must stay.",
+        "It deletes two small files. It does not cover large batches, versions, files that may not be deleted, or conditions.",
+        ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "DeleteObjects", "GetObject", *_CLEANUP),
+        (
+            Check("multi_delete_reports_each_file", "The answer names each file as deleted, also the missing one", f"{_API}DeleteObjects.html"),
+            Check("multi_delete_removes_the_files", "Both files are gone", f"{_API}DeleteObjects.html"),
+            Check("multi_delete_keeps_other_files", "The third file is unchanged (SHA-256)", f"{_API}DeleteObjects.html"),
+        ),
+        _delete_many,
+    ),
+    "S3-OBJ-007": Scenario(
+        "Unusual file names",
+        "Do files with unusual names work? The test stores files whose names contain spaces, plus and percent signs, "
+        "symbols, other scripts, a double slash, or 1,024 bytes, and names that differ only in case or look alike in a "
+        "web address. It reads each one back, compares the listing, and stores one empty file.",
+        "AWS allows the percent sign, # and ~ but advises against them. Control characters, a backslash and folder parts "
+        "named . or .. are not covered.",
+        ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "GetObject", "HeadObject", "ListObjectsV2", *_CLEANUP),
+        (
+            Check("unusual_names_are_accepted", "Every name can be stored", f"{_GUIDE}object-keys.html"),
+            Check("unusual_names_keep_their_content", "Each name returns its own content", f"{_GUIDE}object-keys.html"),
+            Check("unusual_names_are_listed_unchanged", "The listing shows every name, unchanged and in order", f"{_API}ListObjectsV2.html"),
+            Check("empty_file_is_kept", "An empty file is stored with size 0", f"{_API}PutObject.html"),
+        ),
+        _names, largest_object=1024,
+    ),
+    "S3-OBJ-009": Scenario(
+        "Write only under a condition",
+        "Can two applications avoid overwriting each other's work? The test writes a file only if it does not exist "
+        "yet, and later only if it has not changed since it was read. Writes that do not meet the condition must be "
+        "refused and change nothing.",
+        "It sends one request at a time, so it does not show what happens when two writes meet. Conditional copies, "
+        "deletes and uploads in parts are not covered.",
+        ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "GetObject", *_CLEANUP),
+        (
+            Check("write_if_absent_works", "A write that needs a free name works if it is free", _CONDITIONS),
+            Check("write_if_absent_is_refused_if_present", "It is refused if the file exists (PreconditionFailed)", _CONDITIONS),
+            Check("write_with_old_etag_is_refused", "A write for another version is refused (PreconditionFailed)", _CONDITIONS),
+            Check("write_with_current_etag_works", "A write for the current version works", _CONDITIONS),
+            Check("conditional_writes_keep_the_right_content", "Refused writes changed nothing, accepted ones did", _CONDITIONS),
+        ),
+        _conditional_writes, largest_object=64,
+    ),
+    "S3-OBJ-011": Scenario(
+        "Checksums and damaged uploads",
+        "Does the cluster notice when a file is damaged on its way? The test sends content that does not match the "
+        "checksum sent with it, once with SHA-256 and once with MD5. Both must be refused, and the stored file must not change.",
+        "It covers small files and SHA-256 and MD5 only: no other algorithms, uploads in parts or GetObjectAttributes. "
+        "It cannot show what happens when a disk damages stored data.",
+        ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "HeadObject", "GetObject", *_CLEANUP),
+        (
+            Check("checksum_is_kept", "The checksum sent with the file is returned later", f"{_API}HeadObject.html"),
+            Check("damaged_upload_is_refused", "Content that does not match its checksum is refused", _INTEGRITY),
+            Check("damaged_upload_error_is_bad_digest", "The error is BadDigest", f"{_API}PutObject.html"),
+            Check("damaged_upload_with_md5_is_refused", "Content that does not match its MD5 is refused", f"{_API}PutObject.html"),
+            Check("damaged_uploads_change_nothing", "The stored file is unchanged (SHA-256)", _INTEGRITY),
+        ),
+        _checksums,
+    ),
+    "S3-OBJ-012": Scenario(
+        "Presigned links",
+        "Can an application hand out a link that opens one file for a limited time? The test reads and uploads with "
+        "links and no other credential. It also tries no link, a link for another file, writing with a link for "
+        "reading, and a link that has expired. All of those must be refused.",
+        "It is not compared with AWS as a whole, because the AWS pages that were read do not say what happens without a "
+        "link or with a link for another file or request. The clocks of this host and the cluster must agree within a few "
+        "seconds. Policies that restrict links are not covered. Links are never written to the report.",
+        ("S3-OBJECT-CRUD",), (*_BUCKET, "PutObject", "PresignedGetObject", "PresignedPutObject", "GetObject", *_CLEANUP),
+        (
+            Check("read_without_a_link_is_refused", "Without a link the file cannot be read (403)"),
+            Check("link_opens_the_file", "The link opens the file (200)", f"{_GUIDE}ShareObjectPreSignedURL.html"),
+            Check("link_returns_the_content", "If it opens, what comes back is the file (SHA-256)", f"{_GUIDE}ShareObjectPreSignedURL.html"),
+            Check("link_does_not_open_another_file", "The same link does not open another file (403)"),
+            Check("link_for_reading_cannot_write", "A link for reading cannot overwrite the file (403)"),
+            Check("link_upload_stores_the_content", "A file uploaded with a link is stored correctly (SHA-256)", f"{_GUIDE}PresignedUrlUploadObject.html"),
+            Check("expired_link_is_refused", "An expired link is refused (403)", f"{_GUIDE}using-presigned-url.html"),
+        ),
+        _links,
+    ),
+    "S3-MPU-004": Scenario(
+        "Copy a large file in parts",
+        "Can the cluster copy a large file in parts, without the application downloading it? The test copies a file of "
+        "a little over 5 MiB as two ranges and compares the result with the original.",
+        "It copies within one bucket. It does not cover conditions, wrong ranges, other buckets or very large files.",
+        ("S3-MULTIPART",), (*_BUCKET, "PutObject", "ListMultipartUploads", "CreateMultipartUpload", "UploadPartCopy",
+                            "CompleteMultipartUpload", "GetObject", *_CLEANUP),
+        (
+            Check("copied_parts_make_the_same_file", "The copy has the same content (SHA-256)", f"{_API}UploadPartCopy.html"),
+            Check("part_copy_leaves_the_source", "The original is unchanged (SHA-256)", f"{_API}UploadPartCopy.html"),
+            Check("part_copy_upload_is_finished", "The upload is no longer listed as unfinished", f"{_API}ListMultipartUploads.html"),
+        ),
+        _multipart_copy, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART),
+    ),
+    "S3-MPU-006": Scenario(
+        "List unfinished uploads",
+        "Can an administrator find unfinished uploads, which use space but show in no file listing? The test starts "
+        "two uploads and looks for them by full name, by the start of the name, in the whole bucket and page by page.",
+        "MinIO documents that AIStor needs the full name here, unlike AWS, so a failure of the other checks is expected. "
+        "It does not cover several uploads of one file or folder groups.",
+        ("S3-MULTIPART",), (*_BUCKET, "ListMultipartUploads", "CreateMultipartUpload", "AbortMultipartUpload", "DeleteBucket"),
+        tuple(Check(name, text, f"{_API}ListMultipartUploads.html") for name, text in (
+            ("uploads_are_found_by_full_name", "The full name finds that upload"),
+            ("uploads_are_found_by_start_of_name", "The start of the name finds both, in order"),
+            ("uploads_of_a_bucket_are_listed", "Without a name, both are listed"),
+            ("uploads_are_listed_in_pages", "Pages of one together show both"),
+        )),
+        _upload_listing, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS,
     ),
 }

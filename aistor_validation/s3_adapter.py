@@ -13,6 +13,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from typing import Any, Iterator
+from urllib.parse import quote
 
 import boto3
 import botocore.session
@@ -160,6 +161,7 @@ class S3Adapter:
                 retries={"total_max_attempts": 1, "mode": "standard"},
                 proxies={},
                 user_agent="aistor-validation",
+                signature_version="s3v4",  # the default for presigned links would be an older one
                 s3={"addressing_style": "path"},
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
@@ -246,11 +248,12 @@ class S3Adapter:
             "put_bucket_tagging", Bucket=name, Tagging={"TagSet": [{"Key": MARKER_TAG, "Value": ownership_marker}]}
         )
 
-    def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
+    def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str], **conditions: str) -> None:
+        """``conditions``: IfMatch, IfNoneMatch, ChecksumSHA256 or ContentMD5, named as in boto3."""
         _owned(bucket, key)
         if len(body) > self.max_object_size_bytes:
             raise RequestNotSent("object is larger than the configured limit")
-        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
+        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata, **conditions)
         if not answer.get("ETag"):
             raise UnexpectedAnswer("the write was not confirmed with an ETag")
         _refuse_versions(answer)
@@ -386,6 +389,19 @@ class S3Adapter:
             raise UnexpectedAnswer("the completion was not confirmed with an ETag")
         _refuse_versions(answer)
 
+    def copy_part(self, bucket: str, source: str, key: str, upload_id: str, number: int, first: int, last: int) -> dict[str, Any]:
+        """Like upload_part, with bytes ``first`` to ``last`` of an object that is already in the bucket."""
+        _owned(bucket, source)
+        _owned(bucket, key)
+        answer = self._send(
+            "upload_part_copy", Bucket=bucket, Key=key, UploadId=upload_id, PartNumber=number,
+            CopySource={"Bucket": bucket, "Key": source}, CopySourceRange=f"bytes={first}-{last}",
+        )
+        etag = answer.get("CopyPartResult", {}).get("ETag")
+        if not etag:
+            raise UnexpectedAnswer("the copied part was not confirmed with an ETag")
+        return {"PartNumber": number, "ETag": etag}
+
     def abort_upload(self, bucket: str, key: str, upload_id: str) -> None:
         _owned(bucket, key)
         self._send("abort_multipart_upload", Bucket=bucket, Key=key, UploadId=upload_id)
@@ -418,6 +434,19 @@ class S3Adapter:
             raise UnexpectedAnswer("the list of uploads may not be complete")
         return uploads
 
+    def uploads_page(
+        self, bucket: str, *, prefix: str | None = None, page_size: int | None = None, position: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """One page of unfinished uploads, for a test of the listing itself. ``position`` is the previous page's ``next``."""
+        options = {"Prefix": prefix, "MaxUploads": page_size, **(position or {})}
+        answer = self._send("list_multipart_uploads", Bucket=bucket, **{k: v for k, v in options.items() if v is not None})
+        following = {"KeyMarker": answer.get("NextKeyMarker"), "UploadIdMarker": answer.get("NextUploadIdMarker")}
+        try:
+            keys = [upload["Key"] for upload in answer.get("Uploads", [])]
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the uploads could not be understood") from None
+        return {"keys": keys, "truncated": answer.get("IsTruncated") is True, "next": {k: v for k, v in following.items() if v}}
+
     def read_bucket_policy(self, bucket: str) -> dict[str, Any] | None:
         try:
             text = self._send("get_bucket_policy", Bucket=bucket).get("Policy")
@@ -440,6 +469,53 @@ class S3Adapter:
         if len(metadata) != len(received):
             raise UnexpectedAnswer("two metadata names differ only in case")
         return {"content_length": answer.get("ContentLength"), "metadata": metadata}
+
+    def stored_checksum(self, bucket: str, key: str) -> str | None:
+        """The SHA-256 checksum that the service keeps with the object, in base64."""
+        return self._send("head_object", Bucket=bucket, Key=key, ChecksumMode="ENABLED").get("ChecksumSHA256")
+
+    # Presigned links stay out of the evidence too: whoever knows one can use it until it expires.
+
+    def presign(self, method: str, bucket: str, key: str, seconds: int, metadata: dict[str, str] | None = None) -> str:
+        """The signature part of a link. Sends nothing."""
+        _owned(bucket, key)
+        parameters: dict[str, Any] = {"Bucket": bucket, "Key": key, **({"Metadata": metadata} if metadata else {})}
+        operation = {"GET": "get_object", "PUT": "put_object"}[method]
+        return self._client.generate_presigned_url(operation, Params=parameters, ExpiresIn=seconds).partition("?")[2]
+
+    def use_link(
+        self, method: str, bucket: str, key: str, signature: str, body: bytes = b"", metadata: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Send one request with no credential but the link. A refusal is an answer here, not an error."""
+        _owned(bucket, key)
+        if len(body) > self.max_object_size_bytes:
+            raise RequestNotSent("object is larger than the configured limit")
+        self.last_answer = {}
+        headers = {"User-Agent": "aistor-validation", **{f"x-amz-meta-{k}": v for k, v in (metadata or {}).items()}}
+        url = f"{self._endpoint}/{quote(bucket)}/{quote(key)}" + (f"?{signature}" if signature else "")
+        with _transport_errors():
+            request = AWSRequest(method, url, headers=headers, data=body or None, stream_output=True)
+            response = self._http.send(request.prepare())
+        metadata_out = {"HTTPStatusCode": response.status_code, "HTTPHeaders": response.headers}
+        self._remember(metadata_out)
+        content = self._read_body(response.raw, self.max_object_size_bytes)
+        if response.status_code >= 500 or response.status_code in BUSY_STATUSES:
+            raise _service_error("use_link", {"ResponseMetadata": metadata_out})
+        if not _from_s3(metadata_out) or (response.status_code != 200 and response.status_code < 400):
+            raise UnexpectedAnswer("the answer did not come from S3")
+        if response.headers.get("x-amz-version-id"):
+            raise BucketVersioned("the bucket keeps versions")
+        return {"status": response.status_code, "body": content}
+
+    def put_with_link(self, bucket: str, key: str, signature: str, body: bytes, metadata: dict[str, str]) -> None:
+        """An upload that must work, so a refusal is an error."""
+        status = self.use_link("PUT", bucket, key, signature, body, metadata)["status"]
+        if status in (401, 403):
+            raise PermissionDenied("the service refused the link")
+        if status != 200:
+            error = ProductError("the service refused the upload")
+            error.refused = True
+            raise error
 
     def inspect_resource(self, resource_type: str, name: str) -> dict[str, Any]:
         """Existence and marker. Only a "not found" answer to HEAD means absent; anything unclear raises."""
@@ -483,6 +559,20 @@ class S3Adapter:
     def delete_object(self, bucket: str, key: str) -> None:
         _owned(bucket, key)
         _refuse_versions(self._send("delete_object", Bucket=bucket, Key=key))
+
+    def delete_objects(self, bucket: str, keys: list[str]) -> dict[str, Any]:
+        """Names that the service reports as deleted, and error codes for the others."""
+        for key in keys:
+            _owned(bucket, key)
+        answer = self._send("delete_objects", Bucket=bucket, Delete={"Objects": [{"Key": key} for key in keys]})
+        try:
+            deleted = [entry["Key"] for entry in answer.get("Deleted", [])]
+            errors = {entry["Key"]: str(entry.get("Code", "")) for entry in answer.get("Errors", [])}
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the result of the delete could not be understood") from None
+        for entry in answer.get("Deleted", []):
+            _refuse_versions(entry)
+        return {"deleted": deleted, "errors": {k: v if ERROR_CODE.fullmatch(v) else "unknown" for k, v in errors.items()}}
 
     def delete_bucket(self, name: str) -> None:
         _owned(name)

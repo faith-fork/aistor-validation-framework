@@ -81,6 +81,7 @@ class VerdictTests(unittest.TestCase):
     def test_every_check_of_content_is_a_data_check(self):
         self.assertLessEqual(DATA_CHECKS, set(CHECKS))
         self.assertEqual({name for name, check in CHECKS.items() if "SHA-256" in check.text} | {
+            "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content",
             "copy_with_new_metadata_keeps_content", "range_returns_no_wrong_bytes", "stored_object_is_found"}, DATA_CHECKS)
 
     def test_incomplete_runs_need_review(self):

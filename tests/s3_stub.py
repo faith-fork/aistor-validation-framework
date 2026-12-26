@@ -1,12 +1,16 @@
 """Small S3 stand-in on 127.0.0.1, with http or https. It imitates only what the tests need and proves nothing about AIStor."""
 
+import hmac
 import json
 import re
 import ssl
 import threading
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from hashlib import md5
+from base64 import b64encode
+from datetime import datetime, timezone
+from hashlib import md5, sha256
+from html import escape
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 
@@ -20,6 +24,8 @@ class Stub:
         self.buckets = {}
         self.objects = {}
         self.tags = {}
+        self.checksums = {}
+        self.secret_key = "synthetic-secret-value"  # of the tests' credential
         self.uploads = {}  # ID: bucket, key, metadata and parts
         self.uploads_block_delete = False  # whether a bucket with an unfinished upload can be deleted
         self.smallest_part = 5 * 1024 * 1024
@@ -82,14 +88,19 @@ class Stub:
             operation = "ScopeCheck"
         elif url.path == "/minio/admin/v4/accountinfo":
             operation = "AccountInfo"
+        elif "delete" in query:
+            operation = "DeleteObjects"
         elif "uploadId" in query or "uploads" in query:
-            operation = {"GET": "ListParts" if key else "ListMultipartUploads", "PUT": "UploadPart", "DELETE": "AbortMultipartUpload",
+            operation = {"GET": "ListParts" if key else "ListMultipartUploads", "PUT": "UploadPartCopy" if handler.headers.get("x-amz-copy-source") else "UploadPart", "DELETE": "AbortMultipartUpload",
                          "POST": "CreateMultipartUpload" if "uploads" in query else "CompleteMultipartUpload"}[handler.command]
         elif operation == "GetBucket":
             operation = "GetBucketPolicy" if "policy" in query else "ListObjectsV2" if "list-type" in query else "ListObjects"
         elif operation == "PutObject" and handler.headers.get("x-amz-copy-source"):
             operation = "CopyObject"
         self.requests.append((operation, dict(handler.headers)))
+        if "Authorization" not in handler.headers:  # only a link, or nothing
+            operation = f"Presigned{operation}"
+            self.requests[-1] = (operation, dict(handler.headers))
         answer = self.answers.get(operation)
         if callable(answer):
             if answer(handler) is not None:
@@ -97,7 +108,42 @@ class Stub:
         elif answer is not None:
             status, code, headers = answer
             return send(handler, status, error(code), headers)
-        getattr(self, operation)(handler, bucket, key, body)
+        if operation.startswith("Presigned") and not self.link_is_valid(handler):
+            return send(handler, 403, error("AccessDenied"))
+        getattr(self, operation.removeprefix("Presigned"))(handler, bucket, key, body)
+
+    def link_is_valid(self, handler):
+        """Signature version 4 in the query, computed here again from what was received."""
+        path, _, query = handler.path.partition("?")
+        given = dict(parse_qsl(query))
+        if "X-Amz-Signature" not in given:
+            return False
+        signed = "&".join(sorted(part for part in query.split("&") if not part.startswith("X-Amz-Signature=")))
+        names = given["X-Amz-SignedHeaders"].split(";")
+        headers = "".join(f"{name}:{handler.headers.get(name, '')}\n" for name in names)
+        request = "\n".join((handler.command, path, signed, headers, ";".join(names), "UNSIGNED-PAYLOAD"))
+        moment, scope = given["X-Amz-Date"], given["X-Amz-Credential"].split("/", 1)[1]
+        text = "\n".join(("AWS4-HMAC-SHA256", moment, scope, sha256(request.encode()).hexdigest()))
+        key = b"AWS4" + self.secret_key.encode()
+        for part in (*scope.split("/"), text):
+            key = hmac.digest(key, part.encode(), "sha256")
+        start = datetime.strptime(moment, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - start).total_seconds()
+        return key.hex() == given["X-Amz-Signature"] and age <= int(given["X-Amz-Expires"])
+
+    def DeleteObjects(self, handler, bucket, key, body):
+        text = re.sub(r'\sxmlns="[^"]+"', "", body.decode())
+        names = [entry.findtext("Key") for entry in ElementTree.fromstring(text).iter("Object")]
+        for name in names:
+            self.objects.pop((bucket, name), None)
+        send(handler, 200, f"<R>{''.join(f'<Deleted><Key>{escape(name)}</Key></Deleted>' for name in names)}</R>".encode())
+
+    def UploadPartCopy(self, handler, bucket, key, body):
+        source = unquote(handler.headers["x-amz-copy-source"]).lstrip("/").partition("/")[::2]
+        first, last = map(int, handler.headers["x-amz-copy-source-range"].removeprefix("bytes=").split("-"))
+        if upload := self.upload(handler, bucket, key):
+            part = upload["parts"][int(handler.query["partNumber"])] = self.objects[source][0][first:last + 1]
+            send(handler, 200, f'<R><ETag>"{md5(part).hexdigest()}"</ETag></R>'.encode())
 
     def ServerInfo(self, handler, bucket, key, body):
         info = {"mode": "online", "deploymentID": self.deployment_id, "servers": [{"version": v} for v in self.versions]}
@@ -189,12 +235,18 @@ class Stub:
             send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode())
 
     def ListMultipartUploads(self, handler, bucket, key, body):
-        xml = "".join(
-            f"<Upload><Key>{upload['name'][1]}</Key><UploadId>{upload_id}</UploadId></Upload>"
-            for upload_id, upload in self.uploads.items()
-            if upload["name"][0] == bucket and upload["name"][1].startswith(handler.query.get("prefix", ""))
+        query = handler.query
+        after = (query.get("key-marker", ""), query.get("upload-id-marker", ""))
+        found = sorted(
+            (upload["name"][1], upload_id) for upload_id, upload in self.uploads.items()
+            if upload["name"][0] == bucket and upload["name"][1].startswith(query.get("prefix", ""))
         )
-        send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode())
+        found = [entry for entry in found if entry > after]
+        page = found[:int(query.get("max-uploads", 1000))]
+        xml = "".join(f"<Upload><Key>{name}</Key><UploadId>{upload_id}</UploadId></Upload>" for name, upload_id in page)
+        if len(found) > len(page):
+            xml += f"<NextKeyMarker>{page[-1][0]}</NextKeyMarker><NextUploadIdMarker>{page[-1][1]}</NextUploadIdMarker>"
+        send(handler, 200, f"<R><IsTruncated>{str(len(found) > len(page)).lower()}</IsTruncated>{xml}</R>".encode())
 
     def AbortMultipartUpload(self, handler, bucket, key, body):
         if self.upload(handler, bucket, key):
@@ -257,7 +309,15 @@ class Stub:
     def PutObject(self, handler, bucket, key, body):
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
+        stored = self.objects.get((bucket, key))
+        wanted, sent = handler.headers.get("If-Match"), handler.headers.get("x-amz-checksum-sha256")
+        if (stored and handler.headers.get("If-None-Match")) or (wanted and wanted != f'"{md5(stored[0]).hexdigest()}"'):
+            return send(handler, 412, error("PreconditionFailed"))
+        for given, actual in ((sent, sha256(body)), (handler.headers.get("Content-MD5"), md5(body))):
+            if given and given != b64encode(actual.digest()).decode():
+                return send(handler, 400, error("BadDigest"))
         self.objects[(bucket, key)] = (body, sent_metadata(handler))
+        self.checksums[(bucket, key)] = sent
         self.tags.pop((bucket, key), None)
         send(handler, 200, headers={"ETag": '"stub"', **self.version()})
 
@@ -285,7 +345,9 @@ class Stub:
         if stored is None:
             gone = (bucket, key) in self.delete_markers
             return send(handler, 404, headers={"x-amz-delete-marker": "true"} if gone else None)
-        send(handler, 200, stored[0], {self.metadata_case(k): v for k, v in stored[1].items()} | self.version())
+        checksum = self.checksums.get((bucket, key)) if handler.headers.get("x-amz-checksum-mode") == "ENABLED" else None
+        send(handler, 200, stored[0], {self.metadata_case(k): v for k, v in stored[1].items()} | self.version()
+             | {"x-amz-checksum-sha256": checksum})
 
     def DeleteObject(self, handler, bucket, key, body):
         self.objects.pop((bucket, key), None)

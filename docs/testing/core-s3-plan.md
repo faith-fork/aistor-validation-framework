@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Another run needs the owner's request.
+**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and tried only against the local stand-in; it may not run on a cluster before an independent review and the owner's approval. Another run needs the owner's request.
 
 ## Goal
 
@@ -107,13 +107,33 @@ IDs are from the [scenario catalogue](scenario-catalogue.md).
 |---|---|---|---|
 | A. Everyday objects | `S3-OBJ-002` overwrite, `S3-OBJ-006` list, `S3-OBJ-004` copy, `S3-OBJ-008` ranges and conditional reads, `S3-OBJ-010` object tags | Do normal applications work? | `s3:PutObjectTagging`, `s3:GetObjectTagging`, `s3:DeleteObjectTagging` |
 | B. Multipart uploads | `S3-MPU-001` basic, `S3-MPU-002` abort, `S3-MPU-003` replace and list parts, `S3-MPU-005` invalid completion | Do large uploads work, and fail safely? | `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`, `s3:ListBucketMultipartUploads` |
-| C. Edge cases | `S3-OBJ-005` multi-delete, `S3-OBJ-007` unusual names, `S3-OBJ-009` conditional writes, `S3-OBJ-011` checksums, `S3-OBJ-012` presigned URLs, `S3-MPU-004` copy parts, `S3-MPU-006` list uploads | Where does AIStor differ from AWS in detail? | To be listed with the design of each scenario |
+| C. Edge cases | `S3-OBJ-005` multi-delete, `S3-OBJ-007` unusual names, `S3-OBJ-009` conditional writes, `S3-OBJ-011` checksums, `S3-OBJ-012` presigned URLs, `S3-MPU-004` copy parts, `S3-MPU-006` list uploads | Where does AIStor differ from AWS in detail? | None expected |
 
 `S3-OBJ-001` and `S3-OBJ-003` are largely covered by `S3-OBJ-CRUD-001`; batch A adds what is missing. Bucket policies, CORS and encryption (`S3-BKT-002`, `S3-BKT-003`) belong to the tenancy and KMS stages.
 
 Batch A leaves out what the AWS pages read on 2026-12-26 do not state: copying an object onto itself, the error for a range outside the object, and what happens to tags when an object is overwritten.
 
+## Batch C: edge cases
+
+Built on 2026-12-26, **never run on a cluster**. Expected results come from the AWS pages named in each check, read on 2026-12-26.
+
+| Test | What it answers | Left out |
+|---|---|---|
+| `S3-OBJ-005` | Does one request delete several files, and only those? | Files that may not be deleted (needs a second policy), large batches |
+| `S3-OBJ-007` | Do 13 unusual names and an empty file work? | Names that do not start with `avf-`, control characters, backslash, `.` and `..` |
+| `S3-OBJ-009` | Are writes refused if the file exists or has changed? | Two writes at the same moment; conditional copies |
+| `S3-OBJ-011` | Is an upload refused if it does not match its checksum? | Algorithms other than SHA-256 and MD5; `GetObjectAttributes`, which needs a new permission |
+| `S3-OBJ-012` | Do links work, and only for one file, one kind of request and a limited time? | Policies that restrict links |
+| `S3-MPU-004` | Can a file be copied in parts? | Conditions, wrong ranges, other buckets |
+| `S3-MPU-006` | Can unfinished uploads be found? | Several uploads of one file |
+
+- **Permissions:** by the AWS names, the runner's current policy covers all seven. This is not confirmed for AIStor.
+- **Expected failure:** MinIO [documents](https://docs.min.io/aistor/developers/s3-api-compatibility/) that `ListMultipartUploads` needs the exact object name as prefix, unlike AWS. Three of the four checks of `S3-MPU-006` will then fail, and its result will be `DIFFERENT`. Cleanup always asks with the exact name.
+- **`S3-OBJ-012` stays `UNKNOWN` against AWS:** the AWS page about signatures in links could not be read, and the others do not say what happens without a link or with a link for another file or request. Links are not written to any run file. The test waits 5 seconds for a link of 1 second to expire, so clocks that differ by more than about 4 seconds can make that check fail.
+
 ## New safety work
+
+- **Deleting several files.** *Built.* The request names only registered files that carried this run's marker just before, plus one name of this run that did not exist just before. Each is marked for deletion first, and cleanup confirms each separately.
 
 - **Unfinished uploads are resources.** *Built.* They take space but do not show up in a normal listing. Each is registered before it starts and aborted in cleanup. An upload cannot carry our marker, so it counts as ours only if it is for the registered key in a bucket that carries this run's marker. Cleanup finds it by listing, not by its ID, so a lost reply does not hide it. Each test first checks that it may list uploads.
 - **Size.** Every part except the last must be at least 5 MiB on [AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html). `S3-MPU-001`, `S3-MPU-003` and `S3-MPU-005` therefore need a profile that allows 6 MiB per object (`max_object_size_bytes`: 6291456). Changing a profile needs a new attestation by the owner.

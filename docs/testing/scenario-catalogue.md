@@ -176,3 +176,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-26 (`2026-12-26.9`): After review, a server fault no longer counts as a refusal in `S3-MPU-002` and `S3-MPU-005`.
 - 2026-12-26: Batch B [passed](core-s3-plan.md#result-of-batch-b) once on `cl1miniossl`.
 - 2026-12-26 (`2026-12-26.10`): After review, `S3-OBJ-004` and `S3-OBJ-008` check content apart from status and metadata, so that only wrong or lost data counts as a data failure. A stored file that cannot be found is recorded as a failed check in every test that reads one back.
+- 2026-12-26 (`2026-12-26.11`): Built `S3-OBJ-005`, `S3-OBJ-007`, `S3-OBJ-009`, `S3-OBJ-011`, `S3-OBJ-012`, `S3-MPU-004` and `S3-MPU-006`, tested only against the local stand-in and not yet allowed on a real cluster. [What each leaves out](core-s3-plan.md#batch-c-edge-cases).

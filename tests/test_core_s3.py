@@ -3,9 +3,11 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from hashlib import md5
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from aistor_validation import scenarios
 from aistor_validation.atomicio import content_sha256
@@ -16,7 +18,7 @@ from aistor_validation.package import PackageError, _load
 from aistor_validation.registry import OwnershipViolation
 from aistor_validation.reporting import _command, _parity, _policies, render_html
 from aistor_validation.scenarios import DATA_CHECKS, OBJECT_ID, SCENARIOS
-from tests.s3_stub import error, send
+from tests.s3_stub import error, send, sent_metadata
 from tests.test_fake_execution import RUN_ID, new_engine
 from tests.test_s3_adapter import drop
 from tests.test_s3_engine import LIMITS, EngineTests
@@ -24,7 +26,8 @@ from tests.test_s3_engine import LIMITS, EngineTests
 
 CORE = ("S3-OBJ-002", "S3-OBJ-004", "S3-OBJ-006", "S3-OBJ-008", "S3-OBJ-010")
 MULTIPART = ("S3-MPU-001", "S3-MPU-002", "S3-MPU-003", "S3-MPU-005")
-CHANGES = {"create_multipart_upload", "upload_part", "complete_multipart_upload", "abort_multipart_upload", "create_bucket", "put_bucket_tagging", "put_object", "copy_object", "put_object_tagging",
+EDGE = ("S3-OBJ-005", "S3-OBJ-007", "S3-OBJ-009", "S3-OBJ-011", "S3-OBJ-012", "S3-MPU-004", "S3-MPU-006")
+CHANGES = {"delete_objects", "upload_part_copy", "presigned_put", "create_multipart_upload", "upload_part", "complete_multipart_upload", "abort_multipart_upload", "create_bucket", "put_bucket_tagging", "put_object", "copy_object", "put_object_tagging",
            "delete_object_tagging", "delete_object", "delete_bucket"}
 
 
@@ -36,6 +39,9 @@ class CoreTestCase(EngineTests):
         limits = patch.dict(LIMITS, max_object_size_bytes=6 * 1024 * 1024)
         limits.start()
         self.addCleanup(limits.stop)
+        wait = patch.object(scenarios, "LINK_WAIT", 2.1)  # the stand-in uses the same clock
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def small_parts(self):
         """Same steps with parts of 2 kB instead of 5 MiB."""
@@ -60,7 +66,7 @@ for _name in [name for name in dir(EngineTests) if name.startswith("test_")]:
 
 class ScenarioTests(CoreTestCase):
     def test_each_scenario_passes_and_leaves_nothing(self):
-        for scenario in CORE + MULTIPART:  # with parts of the real size
+        for scenario in CORE + MULTIPART + EDGE:  # with parts of the real size
             with self.subTest(scenario):
                 self.in_new_directory()
                 _, result = self.core(scenario)
@@ -71,7 +77,7 @@ class ScenarioTests(CoreTestCase):
                 used = {e["operation"] for e in report["evidence"]} - {
                     "Assertion", "InspectBucket", "InspectObject", "InspectUpload", "ReadUserPolicy", "GetBucketPolicy"}
                 self.assertEqual(used, set(SCENARIOS[scenario].operations))
-                self.assertIsNotNone(SCENARIOS[scenario].aws_reference)
+                self.assertEqual(SCENARIOS[scenario].aws_reference is None, scenario == "S3-OBJ-012")
 
     def test_every_check_can_fail(self):
         """Each kind of wrong answer fails exactly the checks that are about it."""
@@ -164,6 +170,7 @@ class ScenarioTests(CoreTestCase):
             ("S3-MPU-003", {"UploadPart": ignore_replacement}, names("S3-MPU-003")),
             ("S3-MPU-005", {"CompleteMultipartUpload": complete_wrongly}, names("S3-MPU-005")),
         )
+        cases += self.edge_cases(names, complete_wrongly, no_uploads)
         seen = set()
         for number, (scenario, answers, expected) in enumerate(cases):
             with self.subTest(number, scenario=scenario):
@@ -176,7 +183,181 @@ class ScenarioTests(CoreTestCase):
                 failed = {a["name"] for a in result["assertions"] if not a["passed"]}
                 self.assertEqual(failed, expected)
                 seen |= failed
-        self.assertEqual(seen, set().union(*(names(scenario) for scenario in CORE + MULTIPART)))
+        self.assertEqual(seen, set().union(*(names(scenario) for scenario in CORE + MULTIPART + EDGE)))
+
+    def edge_cases(self, names, complete_wrongly, no_uploads):
+        stub = self.stub
+
+        def name_of(handler):
+            return tuple(unquote(handler.path.partition("?")[0]).lstrip("/").split("/", 1))
+
+        def delete_the_wrong_one(handler):
+            kept = next(name for name in stub.objects if name[1].endswith("kept.txt"))
+            stub.objects[kept] = (b"changed", stub.objects[kept][1])
+            send(handler, 200, b"<R><Error><Key>avf-x</Key><Code>AccessDenied</Code></Error></R>")
+            return "handled"
+
+        def wrong_content(handler):
+            send(handler, 200, b"WRONG", {"ETag": '"x"'})
+            return "handled"
+
+        def pad_empty_files(handler):
+            if name_of(handler)[1].endswith("empty-file"):
+                stub.objects[name_of(handler)] = (b"x", sent_metadata(handler))
+                send(handler, 200, headers={"ETag": '"x"'})
+                return "handled"
+
+        def without(*headers):
+            def answer(handler):
+                for header in headers:
+                    del handler.headers[header]
+            return answer
+
+        def store_although_refused(handler):
+            if handler.headers.get("If-None-Match") and name_of(handler) in stub.objects:
+                stub.objects[name_of(handler)] = (b"stored", sent_metadata(handler))
+                send(handler, 412, error("PreconditionFailed"))
+                return "handled"
+
+        def refuse_if(header):
+            def answer(handler):
+                if handler.headers.get(header):
+                    send(handler, 412, error("PreconditionFailed"))
+                    return "handled"
+            return answer
+
+        def accept_any_link(handler):
+            getattr(stub, "GetObject" if handler.command == "GET" else "PutObject")(handler, *name_of(handler), b"by link")
+            return "handled"
+
+        def complete_and_damage(handler):
+            source = next(name for name in stub.objects if name[1].endswith("source.bin"))
+            stub.objects[source] = (b"changed", stub.objects[source][1])
+            return complete_wrongly(handler)
+
+        def exact_name_only(handler):  # as MinIO documents it for AIStor
+            if not any(upload["name"][1] == handler.query.get("prefix") for upload in stub.uploads.values()):
+                return no_uploads(handler)
+
+        links = {"PresignedGetObject": accept_any_link, "PresignedPutObject": accept_any_link}
+        return (
+            ("S3-OBJ-005", {"DeleteObjects": delete_the_wrong_one}, names("S3-OBJ-005")),
+            ("S3-OBJ-007", {"PutObject": self.refuse_double_slash, "HeadObject": self.refuse_double_slash}, {"unusual_names_are_accepted"}),
+            ("S3-OBJ-007", {"GetObject": wrong_content}, {"unusual_names_keep_their_content"}),
+            ("S3-OBJ-007", {"ListObjectsV2": no_uploads}, {"unusual_names_are_listed_unchanged"}),
+            ("S3-OBJ-007", {"PutObject": pad_empty_files}, {"empty_file_is_kept"}),
+            ("S3-OBJ-009", {"PutObject": without("If-Match", "If-None-Match")},
+             {"write_if_absent_is_refused_if_present", "write_with_old_etag_is_refused"}),
+            ("S3-OBJ-009", {"PutObject": store_although_refused}, {"conditional_writes_keep_the_right_content"}),
+            ("S3-OBJ-009", {"PutObject": refuse_if("If-None-Match")}, {"write_if_absent_works"}),
+            ("S3-OBJ-009", {"PutObject": refuse_if("If-Match")}, {"write_with_current_etag_works"}),
+            ("S3-OBJ-011", {"PutObject": without("x-amz-checksum-sha256", "Content-MD5")}, names("S3-OBJ-011")),
+            ("S3-OBJ-012", links, {"read_without_a_link_is_refused", "link_does_not_open_another_file", "link_for_reading_cannot_write",
+                                   "expired_link_is_refused", "link_upload_stores_the_content"}),
+            ("S3-OBJ-012", {"PresignedGetObject": wrong_content},
+             {"read_without_a_link_is_refused", "link_does_not_open_another_file", "expired_link_is_refused", "link_returns_the_content"}),
+            ("S3-OBJ-012", {"PresignedGetObject": (403, "AccessDenied", None)}, {"link_opens_the_file"}),
+            ("S3-MPU-004", {"CompleteMultipartUpload": complete_and_damage}, names("S3-MPU-004")),
+            ("S3-MPU-006", {"ListMultipartUploads": no_uploads}, names("S3-MPU-006")),
+            ("S3-MPU-006", {"ListMultipartUploads": exact_name_only}, names("S3-MPU-006") - {"uploads_are_found_by_full_name"}),
+        )
+
+    @staticmethod
+    def refuse_double_slash(handler):
+        if "//" in handler.path:
+            send(handler, 400, error("XMinioInvalidObjectName"))
+            return "handled"
+
+    def test_refused_name_does_not_stop_the_others_or_the_cleanup(self):
+        self.stub.answers = {name: self.refuse_double_slash for name in ("PutObject", "HeadObject")}
+        _, result = self.core("S3-OBJ-007")
+        self.assertEqual((result["reason"], result["cleanup_outcome"], self.stub.buckets), ("assertion_failed", "SUCCEEDED", {}))
+        failed = next(a for a in result["assertions"] if not a["passed"])
+        self.assertEqual(failed["observed"], "folder//file.txt: XMinioInvalidObjectName")
+        self.assertFalse(failed["name"] in DATA_CHECKS)
+
+    def test_known_difference_in_listing_uploads_is_cleaned_up(self):
+        def exact(handler):
+            if not any(upload["name"][1] == handler.query.get("prefix") for upload in self.stub.uploads.values()):
+                send(handler, 200, b"<R><IsTruncated>false</IsTruncated></R>")
+                return "handled"
+
+        self.stub.answers = {"ListMultipartUploads": exact}
+        _, result = self.core("S3-MPU-006")
+        self.assertEqual((result["reason"], result["cleanup_outcome"]), ("assertion_failed", "SUCCEEDED"))
+        self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_links_are_not_recorded(self):
+        self.core("S3-OBJ-012")
+        sent = [headers for operation, headers in self.stub.requests if operation.startswith("Presigned")]
+        self.assertEqual(len(sent), 6)
+        self.assertFalse(any("Authorization" in headers for headers in sent))
+        for path in (self.dir / RUN_ID).iterdir():
+            self.assertNotRegex(path.read_text(), r"X-Amz-|[0-9a-f]{64}[^\"]*Expires", path.name)
+
+    def test_link_answers_that_prove_nothing(self):
+        for answer, reason in (((503, "SlowDown", None), "connectivity_failure"), ((500, "InternalError", None), "product_error"),
+                               ((403, None, {"x-amz-request-id": None}), "connectivity_failure"),
+                               ((302, None, {"Location": "https://example.invalid/"}), "connectivity_failure"),
+                               ((200, None, {"x-amz-version-id": "v1"}), None)):
+            with self.subTest(answer):
+                self.in_new_directory()
+                self.stub.answers = {"PresignedGetObject": answer}
+                _, result = self.core("S3-OBJ-012")
+                self.assertNotEqual(result["observed_test_outcome"], "PASS")
+                self.assertEqual(result["assertions"], [])
+                if reason:
+                    self.assertEqual(result["reason"], reason)
+
+    def test_refused_upload_link(self):
+        for answer, reason in (((403, "AccessDenied", None), "authorization_failure"), ((400, "InvalidRequest", None), "product_error")):
+            with self.subTest(reason):
+                self.in_new_directory()
+                self.stub.answers = {"PresignedPutObject": lambda handler, answer=answer: (
+                    send(handler, answer[0], error(answer[1])) or "handled" if "uploaded" in handler.path else None)}
+                _, result = self.core("S3-OBJ-012")
+                self.assertEqual((result["reason"], result["cleanup_outcome"], self.stub.buckets), (reason, "SUCCEEDED", {}))
+                record = next(r for r in self.check_files()["resource_registry"] if r["name"].endswith("uploaded.txt"))
+                self.assertEqual(record["state"], "NOT_CREATED")
+
+    def test_delete_of_several_needs_ownership(self):
+        engine = self.engine(scenario_id="S3-OBJ-005")
+        problems = []
+
+        def steps(run):
+            bucket, prefix = f"{run.registry.prefix}b", run.registry.prefix
+            run._create_bucket(bucket)
+            for key in ("mine", "taken"):
+                scenarios._put(run, bucket, prefix + key, b"x", scenarios._labels(run))
+            self.stub.objects[(bucket, f"{prefix}foreign")] = (b"keep", {})
+            self.stub.objects[(bucket, f"{prefix}taken")] = (b"keep", {})
+            for keys, missing in ((["foreign"], "none"), (["taken"], "none"), (["mine", "taken"], "none"), (["mine"], "foreign")):
+                with self.assertRaises(OwnershipViolation):
+                    run._delete_objects(bucket, [prefix + key for key in keys], prefix + missing)
+                problems.append(keys)
+            with self.assertRaises(OwnershipViolation):
+                run._delete_objects(bucket, [f"{prefix}mine"], "avf-someone-else")
+            bucket_id = run._owned_in_state("bucket", bucket, "CREATE_CONFIRMED")
+            run.registry.set_state(bucket_id, "DELETE_INTENT")
+            with self.assertRaises(OwnershipViolation):
+                run._delete_objects(bucket, [f"{prefix}mine"], f"{prefix}none")
+            problems.append("bucket")
+
+        with patch.object(engine, "scenario", replace(engine.scenario, steps=steps)):
+            engine.run()
+        self.assertEqual(len(problems), 5)
+        self.assertNotIn("DeleteObjects", self.stub.operations())
+
+    def test_delete_of_several_in_a_versioned_bucket(self):
+        def hide(handler):
+            send(handler, 200, b"<R><Deleted><Key>avf-x</Key><DeleteMarker>true</DeleteMarker></Deleted></R>")
+            self.stub.objects.clear()
+            return "handled"
+
+        self.stub.answers = {"DeleteObjects": hide}
+        _, result = self.core("S3-OBJ-005")
+        states = [r["state"] for r in self.check_files()["resource_registry"] if r["name"].endswith(("first.txt", "second.txt"))]
+        self.assertNotIn("DELETE_CONFIRMED", states)
 
     def test_only_reviewed_scenarios_may_use_a_real_cluster(self):
         self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE, *MULTIPART})
@@ -384,6 +565,10 @@ class FaultTests(CoreTestCase):
 
     def sweep(self, scenario, faults=(ResponseLost, PermissionDenied, StorageFull, SimulatedInterruption)):
         self.small_parts()
+        for name, value in (("NAMES", scenarios.NAMES[-3:]), ("LINK_WAIT", 0)):  # to keep this quick
+            patcher = patch.object(scenarios, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         foreign = {("someone-elses-bucket", "file"): (b"keep", {})}
 
         def attempt(fault, at):
@@ -403,7 +588,18 @@ class FaultTests(CoreTestCase):
                         raise fault("injected")
                 return original(operation, *arguments, **parameters)
 
-            adapter._send = send_with_fault
+            original_link = adapter.use_link
+
+            def link_with_fault(method, *arguments, **parameters):
+                if method == "PUT":
+                    calls.append("presigned_put")
+                    if len(calls) == at:
+                        if fault not in (PermissionDenied, StorageFull):
+                            original_link(method, *arguments, **parameters)
+                        raise fault("injected")
+                return original_link(method, *arguments, **parameters)
+
+            adapter._send, adapter.use_link = send_with_fault, link_with_fault
             engine = self.engine(adapter, scenario_id=scenario)
             try:
                 result = engine.run()
@@ -449,6 +645,27 @@ class FaultTests(CoreTestCase):
 
     def test_tags(self):
         self.sweep("S3-OBJ-010")
+
+    def test_delete_many(self):
+        self.sweep("S3-OBJ-005")
+
+    def test_names(self):
+        self.sweep("S3-OBJ-007")
+
+    def test_conditional_writes(self):
+        self.sweep("S3-OBJ-009")
+
+    def test_checksums(self):
+        self.sweep("S3-OBJ-011")
+
+    def test_links(self):
+        self.sweep("S3-OBJ-012")
+
+    def test_multipart_copy(self):
+        self.sweep("S3-MPU-004")
+
+    def test_upload_listing(self):
+        self.sweep("S3-MPU-006")
 
     def test_multipart(self):
         self.sweep("S3-MPU-001")

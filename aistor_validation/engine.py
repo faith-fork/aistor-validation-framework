@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, AssertionMismatch, BucketVersioned, ResourceAlreadyExists
+from .errors import AdapterError, AssertionMismatch, BucketVersioned, ProductError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.10"
+CATALOGUE_REVISION = "2026-12-26.11"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -389,7 +389,7 @@ class RunEngine:
             self._mark_unknown(resource_id)  # cleanup decides by the marker
             raise
         except Exception as exc:
-            if isinstance(exc, AdapterError) and not exc.may_have_applied and (
+            if isinstance(exc, AdapterError) and exc.had_no_effect and (
                 not exc.sent or self._refused_and_absent(resource_type, name)
             ):
                 self.registry.set_state(resource_id, "NOT_CREATED")
@@ -476,8 +476,9 @@ class RunEngine:
         """A refusal alone proves nothing: the create may have worked before a later step was refused."""
         try:
             return not self._inspect(resource_type, name)["exists"]
-        except Exception:
-            return False
+        except Exception as exc:
+            # Asking may be refused for the same reason, such as a name that the service does not accept.
+            return isinstance(exc, ProductError) and exc.refused
 
     # -- cleanup and recovery ----------------------------------------------------
 
@@ -592,7 +593,32 @@ class RunEngine:
     def _delete_owned(
         self, resource_type: str, name: str, observed: dict[str, Any], action: Callable[[], Any], **fields: Any
     ) -> None:
-        """The only way to delete: a registry record and this run's marker, seen just before."""
+        """Delete one resource. This and _delete_objects are the only ways to delete."""
+        resource_id = self._intend_delete(resource_type, name, observed)
+        operation = CLEANUP_ACTIONS[resource_type].removeprefix("s3:")
+        try:
+            self._call(operation, name, action, mutation=True, **fields)
+        except BucketVersioned:  # only hidden: a later "not found" must not count as deleted
+            self._note_seen(resource_id)
+            raise
+
+    def _delete_objects(self, bucket: str, keys: list[str], missing: str) -> dict[str, Any]:
+        """Delete several objects of this run with one request, which also names one that never existed."""
+        self._checkpoint()
+        if not missing.startswith(self.registry.prefix) or self._presence("object", f"{bucket}/{missing}") != "absent":
+            raise OwnershipViolation("the extra name must be this run's and must not exist")
+        seen = [(f"{bucket}/{key}", self._inspect("object", f"{bucket}/{key}")) for key in keys]
+        self._owned_in_state("bucket", bucket, "CREATE_CONFIRMED")
+        ids = [self._intend_delete("object", name, observed) for name, observed in seen]
+        try:
+            return self._call("DeleteObjects", bucket, lambda: self.adapter.delete_objects(bucket, [*keys, missing]), mutation=True)
+        except BucketVersioned:
+            for resource_id in ids:
+                self._note_seen(resource_id)
+            raise
+
+    def _intend_delete(self, resource_type: str, name: str, observed: dict[str, Any]) -> str:
+        """Every delete needs a registry record and this run's marker, seen just before."""
         record = self.registry.assert_owned(
             cluster_alias=self.cluster["alias"],
             cluster_identity=self.adapter.cluster_identity,
@@ -602,12 +628,7 @@ class RunEngine:
         if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
         self.registry.set_state(record["resource_id"], "DELETE_INTENT")
-        operation = CLEANUP_ACTIONS[resource_type].removeprefix("s3:")
-        try:
-            self._call(operation, name, action, mutation=True, **fields)
-        except BucketVersioned:  # only hidden: a later "not found" must not count as deleted
-            self._note_seen(record["resource_id"])
-            raise
+        return record["resource_id"]
 
     def _resolve_objects_of_deleted_buckets(self) -> None:
         """An object cannot exist, or appear later, once its owned bucket is gone."""
