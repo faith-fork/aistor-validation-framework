@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the probe is built (`S3-BKT-PROBE-001`) and tested only on this machine. It has not run on a cluster, and this document does not authorize it.
+**Status:** the probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). This document does not authorize another run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -21,7 +21,7 @@ If a bucket create reaches the server but the reply is lost, the framework must 
 |---|---|
 | AWS accepts tags in the create request, with `s3:TagResource` | [CreateBucketConfiguration](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucketConfiguration.html), [creating buckets with tags](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-create-tag.html) |
 | AIStor supports tagging an existing bucket | [mc tag set](https://docs.min.io/aistor/reference/cli/mc-tag/mc-tag-set/) |
-| Whether AIStor accepts, ignores or rejects tags at creation | **Unknown.** No documentation found |
+| Whether AIStor accepts, ignores or rejects tags at creation | Accepted but **not stored** in [one run](#result-of-the-first-run). No documentation found |
 
 ### Probe, on one cluster, with one or two empty `avf-` buckets
 
@@ -43,6 +43,18 @@ First run [`check-target`](../guides/operator-guide.md#run-the-probe-on-a-real-c
 The probe answers the first and third rows, and an ignored tag. If AIStor **rejects** the tagged create, the probe stops there, and a second probe with an untagged create is needed. `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
 
 A random bucket name makes a collision unlikely. It is supporting evidence, not proof.
+
+### Result of the first run
+
+`cl1miniossl`, AIStor `2026-09-19T17:05:25Z`, 2026-12-26, one run with the limited credential:
+
+| Step | Observed |
+|---|---|
+| Create with a tag | 200, but the bucket had no tags when read back |
+| Repeat the create | 409 `BucketAlreadyOwnedByYou` |
+| Create without seeing the reply, delete by marker | Not reached |
+
+This matches the second row above. It is one observation, not proof that AIStor never supports this; a missing permission that AIStor does not report is also possible. The run left one empty bucket, because the framework does not delete without a marker.
 
 ## Scope
 

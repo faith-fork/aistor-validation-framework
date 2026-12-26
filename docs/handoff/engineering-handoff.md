@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval and is not reviewed. It has not contacted a cluster.
+- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). The real-cluster path was added after that approval and is not reviewed. It was reviewed and corrected, and the owner authorized one probe run on `cl1miniossl` on 2026-12-26 ([result](../testing/phase-1b-entry-plan.md#result-of-the-first-run)).
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
