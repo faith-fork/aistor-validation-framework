@@ -72,7 +72,7 @@ Phase 1A acceptance requires deterministic fake-adapter tests proving two-cluste
 
 ## Phase 1A progress
 
-The `phase-1a-fake-adapter-vertical-slice` branch contains a first standard-library implementation. Review of `64457b0` requested changes; branch `phase-1a-review-fixes` addresses them ([record](../reviews/phase-1a-independent-review.md)). Recovery is tested by killing the process at every file write, against a fake stored on disk. Host power loss, real timeouts and real S3 behavior are untested; see the [known limits](../guides/developer-guide.md#known-limits-before-a-real-adapter). Its result is tagged `execution_target: FAKE_ADAPTER` and `documented_support_status: UNKNOWN`; a fake pass is not AIStor compatibility evidence. **Phase 1A is not approved.** Its exit gate is a review of the fixes by someone who did not write them.
+The `phase-1a-fake-adapter-vertical-slice` branch contains a first standard-library implementation. Review of `64457b0` requested changes; branch `phase-1a-review-fixes` addresses them, and Codex approved it at `c2ff277` on 2026-12-26 ([record](../reviews/phase-1a-independent-review.md)). Recovery is tested by killing the process at every file write, against a fake stored on disk. Host power loss, real timeouts and real S3 behavior are untested; see the [known limits](../guides/developer-guide.md#known-limits-before-a-real-adapter). Its result is tagged `execution_target: FAKE_ADAPTER` and `documented_support_status: UNKNOWN`; a fake pass is not AIStor compatibility evidence. The approval covers the fake-adapter slice only and does not authorize Phase 1B.
 
 ## Current environment evidence
 

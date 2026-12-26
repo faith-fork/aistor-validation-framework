@@ -43,7 +43,7 @@ This workstream makes these contracts explicit before framework implementation:
 
 ### Phase 1A — fake-adapter vertical slice
 
-The branch contains profile validation, in-memory and on-disk fakes, a resource registry with ownership markers, Put/Get/Head/Delete execution, sanitized outputs, a `reconcile` command, and JSON/HTML reports. Review findings and fixes are in the [Phase 1A record](../reviews/phase-1a-independent-review.md); **approval is pending**. The outcome is tagged `execution_target: FAKE_ADAPTER`; fake results do not establish AIStor support or compatibility. No live cluster mutations are part of this milestone.
+The branch contains profile validation, in-memory and on-disk fakes, a resource registry with ownership markers, Put/Get/Head/Delete execution, sanitized outputs, a `reconcile` command, and JSON/HTML reports. Review findings and fixes are in the [Phase 1A record](../reviews/phase-1a-independent-review.md); **Codex approved `c2ff277` on 2026-12-26**, for the fake-adapter slice only. The outcome is tagged `execution_target: FAKE_ADAPTER`; fake results do not establish AIStor support or compatibility. No live cluster mutations are part of this milestone.
 
 Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. Acceptance also requires deterministic checks for two-cluster profile validation, ownership-before-mutation, serial execution with size and simulated timeout limits, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, CRUD postconditions, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
 
@@ -67,7 +67,7 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 
 ## Immediate implementation order
 
-1. Have someone other than the author review the Phase 1A fixes and the Phase 0D contracts; record the decision against exact commits.
+1. Phase 1A is approved. Have someone other than the author review the Phase 0D contracts, and record the decision against an exact commit.
 2. Keep the final Phase 0B independent approval explicitly pending until a reviewer records the decision.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.

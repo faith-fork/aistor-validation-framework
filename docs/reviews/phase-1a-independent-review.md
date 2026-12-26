@@ -4,7 +4,7 @@
 - **Reviewer:** Claude Code, 2026-12-26
 - **Decision on that commit:** REQUEST CHANGES
 - **Fixes:** branch `phase-1a-review-fixes`, also written by Claude Code
-- **Status:** **Phase 1A is not approved.** The reviewer wrote the fixes, so a different reviewer must assess them.
+- **Status:** **Phase 1A approved by Codex on 2026-12-26 at `c2ff277d70b2a30fb8cac8ceec3560ab51bafd06`.** Codex did not write the fixes. The approval covers the fake-adapter slice only, within the limits in the developer guide. It is not evidence about AIStor and does not authorize Phase 1B or any cluster access.
 
 ## Findings and resolution
 
@@ -30,7 +30,7 @@
 | L7 | Portability undeclared | `pyproject.toml` and docs state Linux and Python 3.9+ |
 | L8, L9 | Outdated contributor rule and catalogue history | Corrected |
 
-## For the next reviewer
+## Review brief
 
 Review the diff from `64457b0` to the head of `phase-1a-review-fixes`. Start with `_create`, `_cleanup_resource` and `reconcile_and_cleanup` in `aistor_validation/engine.py`, then the known limits in the [developer guide](../guides/developer-guide.md). Fake results are not evidence of AIStor behavior.
 
@@ -53,7 +53,7 @@ A design-level assessment by ChatGPT on 2026-12-26 supported the direction. It w
 |---|---|---|---|
 | Codex | `09eefb120723056732cd111821f68f1dddc703f1` | REQUEST CHANGES | 2026-12-26 |
 | Codex | `e254c850775ddc8f9c484e9bee0b80a21a03f7da` | REQUEST CHANGES | 2026-12-26 |
-| *pending re-review* | | | |
+| Codex | `c2ff277d70b2a30fb8cac8ceec3560ab51bafd06` | APPROVE; no new defects | 2026-12-26 |
 
 ## Codex findings and resolution
 
