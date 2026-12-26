@@ -2,7 +2,7 @@
 
 - **Code:** branch `phase-1b-safety-foundations`
 - **Reviewer:** Claude Code, which also wrote the code, 2026-12-26
-- **Status:** **not approved.** Codex is no longer available. This record is not an independent review.
+- **Status:** approved by the project owner on 2026-12-26 at `2aadf25` ([decision](#decision)), after three reviews by a separate Claude agent. Codex is no longer available.
 
 The checks attacked the running program instead of re-reading it. Each defect has a test that failed before the fix.
 
@@ -63,4 +63,6 @@ The changes made after `1546210` have been checked only by their author.
 
 | Reviewer | Commit | Decision | Date |
 |---|---|---|---|
-| *pending: the owner, or a reviewer who did not write the code* | | | |
+| Project owner: safety code and S3 adapter | `2aadf25` | APPROVE | 2026-12-26 |
+
+This does not approve Phase 1B as a whole or authorize a cluster run.

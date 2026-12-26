@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1b-safety-foundations`, building the Phase 1B safety gates against the fake; not reviewed. It is based on `phase-0b-0d-review-corrections`, which resolves the Phase 0B and 0D review. Phase 0D still awaits re-review.
+- Current workstream: `phase-1b-s3-adapter`. The owner approved Phase 0D, the safety code and the S3 adapter at `2aadf25` on 2026-12-26 ([contracts](../reviews/phase-0b-0d-review-brief.md), [code](../reviews/phase-1b-safety-self-review.md#decision)). Real clusters are still refused in code.
 - That branch continues `phase-1a-review-fixes`, which corrected the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
@@ -68,7 +68,7 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 
 ## Immediate implementation order
 
-1. Phase 1A (at `c2ff277`) and Phase 0B are approved. Have an independent reviewer decide on the Phase 0D corrections and, separately, on the new code on `phase-1b-safety-foundations`, against exact commits.
+1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
 2. Design the real S3 adapter with `boto3`, which the owner approved as a dependency on 2026-12-26. Do not run it against a cluster until every Phase 1B gate is met.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Keep Phase 1B to the narrow [entry plan](../testing/phase-1b-entry-plan.md): one cluster, bucket ownership and ambiguous failures first. Keep the Keycloak layout open.
