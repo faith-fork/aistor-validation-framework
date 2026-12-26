@@ -16,7 +16,7 @@ The framework gets its own user on each cluster, with a different secret on each
 
 The policy does not limit the caller's address ([why](../design/execution-and-dependencies.md#one-runner-host-per-cluster)). Anyone who has the secret can use it, so keep it only on the runner host.
 
-The actions are [documented by AIStor](https://docs.min.io/aistor/administration/iam/access/) (read 2026-12-26). That page does not say whether bucket tags at creation need another permission; the [Phase 1B probe](../testing/phase-1b-entry-plan.md) settles that.
+The actions are [documented by AIStor](https://docs.min.io/aistor/administration/iam/access/) (read 2026-12-26). That page does not say whether bucket tags at creation need another permission, and the [first probe](../testing/phase-1b-entry-plan.md#result-of-the-first-run) did not settle it.
 
 ## Create it
 

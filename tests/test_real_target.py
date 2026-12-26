@@ -163,6 +163,15 @@ class ProbeTests(RealTargetTestCase):
         self.assertEqual(results, {"tag_set_after_create_is_stored": False, "repeated_create_conflicts": True})
         self.assertEqual(self.stub.operations().count("CreateBucket"), 2)
 
+    def test_other_failures_do_not_question_the_ownership_rule(self):
+        def ignore(handler):
+            send(handler, 204)
+            return "handled"
+
+        self.stub.answers["DeleteBucket"] = ignore
+        _, output = self.cli("run")
+        self.assertEqual((output["observed_test_outcome"], output["reason"]), ("FAIL", "assertion_failed"))
+
     def test_failed_step_is_not_blamed_on_the_product(self):
         def refuse(status, code):
             def reply(handler):
@@ -288,6 +297,35 @@ class ObjectTests(RealTargetTestCase):
         self.stub.requests.clear()
         self.assertEqual(self.objects(probe="mixed")[1]["reason"], "ownership_probe_not_passed_here")
         self.assert_nothing_written()
+
+    def test_label_names_may_come_back_in_any_case(self):
+        for case in (str.title, str.upper):
+            with self.subTest(case=case.__name__):
+                self.stub.metadata_case = case
+                self.assertEqual(self.objects(run_id=case.__name__)[0], 0)
+                self.assertEqual((self.stub.buckets, self.stub.objects), ({}, {}))
+
+    def test_versioned_bucket_is_detected_and_nothing_is_called_deleted(self):
+        self.stub.versioned = True
+        _, output = self.objects()
+        self.assertEqual((output["observed_test_outcome"], output["reason"]), ("INCONCLUSIVE", "bucket_is_versioned"))
+        self.assertEqual(output["cleanup_outcome"], "FAILED")
+        self.assertEqual((len(self.stub.buckets), len(self.stub.objects)), (1, 1))
+        self.assertNotIn("DeleteObject", self.stub.operations())
+        self.cli("reconcile")
+        self.assertNotIn("DELETE_CONFIRMED", {r["state"] for r in self.report()["resource_registry"]})
+
+    def test_bucket_that_becomes_versioned_before_the_delete(self):
+        def enable(handler):
+            self.stub.versioned = True
+
+        self.stub.answers["DeleteObject"] = enable
+        _, output = self.objects()
+        self.assertEqual((output["reason"], output["cleanup_outcome"]), ("bucket_is_versioned", "FAILED"))
+        for _ in range(2):  # HeadObject now answers 404, but because of a delete marker
+            self.assertEqual(self.cli("reconcile", "--settle-seconds", "0")[1]["cleanup_outcome"], "FAILED")
+        states = {r["resource_type"]: r["state"] for r in self.report()["resource_registry"]}
+        self.assertNotEqual(states["object"], "DELETE_CONFIRMED")
 
     def test_lost_put_reply_is_cleaned_by_marker(self):
         def store_then_drop(handler):

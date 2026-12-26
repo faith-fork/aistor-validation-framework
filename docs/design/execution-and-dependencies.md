@@ -62,7 +62,7 @@ A name alone does not prove ownership: a delete also requires the run's ownershi
 |---|---|---|---|
 | `CREATE_INTENT` | The create may have been sent; the process then died | Becomes `STATE_UNKNOWN` | No |
 | `CREATE_CONFIRMED` | The create succeeded | Our marker: delete. Absent: `MISSING`. Other or no marker: refuse, cleanup `FAILED` | No |
-| `STATE_UNKNOWN` | No clear answer, or a name conflict that may be our own earlier create | Our marker: delete. Another marker: `NOT_OWNED`. No marker: leave it. Absent for the settle period: `NOT_CREATED` | No |
+| `STATE_UNKNOWN` | No clear answer, or a name conflict that may be our own earlier create | Our marker: delete. Another marker: `NOT_OWNED`. No marker: leave it, and `MISSING` if it later disappears. Never seen, and absent for the settle period: `NOT_CREATED` | No |
 | `DELETE_INTENT`, `CLEANUP_FAILED` | A delete was sent or failed | Absent: `DELETE_CONFIRMED`. Our marker: delete again | No |
 | `MISSING` | Something else removed it | Looks again each time, and deletes it if it reappears with our marker | Only by the operator |
 | `RETAINED_INTENTIONALLY` | Object Lock or another retention rule forbids deletion | Nothing. **Not implemented:** no code sets this state | At the end of retention |
@@ -177,11 +177,11 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 |---|---|---|
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
 | `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` is always `UNKNOWN` | Review before Phase 1B |
-| One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, so it has not been exercised by a run | Review before Phase 1B |
-| Dedicated runner credential | Created on the first lab cluster; read-only checks passed on 2026-12-26. Not created on the second. The code can read it; no run has used it | First cluster write |
-| Terminal redaction of resolved credentials | Implemented. The credential is read from its private file and registered before anything is printed. Tested with synthetic values | Review before the first cluster write |
-| Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; the real-cluster path added since then is not reviewed | Review before the first cluster write |
-| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only the probe or, after it passes there, the small object test | Review before the first cluster write |
+| One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, first used by the probe runs | Done |
+| Dedicated runner credential | Created on the first lab cluster; read-only checks passed on 2026-12-26. Not created on the second. Used by the probe runs | Done for the first cluster |
+| Terminal redaction of resolved credentials | Implemented. The credential is read from its private file and registered before anything is printed. Tested with synthetic values and used by the probe runs | Done |
+| Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; later changes were [reviewed](../reviews/phase-1b-safety-self-review.md) up to `b6a86b8` | Owner's decision on the later changes |
+| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only the probe or, after it passes there, the small object test. Used by the probe runs | Owner's decision on the later changes |
 | Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

@@ -358,6 +358,10 @@ class OwnershipTests(TemporaryDirectoryTestCase):
         self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(0)[0], "UNKNOWN")
         self.assertEqual((list(adapter.buckets.values()), states(engine)["bucket"]), ([None], "STATE_UNKNOWN"))
         self.assertNotIn("DeleteBucket", adapter.operations)
+        adapter.buckets.clear()  # removed by hand: it did exist, so it must not become NOT_CREATED
+        again = new_engine(self.dir, adapter)
+        self.assertEqual(again.reconcile_and_cleanup(0)[0], "UNKNOWN")
+        self.assertEqual(states(again)["bucket"], "MISSING")
 
     def test_failed_tag_never_leads_to_a_delete(self):
         for number, faults in enumerate(({"product_error": {"PutBucketTagging"}}, {"ignore": {"PutBucketTagging"}})):

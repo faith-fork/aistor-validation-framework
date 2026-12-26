@@ -33,6 +33,8 @@ First run [`check-target`](../guides/operator-guide.md#run-the-probe-on-a-real-c
 2. Create the same bucket again. If AIStor returns success instead of a conflict, a success reply does **not** prove that this run created the bucket.
 3. Delete the bucket by its tag and verify that it is gone.
 
+If the tagging request itself is refused, the probe stops before step 2 and leaves the bucket listed.
+
 A lost create reply is tested only locally. The server sees a normal create, so a cluster adds no evidence, and the framework now leaves such a bucket for the operator.
 
 ### Decision after the probe
@@ -40,7 +42,7 @@ A lost create reply is tested only locally. The server sees a normal create, so 
 | Result | Rule |
 |---|---|
 | Tag stored at creation | Use it as the ownership marker |
-| Tag ignored or rejected, repeat create conflicts | Tag straight after a confirmed create. An unanswered create stays `UNKNOWN` for operator review |
+| Tag sent with the create is ignored or rejected, repeat create conflicts | Tag straight after a confirmed create. An unanswered create stays `UNKNOWN` for operator review |
 | Repeat create succeeds | A success reply alone is not ownership. Stop and redesign before any cleanup is automated |
 
 The runs gave the second row, and the framework follows it ([ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md)). `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.

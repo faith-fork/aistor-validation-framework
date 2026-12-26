@@ -47,8 +47,8 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 | Test outcome | Meaning |
 |---|---|
 | `PASS` | Every required assertion was true |
-| `FAIL` | The service answered incorrectly. For the ownership probe it only means that the framework's ownership rule does not work there |
-| `INCONCLUSIVE` | Identity, permission, connectivity or name conflict; says nothing about the product |
+| `FAIL` | The service answered incorrectly. With the reason `ownership_rule_not_supported` it only means that the framework's ownership rule does not work there. `product_error` means that a request was refused |
+| `INCONCLUSIVE` | Identity, permission, connectivity, name conflict or a versioned bucket; says nothing about the product |
 | `SKIPPED` | A prerequisite was missing |
 | `ERROR` | The framework or adapter misbehaved |
 
@@ -99,7 +99,7 @@ d /run/lock/aistor-validation 0700 <runner-account> <runner-group> -
 
 Use the **same, unmodified** profile. Reconciling never repeats the scenario; it only finishes cleanup. A settled run is only checked: exit code 1 with `evidence_package_rejected` means its files were changed after it finished. If evidence is missing or damaged, cleanup still runs, but the report says `evidence_status: INCOMPLETE` and is never a clean pass. An altered `run-state.json` is refused.
 
-If the outcome is `UNKNOWN`:
+If cleanup is `UNKNOWN`, or `FAILED` again after a reconcile:
 
 - **A resource is `STATE_UNKNOWN`:** a create got no answer and the resource is absent. Reconcile again after five minutes. `--settle-seconds` changes that wait; lower it only when a late create is impossible.
 - **A resource is `MISSING`:** something else removed it. Find out what, and [record it](../design/execution-and-dependencies.md#resource-states).
@@ -107,6 +107,9 @@ If the outcome is `UNKNOWN`:
 - **A bucket is `CREATE_CONFIRMED` and cleanup says `OwnershipViolation`:** the run stopped, or failed, before the tag was set.
 
   In both cases check that the bucket is empty and that its name and creation time match the run. Then delete it with a plain bucket delete, which fails if it is not empty.
+- **An object is left, and cleanup says `OwnershipViolation` or `BucketVersioned`:** reconciling again does not help. In `run.json` find the object's exact bucket and key. Check that its size and time match the run and that the bucket holds nothing else. Delete that one object by its exact name, then the bucket with a plain delete. If the bucket keeps versions, an administrator must delete every version and delete marker of that key. **Never use a forced or recursive delete.**
+
+After removing something by hand, reconcile once more. The resource becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not see it being removed.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
 ## Attest a disposable environment

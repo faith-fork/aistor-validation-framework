@@ -31,6 +31,7 @@ from .credentials import Credentials
 from .errors import (
     AdapterError,
     BucketNotEmpty,
+    BucketVersioned,
     PermissionDenied,
     ProductError,
     RequestNotSent,
@@ -237,6 +238,7 @@ class S3Adapter:
         answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
         if not answer.get("ETag"):
             raise UnexpectedAnswer("the write was not confirmed with an ETag")
+        _refuse_versions(answer)
 
     def get_object(self, bucket: str, key: str) -> bytes:
         answer = self._send("get_object", Bucket=bucket, Key=key)
@@ -264,7 +266,13 @@ class S3Adapter:
 
     def head_object(self, bucket: str, key: str) -> dict[str, Any]:
         answer = self._send("head_object", Bucket=bucket, Key=key)
-        return {"content_length": answer.get("ContentLength"), "metadata": dict(answer.get("Metadata", {}))}
+        _refuse_versions(answer)
+        # Header names have no case, so a server or proxy may return "Test-Run-Id" for "test-run-id".
+        received = answer.get("Metadata", {})
+        metadata = {name.lower(): value for name, value in received.items()}
+        if len(metadata) != len(received):
+            raise UnexpectedAnswer("two metadata names differ only in case")
+        return {"content_length": answer.get("ContentLength"), "metadata": metadata}
 
     def inspect_resource(self, resource_type: str, name: str) -> dict[str, Any]:
         """Existence and marker. Only a "not found" answer to HEAD means absent; anything unclear raises."""
@@ -301,7 +309,7 @@ class S3Adapter:
 
     def delete_object(self, bucket: str, key: str) -> None:
         _owned(bucket, key)
-        self._send("delete_object", Bucket=bucket, Key=key)
+        _refuse_versions(self._send("delete_object", Bucket=bucket, Key=key))
 
     def delete_bucket(self, name: str) -> None:
         _owned(name)
@@ -374,6 +382,8 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     if not _from_s3(metadata) or status < 400:
         # A load balancer's 404 must never count as proof that a resource is gone.
         return UnexpectedAnswer("the answer did not come from S3")
+    if metadata.get("HTTPHeaders", {}).get("x-amz-delete-marker") == "true":
+        return BucketVersioned("the object is hidden by a delete marker, not gone")
     if status >= 500:  # whatever the code says, a server fault leaves the result open
         busy = code in BUSY_CODES or status in BUSY_STATUSES
         error: AdapterError = ServiceBusy("the service is busy") if busy else ProductError("the service returned an error")
@@ -395,6 +405,12 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,63}", code):
         error.code = code
     return error
+
+
+def _refuse_versions(answer: dict[str, Any]) -> None:
+    """Unversioned buckets never send these. The policy grants nothing that could remove versions."""
+    if answer.get("VersionId") or answer.get("DeleteMarker"):
+        raise BucketVersioned("the bucket keeps versions")
 
 
 def _rejected_locally() -> AdapterError:

@@ -18,7 +18,8 @@ This relies on a repeated create being refused, so that a success answer means "
 
 ## Consequences
 
-- A lost create reply, or a stop before the tag is set, can leave one empty bucket. It is always listed.
+- A lost create reply, or a stop before the tag is set, can leave one empty bucket. It is listed, except in two unlikely cases: a create that takes effect after the five-minute settle period, which is an assumption, and the probe's own repeated create taking effect after cleanup.
+- Setting the tag replaces all tags, and the probe sets it before it has shown that a repeated create is refused. Until then, safety rests on the bucket name, which contains 64 random bits.
 - The rule does not hold where a repeated create succeeds, as AWS documents for `us-east-1`.
 
 ## Evidence

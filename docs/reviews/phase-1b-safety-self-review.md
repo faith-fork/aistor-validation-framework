@@ -82,4 +82,15 @@ A separate Claude agent reviewed it at `250f246` and requested **changes**. It f
 | 7 | Low | Export needs the credential file | Documented order: export, then remove |
 | 8, 9 | Low | Two checks without a test; one malformed credential file crashed | Fixed |
 
-The owner authorized the first probe run once these fixes were made. The fixes, and the later change to tag buckets after the create, were checked only by their author.
+The owner authorized the first probe run once these fixes were made. A third review, at `b6a86b8`, covered those fixes and the change to tag buckets after the create. It found no wrong deletion under a realistic name and no false clean pass, and requested **changes**.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | Metadata names were compared case-sensitively, so the framework might not recognize its own object | Compared without case |
+| 2 | Medium | No instructions for a leftover object | Added to the operator guide |
+| 3 | Medium | A versioned bucket was not detected; a hidden object was recorded as deleted | Detected; the run stops and lists the object |
+| 4 | Low | A bucket that was seen and then removed by hand was recorded as never created | Recorded as `MISSING` |
+| 5 | Low | Probe failures had the wrong reason | Corrected |
+| 6, 7 | Low | ADR-0007 claimed too much; documents contradicted each other | Corrected |
+
+These fixes, and the object scenario with its probe requirement (`f5f37f0`), were checked only by their author.

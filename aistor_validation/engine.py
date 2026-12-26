@@ -53,6 +53,7 @@ REQUIRED_ASSERTIONS = {
         "delete_bucket_removed_it",
     ),
 }
+OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
 # How long an unanswered create may still take effect on the server.
 DEFAULT_SETTLE_SECONDS = 300
 
@@ -61,6 +62,7 @@ OUTCOME_BY_CATEGORY = {
     "conflict": ("INCONCLUSIVE", "resource_name_conflict"),
     "authorization": ("INCONCLUSIVE", "authorization_failure"),
     "connectivity": ("INCONCLUSIVE", "connectivity_failure"),
+    "versioned": ("INCONCLUSIVE", "bucket_is_versioned"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
 STATE_VERSION = 1
@@ -340,9 +342,9 @@ class RunEngine:
     def _execute_scenario(self) -> tuple[str, str]:
         try:
             self._bucket_probe() if self.scenario_id == PROBE_ID else self._crud_scenario()
-        except AssertionMismatch:
-            # For the probe this means "our ownership rule does not work here", not "the product is wrong".
-            return "FAIL", "ownership_rule_not_supported" if self.scenario_id == PROBE_ID else "assertion_failed"
+        except AssertionMismatch as exc:
+            # The first says "our ownership rule does not work here", not "the product is wrong".
+            return "FAIL", "ownership_rule_not_supported" if str(exc) in OWNERSHIP_RULE else "assertion_failed"
         except RunCancelled:
             return "INCONCLUSIVE", "run_cancelled"
         except Exception as exc:  # interruptions are BaseException and deliberately escape
@@ -513,7 +515,9 @@ class RunEngine:
         observed = self._inspect(resource_type, name)
         uncertain = owned["state"] == "STATE_UNKNOWN"
         if not observed["exists"]:
-            if uncertain:
+            if uncertain and "seen_unmarked_at_utc" in owned:  # it did exist, so "never created" would be false
+                self.registry.set_state(resource_id, "MISSING")
+            elif uncertain:
                 # An unanswered create could still land; only conclude after the settle period.
                 if self._age_seconds(owned["unknown_since_utc"]) >= settle_seconds:
                     self.registry.set_state(resource_id, "NOT_CREATED")
@@ -526,7 +530,9 @@ class RunEngine:
             if uncertain:
                 if observed["ownership_marker"] is not None:
                     self.registry.set_state(resource_id, "NOT_OWNED")
-                return  # without a marker it stays unknown, for operator review
+                else:  # stays unknown, for operator review
+                    self.registry.set_state(resource_id, "STATE_UNKNOWN", seen_unmarked_at_utc=utc_now())
+                return
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
 
         try:

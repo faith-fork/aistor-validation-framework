@@ -161,7 +161,7 @@ Every scenario execution must persist:
 
 ## Revision history
 
-The current revision is `2026-12-26.1`; reports record it as `catalogue_revision`.
+The current revision is the last entry below; reports record it as `catalogue_revision`.
 
 - 2026-12-24: Initial scenario catalogue created from the current AIStor operation/feature inventory and planned two-cluster topology. No cluster connectivity or topology verification has occurred.
 - 2026-12-25: Owner-run S3 and read-only admin-info checks succeeded. Deployment-ID fingerprints differ; expected identity is not confirmed. The owner confirms topology counts (9/46 and 4/96 servers/drives) as expected, superseding the initial 4×4 assumption.

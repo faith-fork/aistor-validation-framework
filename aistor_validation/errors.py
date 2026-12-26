@@ -61,3 +61,10 @@ class RequestTimeout(AdapterError):
 class ResponseLost(AdapterError):
     code = "ResponseLost"
     category = "connectivity"
+
+
+class BucketVersioned(AdapterError):
+    """A delete would only hide the object, so nothing here can be called deleted."""
+
+    code = "BucketVersioned"
+    category = "versioned"

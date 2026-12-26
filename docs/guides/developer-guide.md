@@ -54,7 +54,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 - It sends each request once. Retries and region redirects are blocked, because either could repeat a write without the framework knowing.
 - It ignores `~/.aws`, `AWS_*` variables and proxy settings, and refuses to start when a variable is set that would load code or write TLS keys. Endpoint, credential and certificate bundle are passed in.
 - It changes only buckets and objects whose names start with `avf-`.
-- A bucket counts as gone only when `HeadBucket` answers 404; no other request can show that. Each operation accepts one exact success status.
+- A bucket counts as gone only when `HeadBucket` answers 404; no other request can show that. Each operation accepts only its own success status; tagging accepts 200 and 204.
 - An answer without an S3 request ID proves nothing, so a load balancer's 404 is not taken as "gone".
 - Error text from the service is dropped. Only a plain error code is kept.
 
@@ -75,10 +75,10 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 
 - **Buckets are marked in a second request.** AIStor did not store a tag sent with the create. If a create is unanswered, or the run stops before the tag is set, the bucket is listed and left for the operator.
 - **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
-- **Versioned buckets.** A 404 for a deleted object counts as gone, although older versions may remain. Handle this before adding a versioning scenario.
+- **Versioned buckets.** Scenarios that store objects stop with `bucket_is_versioned` when an answer carries a version ID or delete marker, and leave the object for an administrator. The credential cannot delete versions. Support this properly before adding a versioning scenario.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
-- **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
-- **The engine contains its scenarios.** There are two. Extract a scenario interface when adding a third.
+- **The settle period is an assumption.** Five minutes is not based on AIStor evidence. A create that takes effect later leaves an empty bucket recorded as `NOT_CREATED`.
+- **The engine contains its scenarios.** There are two kinds. Extract a scenario interface when adding a third.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
 - **The credential limit check is partial.** It refuses a credential that can look at any bucket. One that covers some other names, or can delete but not list, passes. The policy is the real control; the adapter also refuses to change anything outside `avf-` names.
@@ -87,6 +87,6 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **A repeated create that gets no answer** could in theory take effect after cleanup and leave an empty `avf-` bucket. Only the probe repeats a create.
 - **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected. Recognized shapes also have gaps, such as nested JSON lists, percent-encoded or `&quot;` JSON, and quoted command-line values with spaces. A credential that a scenario creates (IAM or STS) must be added to the known secrets before its value is used.
 - **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.
-- **The host-wide lock is tested only with another directory.** The first real run creates `/run/lock/aistor-validation`.
+- **The host-wide lock** has been used by real runs, but two real runs at once have only been tried with another directory.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.
 - **Power loss is untested.** Files are fsynced, but only process death is exercised.

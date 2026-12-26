@@ -21,6 +21,9 @@ class Stub:
         self.requests = []
         self.answers = {}
         self.store_tags = True
+        self.metadata_case = str.lower  # what a server does to the names it returns
+        self.versioned = False
+        self.delete_markers = set()
         self.repeat_create_succeeds = False
         stub = self
 
@@ -125,7 +128,10 @@ class Stub:
             return send(handler, 404, error("NoSuchBucket"))
         metadata = {name.lower(): value for name, value in handler.headers.items() if name.lower().startswith("x-amz-meta-")}
         self.objects[(bucket, key)] = (body, metadata)
-        send(handler, 200, headers={"ETag": '"stub"'})
+        send(handler, 200, headers={"ETag": '"stub"', **self.version()})
+
+    def version(self):
+        return {"x-amz-version-id": "v1"} if self.versioned else {}
 
     def GetObject(self, handler, bucket, key, body):
         stored = self.objects.get((bucket, key))
@@ -136,12 +142,15 @@ class Stub:
     def HeadObject(self, handler, bucket, key, body):
         stored = self.objects.get((bucket, key))
         if stored is None:
-            return send(handler, 404)
-        send(handler, 200, stored[0], stored[1])
+            gone = (bucket, key) in self.delete_markers
+            return send(handler, 404, headers={"x-amz-delete-marker": "true"} if gone else None)
+        send(handler, 200, stored[0], {self.metadata_case(k): v for k, v in stored[1].items()} | self.version())
 
     def DeleteObject(self, handler, bucket, key, body):
         self.objects.pop((bucket, key), None)
-        send(handler, 204)
+        if self.versioned:
+            self.delete_markers.add((bucket, key))
+        send(handler, 204, headers={"x-amz-delete-marker": "true", "x-amz-version-id": "v2"} if self.versioned else None)
 
 
 def error(code):

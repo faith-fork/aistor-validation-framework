@@ -15,6 +15,7 @@ from unittest.mock import patch
 from aistor_validation.errors import (
     AdapterError,
     BucketNotEmpty,
+    BucketVersioned,
     PermissionDenied,
     ProductError,
     RequestNotSent,
@@ -80,6 +81,18 @@ class OperationTests(AdapterTestCase):
         absent = {"exists": False, "ownership_marker": None}
         self.assertEqual(adapter.inspect_resource("object", f"{BUCKET}/{KEY}"), absent)
         self.assertEqual(adapter.inspect_resource("bucket", BUCKET), absent)
+
+    def test_each_object_answer_with_a_version_is_refused(self):
+        self.adapter.create_bucket(BUCKET)
+        self.stub.versioned = True
+        self.fails(BucketVersioned, self.adapter.put_object, BUCKET, KEY, b"x", {}, applied=True)
+        self.fails(BucketVersioned, self.adapter.head_object, BUCKET, KEY)
+        self.fails(BucketVersioned, self.adapter.delete_object, BUCKET, KEY, applied=True)
+        self.fails(BucketVersioned, self.adapter.inspect_resource, "object", f"{BUCKET}/{KEY}")
+
+    def test_labels_that_differ_only_in_case_are_refused(self):
+        with patch.object(self.adapter, "_send", return_value={"Metadata": {"Avf-Ownership-Marker": "a", "avf-ownership-marker": "b"}}):
+            self.fails(UnexpectedAnswer, self.adapter.head_object, BUCKET, KEY)
 
     def test_ignored_tag_is_visible(self):
         self.stub.store_tags = False
