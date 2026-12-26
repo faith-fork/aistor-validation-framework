@@ -82,4 +82,4 @@ A separate Claude agent reviewed it at `250f246` and requested **changes**. It f
 | 7 | Low | Export needs the credential file | Documented order: export, then remove |
 | 8, 9 | Low | Two checks without a test; one malformed credential file crashed | Fixed |
 
-The owner authorized the first probe run once these fixes were made. The fixes were checked only by their author.
+The owner authorized the first probe run once these fixes were made. The fixes, and the later change to tag buckets after the create, were checked only by their author.

@@ -28,12 +28,12 @@ class ConflictTests(TemporaryDirectoryTestCase):
     def conflict(self, stored):
         adapter = fake()
 
-        def create(name, marker):
-            adapter.buckets[name] = marker if stored == "ours" else stored
+        def create(name):
+            adapter.buckets[name] = engine.registry.marker if stored == "ours" else stored
             raise ResourceAlreadyExists("conflict")
 
+        engine = new_engine(self.dir, adapter)
         with patch.object(adapter, "create_bucket", create):
-            engine = new_engine(self.dir, adapter)
             result = engine.run()
         return adapter, engine, result
 

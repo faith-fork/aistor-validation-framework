@@ -1,6 +1,6 @@
 # Phase 1B entry plan: one narrow, real interaction
 
-**Status:** the probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). This document does not authorize another run.
+**Status:** the first probe (`S3-BKT-PROBE-001`) ran once on `cl1miniossl` on 2026-12-26 ([result](#result-of-the-first-run)). Its successor, `S3-BKT-PROBE-002`, tags after the create and has run only locally. This document does not authorize a run.
 
 Phase 1B proves that the safety model holds on a real cluster. It is not a feature phase.
 
@@ -15,7 +15,7 @@ Phase 1B proves that the safety model holds on a real cluster. It is not a featu
 
 ## The bucket ownership question
 
-If a bucket create reaches the server but the reply is lost, the framework must prove ownership before deleting. The fake does this with a marker stored at creation.
+If a bucket create reaches the server but the reply is lost, the framework must prove ownership before deleting. It uses a marker: a random tag on the bucket.
 
 | Fact | Source, accessed 2026-12-26 through search results |
 |---|---|
@@ -27,10 +27,13 @@ If a bucket create reaches the server but the reply is lost, the framework must 
 
 First run [`check-target`](../guides/operator-guide.md#run-the-probe-on-a-real-cluster) and repeat the [credential checks](../operations/runner-credential.md#check-it). Stop if any result differs.
 
-1. Create a bucket with a tag, then read the tag back. An accepted request whose tag is missing means "ignored".
-2. Create the same bucket again with the same credential. If AIStor returns success instead of a conflict, a success reply does **not** prove that this run created the bucket.
-3. Create a second bucket, and have the adapter send the request but discard the reply. The server sees a normal create; the framework sees a lost connection. Confirm that the framework records `STATE_UNKNOWN`, then resolves it only through the marker.
-4. Delete the buckets and verify that they are gone.
+`S3-BKT-PROBE-002` does this with one bucket:
+
+1. Create it. After a confirmed create, set the tag in a second request and read it back.
+2. Create the same bucket again. If AIStor returns success instead of a conflict, a success reply does **not** prove that this run created the bucket.
+3. Delete the bucket by its tag and verify that it is gone.
+
+A lost create reply is tested only locally. The server sees a normal create, so a cluster adds no evidence, and the framework now leaves such a bucket for the operator.
 
 ### Decision after the probe
 
@@ -40,7 +43,7 @@ First run [`check-target`](../guides/operator-guide.md#run-the-probe-on-a-real-c
 | Tag ignored or rejected, repeat create conflicts | Tag straight after a confirmed create. An unanswered create stays `UNKNOWN` for operator review |
 | Repeat create succeeds | A success reply alone is not ownership. Stop and redesign before any cleanup is automated |
 
-The probe answers the first and third rows, and an ignored tag. If AIStor **rejects** the tagged create, the probe stops there, and a second probe with an untagged create is needed. `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
+The first run gave the second row, and the framework now follows it. `FAIL` with `ownership_rule_not_supported` is a finding about the framework's rule, not a product defect: AWS, for example, is [documented](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html) to accept a repeated create in `us-east-1`.
 
 A random bucket name makes a collision unlikely. It is supporting evidence, not proof.
 
@@ -54,7 +57,7 @@ A random bucket name makes a collision unlikely. It is supporting evidence, not 
 | Repeat the create | 409 `BucketAlreadyOwnedByYou` |
 | Create without seeing the reply, delete by marker | Not reached |
 
-This matches the second row above. It is one observation, not proof that AIStor never supports this; a missing permission that AIStor does not report is also possible. The run left one empty bucket, because the framework does not delete without a marker.
+This matches the second row above. It is one observation, not proof that AIStor never supports this; a missing permission that AIStor does not report is also possible. The run left one empty bucket, because the framework does not delete without a marker. It was deleted by hand the same day, with the owner's approval.
 
 ## Scope
 
@@ -65,6 +68,6 @@ Out: the second cluster, IAM provisioning, KMS, Keycloak, replication, Object Lo
 ## Exit criteria
 
 - Each step above has sanitized evidence tied to the AIStor release.
-- The dropped-reply case ends in verified cleanup or an honest `UNKNOWN`.
+- The dropped-reply case ends in an honest `UNKNOWN`, shown locally.
 - No bucket from the run remains, or each one is listed.
 - The ownership decision is recorded as an ADR and independently reviewed.

@@ -12,11 +12,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from aistor_validation import cli, credentials, runner
+from aistor_validation import atomicio, cli, credentials, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
 from aistor_validation.engine import PROBE_ID, RunConflict
-from aistor_validation.errors import PermissionDenied, RequestNotSent, RequestTimeout
+from aistor_validation.errors import PermissionDenied, RequestTimeout
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.s3_adapter import CredentialNotLimited, S3Adapter, ServiceBusy, UnexpectedAnswer
 from tests.s3_stub import Stub, send
@@ -143,7 +143,7 @@ class ProbeTests(RealTargetTestCase):
             (IDENTITY, "PASSED", "test-version", 1),
         )
         self.assertEqual({r["state"] for r in report["resource_registry"]}, {"DELETE_CONFIRMED"})
-        self.assertEqual(len(report["resource_registry"]), 2)
+        self.assertEqual(len(report["resource_registry"]), 1)
         self.assertTrue((self.dir / "host-locks").is_dir())  # the host-wide lock, not one beside the output
 
     def test_probe_on_the_fake(self):
@@ -152,7 +152,7 @@ class ProbeTests(RealTargetTestCase):
         self.assertEqual(engine.adapter.buckets, {})
 
     def test_ignored_tag_fails_and_the_bucket_is_listed(self):
-        self.stub.store_create_tags = False
+        self.stub.store_tags = False
         code, output = self.cli("run")
         self.assertEqual((code, output["observed_test_outcome"], output["cleanup_outcome"]), (1, "FAIL", "FAILED"))
         left = [r["name"] for r in self.report()["resource_registry"] if r["state"] != "DELETE_CONFIRMED"]
@@ -160,16 +160,10 @@ class ProbeTests(RealTargetTestCase):
         self.assertNotIn("DeleteBucket", self.stub.operations())
         self.assertEqual(output["reason"], "ownership_rule_not_supported")
         results = {a["name"]: a["passed"] for a in self.report()["scenarios"][0]["assertions"]}
-        self.assertEqual(results, {"tag_sent_with_create_is_stored": False, "repeated_create_conflicts": True})
+        self.assertEqual(results, {"tag_set_after_create_is_stored": False, "repeated_create_conflicts": True})
         self.assertEqual(self.stub.operations().count("CreateBucket"), 2)
 
-    def third_create(self, action):
-        """Misbehave only for the second bucket's create."""
-        def answer(handler):
-            return action(handler) if self.stub.operations().count("CreateBucket") == 3 else None
-        self.stub.answers["CreateBucket"] = answer
-
-    def test_second_create_that_fails_is_not_blamed_on_the_product(self):
+    def test_failed_step_is_not_blamed_on_the_product(self):
         def refuse(status, code):
             def reply(handler):
                 send(handler, status, f"<Error><Code>{code}</Code></Error>".encode())
@@ -181,77 +175,53 @@ class ProbeTests(RealTargetTestCase):
             handler.close_connection = True
             return "handled"
 
-        original = S3Adapter.create_bucket
-
-        def not_sent(adapter, name, marker, **options):
-            if options.get("lose_reply"):
-                raise RequestNotSent("no connection")
-            return original(adapter, name, marker)
-
-        for name, action, reason, code in (
-            ("busy", refuse(503, "SlowDown"), "connectivity_failure", "SlowDown"),
-            ("refused", refuse(403, "AccessDenied"), "authorization_failure", "AccessDenied"),
-            ("dropped", drop, "connectivity_failure", "ResponseLost"),
-            ("not sent", None, "connectivity_failure", "RequestNotSent"),
-        ):
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                self.output = Path(directory)
-                self.stub.requests.clear()
-                self.stub.answers.clear()
-                if action:
-                    self.third_create(action)
-                with patch.object(S3Adapter, "create_bucket", original if action else not_sent):
+        for operation, left in (("PutBucketTagging", 1), ("second CreateBucket", 0)):
+            for action, reason in (
+                (refuse(503, "SlowDown"), "connectivity_failure"),
+                (refuse(403, "AccessDenied"), "authorization_failure"),
+                (drop, "connectivity_failure"),
+            ):
+                with self.subTest(operation, reason=reason), tempfile.TemporaryDirectory() as directory:
+                    self.output = Path(directory)
+                    self.stub.requests.clear()
+                    self.stub.buckets.clear()
+                    repeated = lambda handler: action(handler) if self.stub.operations().count("CreateBucket") == 2 else None
+                    self.stub.answers = {"CreateBucket": repeated} if left == 0 else {operation: action}
                     _, output = self.cli("run")
-                self.assertEqual((output["observed_test_outcome"], output["reason"]), ("INCONCLUSIVE", reason))
-                codes = [e.get("error_code") for e in self.report()["evidence"] if e["operation"] == "CreateBucket"]
-                self.assertIn(code, codes)
-                self.assertNotIn("ReplyDiscarded", codes)
-                self.assertEqual(self.stub.buckets, {})
-
-    def test_really_lost_reply_still_proves_the_rule(self):
-        def create_then_drop(handler):
-            self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {
-                "avf-ownership-marker": read_json(self.output / "r1/registry.json")["ownership_marker"]}
-            handler.connection.shutdown(socket.SHUT_RDWR)
-            handler.close_connection = True
-            return "handled"
-
-        self.third_create(create_then_drop)
-        self.assertEqual(self.cli("run")[0], 0)
-        self.assertEqual(self.stub.buckets, {})
-
-    def test_repeated_create_that_succeeds_fails_and_is_cleaned(self):
-        self.stub.repeat_create_succeeds = True
-        _, output = self.cli("run")
-        self.assertEqual((output["observed_test_outcome"], output["cleanup_outcome"]), ("FAIL", "SUCCEEDED"))
-        self.assertEqual(output["reason"], "ownership_rule_not_supported")
-        self.assertEqual(self.stub.buckets, {})
-
-    def test_lost_reply_is_hidden_from_the_evidence(self):
-        self.cli("run")
-        lost = [e for e in self.report()["evidence"] if e.get("error_code") == "ReplyDiscarded"]
-        self.assertEqual(len(lost), 1)
-        self.assertNotIn("http_status", lost[0])
+                    self.assertEqual((output["observed_test_outcome"], output["reason"]), ("INCONCLUSIVE", reason))
+                    listed = [r["name"] for r in self.report()["resource_registry"] if r["state"] != "DELETE_CONFIRMED"]
+                    self.assertEqual((len(self.stub.buckets), listed), (left, list(self.stub.buckets)))
 
     def test_interrupted_probe_is_reconciled(self):
-        original = S3Adapter.create_bucket
+        original = S3Adapter.tag_bucket
 
-        def die(adapter, name, marker, lose_reply=False):
+        def die(adapter, name, marker):
             original(adapter, name, marker)
-            if lose_reply:
-                raise SimulatedInterruption
+            raise SimulatedInterruption
 
-        with patch.object(S3Adapter, "create_bucket", die), self.assertRaises(SimulatedInterruption):
+        with patch.object(S3Adapter, "tag_bucket", die), self.assertRaises(SimulatedInterruption):
             self.cli("run")
-        self.assertEqual(len(self.stub.buckets), 2)
+        self.assertEqual(len(self.stub.buckets), 1)
         self.assertEqual(self.cli("reconcile", real=None)[0], 2)
         self.stub.deployment_id = "another-cluster"
         self.assertEqual(self.cli("reconcile")[1]["reason"], "the target is a different cluster; nothing was changed")
-        self.assertEqual(len(self.stub.buckets), 2)
+        self.assertEqual(len(self.stub.buckets), 1)
         self.stub.deployment_id = IDENTITY
         self.assertEqual(self.cli("reconcile")[0], 0)
         self.assertEqual(self.stub.buckets, {})
         self.report()
+
+    def test_retired_probe_run_can_still_be_reconciled(self):
+        self.stub.store_tags = False
+        self.cli("run")
+        path = self.output / "r1/run-state.json"
+        state = read_json(path)
+        del state["content_sha256"]
+        state["scenario_id"] = "S3-BKT-PROBE-001"
+        atomicio.atomic_write_json(path, {**state, "content_sha256": atomicio.content_sha256(state)})
+        self.stub.buckets.clear()  # removed by hand
+        self.assertEqual(self.cli("reconcile")[1]["cleanup_outcome"], "UNKNOWN")
+        self.assertEqual(self.report()["scenarios"][0]["title"], "Bucket ownership probe")
 
 
 class RefusalTests(RealTargetTestCase):

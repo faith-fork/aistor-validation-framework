@@ -103,7 +103,10 @@ If the outcome is `UNKNOWN`:
 
 - **A resource is `STATE_UNKNOWN`:** a create got no answer and the resource is absent. Reconcile again after five minutes. `--settle-seconds` changes that wait; lower it only when a late create is impossible.
 - **A resource is `MISSING`:** something else removed it. Find out what, and [record it](../design/execution-and-dependencies.md#resource-states).
-- **A resource is `STATE_UNKNOWN` but exists:** it has no ownership marker, so the framework leaves it. Check it by hand.
+- **A resource is `STATE_UNKNOWN` but exists:** it has no ownership marker, so the framework leaves it. This happens when a create got no answer.
+- **A bucket is `CREATE_CONFIRMED` and cleanup says `OwnershipViolation`:** the run stopped, or failed, before the tag was set.
+
+  In both cases check that the bucket is empty and that its name and creation time match the run. Then delete it with a plain bucket delete, which fails if it is not empty.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
 ## Attest a disposable environment
@@ -116,7 +119,7 @@ Any later profile change invalidates both attestations. An attestation never ena
 
 ## Run the probe on a real cluster
 
-Only `S3-BKT-PROBE-001` is allowed. It creates two empty `avf-` buckets, checks how AIStor stores their ownership tag, and deletes them. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
+Only `S3-BKT-PROBE-002` is allowed. It creates one empty `avf-` bucket, tags it, checks the tag, and deletes it. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
 
 1. Create the [limited credential](../operations/runner-credential.md).
 2. Write a profile **outside the repository**, as described in [profiles for a real cluster](../operations/configuration-and-environments.md#profile-for-a-real-cluster).
@@ -131,8 +134,8 @@ Only `S3-BKT-PROBE-001` is allowed. It creates two empty `avf-` buckets, checks 
 4. Run the probe:
 
    ```sh
-   .venv/bin/python -m aistor_validation run --scenario S3-BKT-PROBE-001 \
+   .venv/bin/python -m aistor_validation run --scenario S3-BKT-PROBE-002 \
      --profile <profile> --real-cluster <alias> --output-dir .local/runs --run-id <run-id>
    ```
 
-`--real-cluster` must repeat the alias in the profile, so a real run cannot start by accident. `reconcile` needs it too. If AIStor ignores the tag, the probe fails and leaves one empty bucket, because the framework never deletes without proof. The report names it; delete it by hand.
+`--real-cluster` must repeat the alias in the profile, so a real run cannot start by accident. `reconcile` needs it too. If the tag is not stored, or the run stops between create and tag, one empty bucket is left, because the framework never deletes without proof. The report names it.

@@ -23,7 +23,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 
 1. The registry saves `CREATE_INTENT`.
 2. Evidence records `STARTED`.
-3. The adapter sends the request with this run's ownership marker.
+3. The adapter sends the request. An object carries this run's ownership marker; a bucket is tagged with it right after a confirmed create.
 4. The registry saves what is known:
 
 | Result | State | Cleanup |
@@ -73,7 +73,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 
 ## Known limits before a real run
 
-- **Ownership marker on buckets.** The fake stores a marker atomically with the bucket. Phase 1B must establish how AIStor can do this. Without it, an unanswered bucket create must stop for operator review.
+- **Buckets are marked in a second request.** AIStor did not store a tag sent with the create. If a create is unanswered, or the run stops before the tag is set, the bucket is listed and left for the operator.
 - **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
 - **Versioned buckets.** A 404 for a deleted object counts as gone, although older versions may remain. Handle this before adding a versioning scenario.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.

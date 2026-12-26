@@ -80,11 +80,12 @@ class CancellationTests(SafetyTestCase):
     def test_cancel_during_each_operation_cleans_up(self):
         # Requests the scenario itself may have sent by then; cleanup requests are marked separately.
         sent = {
-            "create_bucket": {"CreateBucket"},
-            "put_object": {"CreateBucket", "PutObject"},
-            "get_object": {"CreateBucket", "PutObject", "GetObject"},
-            "head_object": {"CreateBucket", "PutObject", "GetObject", "HeadObject"},
-            "delete_object": {"CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject"},
+            "create_bucket": {"CreateBucket", "PutBucketTagging"},
+            "tag_bucket": {"CreateBucket", "PutBucketTagging"},
+            "put_object": {"CreateBucket", "PutBucketTagging", "PutObject"},
+            "get_object": {"CreateBucket", "PutBucketTagging", "PutObject", "GetObject"},
+            "head_object": {"CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject"},
+            "delete_object": {"CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject"},
         }
         for operation, expected in sent.items():
             with self.subTest(operation=operation):

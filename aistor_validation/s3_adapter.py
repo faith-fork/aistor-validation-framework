@@ -33,7 +33,6 @@ from .errors import (
     BucketNotEmpty,
     PermissionDenied,
     ProductError,
-    ReplyDiscarded,
     RequestNotSent,
     RequestTimeout,
     ResourceAlreadyExists,
@@ -54,7 +53,7 @@ BUSY_CODES = {
     "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
 }
 BUSY_STATUSES = {408, 429, 502, 503, 504}
-SUCCESS_STATUS = {"delete_bucket": 204, "delete_object": 204}  # 200 for every other operation
+SUCCESS_STATUS = {"delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
 OBJECT_OPERATIONS = {"delete_object", "get_object", "head_object", "put_object"}
 # Read by boto3 or Python directly: they load code, write TLS keys to disk or add headers.
 REFUSED_VARIABLES = (
@@ -91,7 +90,7 @@ class S3Adapter:
             "s3:GetBucketTagging",
             "s3:GetObject",
             "s3:ListBucket",
-            "s3:PutBucketTagging",  # for the tag sent with CreateBucket; what AIStor needs is unconfirmed
+            "s3:PutBucketTagging",
             "s3:PutObject",
         }
     )
@@ -220,20 +219,16 @@ class S3Adapter:
 
     # -- operations --------------------------------------------------------------
 
-    def create_bucket(self, name: str, ownership_marker: str, *, lose_reply: bool = False) -> None:
-        """Send the marker with the create. Whether AIStor stores it must be read back.
+    def create_bucket(self, name: str) -> None:
+        _owned(name)
+        self._send("create_bucket", Bucket=name)
 
-        ``lose_reply`` hides a successful answer, as a dropped connection would. A failure is not hidden.
-        """
+    def tag_bucket(self, name: str, ownership_marker: str) -> None:
+        """Replaces all tags, so call it only on a bucket this run has just created."""
         _owned(name)
         self._send(
-            "create_bucket",
-            Bucket=name,
-            CreateBucketConfiguration={"Tags": [{"Key": MARKER_TAG, "Value": ownership_marker}]},
+            "put_bucket_tagging", Bucket=name, Tagging={"TagSet": [{"Key": MARKER_TAG, "Value": ownership_marker}]}
         )
-        if lose_reply:
-            self.last_answer = {}
-            raise ReplyDiscarded("the answer was discarded on purpose")
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         _owned(bucket, key)
@@ -335,7 +330,7 @@ class S3Adapter:
                 raise _service_error(operation, exc.response) from None
         metadata = answer["ResponseMetadata"]
         self._remember(metadata)
-        if not _from_s3(metadata) or metadata["HTTPStatusCode"] != SUCCESS_STATUS.get(operation, 200):
+        if not _from_s3(metadata) or metadata["HTTPStatusCode"] not in SUCCESS_STATUS.get(operation, {200}):
             raise UnexpectedAnswer("the answer is not a normal S3 success")
         return answer
 

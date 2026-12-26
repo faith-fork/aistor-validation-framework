@@ -29,9 +29,14 @@ SCENARIO_FACTS = {
     "S3-OBJ-CRUD-FAKE-001": {
         "title": "Framework object CRUD vertical slice",
         "capability_ids": ["S3-OBJECT-CRUD"],
-        "operations": ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+        "operations": ["CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
     },
-    "S3-BKT-PROBE-001": {
+    "S3-BKT-PROBE-002": {
+        "title": "Bucket ownership probe, tag after create",
+        "capability_ids": ["S3-BUCKET-LIFECYCLE"],
+        "operations": ["CreateBucket", "PutBucketTagging", "HeadBucket", "GetBucketTagging", "DeleteBucket"],
+    },
+    "S3-BKT-PROBE-001": {  # retired; kept so that its one real run can still be reconciled
         "title": "Bucket ownership probe",
         "capability_ids": ["S3-BUCKET-LIFECYCLE"],
         "operations": ["CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"],

@@ -342,7 +342,7 @@ class OwnershipTests(TemporaryDirectoryTestCase):
                 self.assertIn(name, adapter.buckets)
 
     def test_lost_create_response_is_cleaned_by_marker(self):
-        for operation in ("CreateBucket", "PutObject"):
+        for operation in ("PutBucketTagging", "PutObject"):
             with self.subTest(operation=operation):
                 adapter = fake(lose_response_after={operation})
                 result = new_engine(self.dir, adapter, run_id=operation).run()
@@ -350,6 +350,23 @@ class OwnershipTests(TemporaryDirectoryTestCase):
                     (result["observed_test_outcome"], result["cleanup_outcome"]), ("INCONCLUSIVE", "SUCCEEDED")
                 )
                 self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
+
+    def test_unanswered_create_leaves_an_unmarked_bucket_for_the_operator(self):
+        adapter = fake(lose_response_after={"CreateBucket"})
+        engine = new_engine(self.dir, adapter)
+        self.assertEqual(engine.run()["cleanup_outcome"], "UNKNOWN")
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(0)[0], "UNKNOWN")
+        self.assertEqual((list(adapter.buckets.values()), states(engine)["bucket"]), ([None], "STATE_UNKNOWN"))
+        self.assertNotIn("DeleteBucket", adapter.operations)
+
+    def test_failed_tag_never_leads_to_a_delete(self):
+        for number, faults in enumerate(({"product_error": {"PutBucketTagging"}}, {"ignore": {"PutBucketTagging"}})):
+            with self.subTest(faults=faults):
+                adapter = fake(**faults)
+                engine = new_engine(self.dir, adapter, run_id=f"r{number}")
+                self.assertEqual(engine.run()["cleanup_outcome"], "FAILED")
+                self.assertEqual((len(adapter.buckets), states(engine)["bucket"]), (1, "CREATE_CONFIRMED"))
+                self.assertNotIn("DeleteBucket", adapter.operations)
 
     def test_late_landing_create_is_unknown_until_settled_then_cleaned(self):
         adapter = fake(product_error={"CreateBucket"})
@@ -542,10 +559,13 @@ class ProcessKillTests(unittest.TestCase):
             complete = self.execute(directory, 0, moment)
         self.assertEqual(complete.returncode, 0, complete.stderr)
         writes = int(complete.stdout)
+        self.unmarked = []
         self.assertGreater(writes, 25)
         with ThreadPoolExecutor(max_workers=4) as pool:  # each case has its own directory
             results = list(pool.map(lambda number: self.kill_and_recover(number, moment), range(1, writes + 1)))
         self.assertEqual([failure for failure in results if failure], [])
+        self.assertEqual(set(self.unmarked), {"UNKNOWN", "FAILED"})
+        self.assertLessEqual(len(self.unmarked), 6)  # a narrow window, not the usual result
 
     def kill_and_recover(self, number, moment):
         with tempfile.TemporaryDirectory() as directory:
@@ -575,9 +595,19 @@ class ProcessKillTests(unittest.TestCase):
         verify_package(engine.output_dir, file_sha256(engine.output_dir / "manifest.json"))
         if first == "UNKNOWN":
             first, _ = new_engine(output, adapter, run_id=crash_runner.RUN_ID).reconcile_and_cleanup(0)
-        self.assertIn(first, {"SUCCEEDED", "NOT_REQUIRED"})
         adapter = PersistentFakeS3Adapter(output / crash_runner.CLUSTER_FILE, cluster_identity="x")
-        self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
+        self.assertEqual(adapter.objects, {})
+        if first in {"SUCCEEDED", "NOT_REQUIRED"}:
+            self.assertEqual(adapter.buckets, {})
+            return
+        # Only a stop between create and tag may leave a bucket: empty, unmarked and listed as unresolved.
+        self.assertEqual(list(adapter.buckets.values()), [None])
+        report = read_json(engine.output_dir / "run.json")
+        listed = {r["name"]: r["state"] for r in report["resource_registry"]}
+        self.assertEqual(listed.keys(), adapter.buckets.keys())
+        self.assertIn((first, *listed.values()), {("UNKNOWN", "STATE_UNKNOWN"), ("FAILED", "CREATE_CONFIRMED")})
+        self.assertFalse(report["clean_pass"])
+        self.unmarked.append(first)
 
 
 class RedactionTests(TemporaryDirectoryTestCase):

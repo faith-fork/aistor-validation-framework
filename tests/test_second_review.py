@@ -26,7 +26,7 @@ class AbsenceTests(AdapterTestCase):
     """H-1: only a 404 to HeadBucket may mean that a bucket is gone."""
 
     def test_tagging_answers_never_mean_absent(self):
-        self.adapter.create_bucket(BUCKET, MARKER)
+        self.adapter.create_bucket(BUCKET)
         for status, code in ((404, ""), (404, "NoSuchKey"), (404, "NoSuchBucket"), (400, "NoSuchBucket"), (500, "NoSuchBucket")):
             with self.subTest(status=status, code=code):
                 self.stub.answers["GetBucketTagging"] = (status, code, None)
@@ -76,6 +76,17 @@ class AbsenceInRunTests(test_s3_engine.EngineTests):
                 self.assertEqual((self.stub.buckets, result["cleanup_outcome"]), ({}, "SUCCEEDED"))
                 self.assertEqual(states(engine)["bucket"], "DELETE_CONFIRMED")
 
+    def test_refused_create_that_was_applied_without_a_tag_is_listed(self):
+        def create_then_refuse(handler):
+            self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {}
+            send(handler, 403, b"<Error><Code>AccessDenied</Code></Error>")
+            return "handled"
+
+        self.stub.answers["CreateBucket"] = create_then_refuse
+        engine, result = self.run_and_check()
+        self.assertEqual((result["cleanup_outcome"], states(engine)["bucket"]), ("UNKNOWN", "STATE_UNKNOWN"))
+        self.assertEqual(len(self.stub.buckets), 1)
+
     def test_refused_create_is_settled_only_by_a_look(self):
         self.stub.answers["CreateBucket"] = (403, "AccessDenied", None)
         engine, result = self.run_and_check()
@@ -111,7 +122,7 @@ class AbsenceInRunTests(test_s3_engine.EngineTests):
             with self.subTest(code=code):
                 self.stub.answers["CreateBucket"] = (500, code, None)
                 with self.assertRaises(ProductError) as caught:
-                    self.adapter().create_bucket("avf-fault", "marker")
+                    self.adapter().create_bucket("avf-fault")
                 self.assertTrue(caught.exception.may_have_applied)
 
     def test_access_key_name_is_not_a_secret(self):
@@ -169,7 +180,7 @@ class AnswerTests(AdapterTestCase):
         """L-1"""
         for body in (b"", b"<html>x</html>", b"<Tagging/>", b"<Tagging><TagSet><Tag><Key>avf-ownership-marker</Key></Tag></TagSet></Tagging>"):
             with self.subTest(body=body):
-                self.adapter.create_bucket(BUCKET, MARKER)
+                self.adapter.create_bucket(BUCKET)
                 self.stub.answers["GetBucketTagging"] = self.raw(200, body)
                 self.fails(UnexpectedAnswer, self.adapter.inspect_resource, "bucket", BUCKET)
                 self.stub.buckets.clear()
@@ -199,7 +210,7 @@ class AnswerTests(AdapterTestCase):
     def test_unusual_success_is_not_accepted(self):
         """L-4"""
         calls = {
-            "CreateBucket": lambda: self.adapter.create_bucket(BUCKET, MARKER),
+            "CreateBucket": lambda: self.adapter.create_bucket(BUCKET),
             "PutObject": lambda: self.adapter.put_object(BUCKET, KEY, b"x", {}),
             "DeleteObject": lambda: self.adapter.delete_object(BUCKET, KEY),
             "DeleteBucket": lambda: self.adapter.delete_bucket(BUCKET),
@@ -221,7 +232,7 @@ class AnswerTests(AdapterTestCase):
     def test_client_settings(self):
         config = self.adapter._client.meta.config
         self.assertEqual((config.connect_timeout, config.read_timeout), (0.5, 0.5))
-        self.adapter.create_bucket(BUCKET, MARKER)
+        self.adapter.create_bucket(BUCKET)
         self.adapter.put_object(BUCKET, KEY, b"x", {})
         headers = {name.lower() for name in self.stub.requests[-1][1]}
         self.assertFalse({name for name in headers if "checksum" in name or name == "x-amz-trailer"})
@@ -239,7 +250,7 @@ class AmbientTests(AdapterTestCase):
             with patch.dict(os.environ, {"HOME": home}), \
                     patch("botocore.loaders.Loader.CUSTOMER_DATA_PATH", str(Path(home) / ".aws/models")):
                 adapter = self.build()
-            adapter.create_bucket(BUCKET, MARKER)
+            adapter.create_bucket(BUCKET)
         self.assertEqual(self.stub.operations(), ["CreateBucket"])
 
     def test_dangerous_variables_are_refused(self):
@@ -249,7 +260,7 @@ class AmbientTests(AdapterTestCase):
 
     def test_environment_does_not_reach_the_user_agent(self):
         with patch.dict(os.environ, {"AWS_EXECUTION_ENV": "leaky-host-detail"}):
-            self.build().create_bucket(BUCKET, MARKER)
+            self.build().create_bucket(BUCKET)
         self.assertNotIn("leaky", json.dumps(self.stub.requests[0][1]))
 
 

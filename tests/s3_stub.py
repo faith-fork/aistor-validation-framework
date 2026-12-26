@@ -20,7 +20,7 @@ class Stub:
         self.objects = {}
         self.requests = []
         self.answers = {}
-        self.store_create_tags = True
+        self.store_tags = True
         self.repeat_create_succeeds = False
         stub = self
 
@@ -62,7 +62,7 @@ class Stub:
         bucket, _, key = unquote(url.path).lstrip("/").partition("/")
         body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
         kind = "Object" if key else "Bucket"
-        operation = {"PUT": "Put" if key else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
+        operation = {"PUT": "Put" if key or "tagging" in url.query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
             handler.command
         ] + kind + ("Tagging" if "tagging" in url.query else "")
         if url.path == "/minio/admin/v4/info":
@@ -89,9 +89,15 @@ class Stub:
     def CreateBucket(self, handler, bucket, key, body):
         if bucket in self.buckets and not self.repeat_create_succeeds:
             return send(handler, 409, error("BucketAlreadyOwnedByYou"))
+        self.buckets.setdefault(bucket, {})
+        send(handler, 200)
+
+    def PutBucketTagging(self, handler, bucket, key, body):
+        if bucket not in self.buckets:
+            return send(handler, 404, error("NoSuchBucket"))
         text = re.sub(r'\sxmlns="[^"]+"', "", body.decode())
-        tags = {tag.findtext("Key"): tag.findtext("Value") for tag in ElementTree.fromstring(text).iter("Tag")} if text else {}
-        self.buckets.setdefault(bucket, tags if self.store_create_tags else {})
+        if self.store_tags:
+            self.buckets[bucket] = {t.findtext("Key"): t.findtext("Value") for t in ElementTree.fromstring(text).iter("Tag")}
         send(handler, 200)
 
     def HeadBucket(self, handler, bucket, key, body):

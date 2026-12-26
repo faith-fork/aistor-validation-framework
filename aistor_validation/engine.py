@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, ReplyDiscarded, ResourceAlreadyExists, ResponseLost
+from .errors import AdapterError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
@@ -31,9 +31,9 @@ if TYPE_CHECKING:
 
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
-PROBE_ID = "S3-BKT-PROBE-001"
+PROBE_ID = "S3-BKT-PROBE-002"
 REAL_SCENARIOS = {PROBE_ID}  # all that may run against a real cluster
-CATALOGUE_REVISION = "2026-12-26.3"
+CATALOGUE_REVISION = "2026-12-26.4"
 SUPPORT_STATUS = "UNKNOWN"
 PAYLOAD = b"fake adapter CRUD validation payload\n"
 REQUIRED_ASSERTIONS = {
@@ -45,10 +45,8 @@ REQUIRED_ASSERTIONS = {
         "delete_object_removed_payload",
     ),
     PROBE_ID: (
-        "tag_sent_with_create_is_stored",
+        "tag_set_after_create_is_stored",
         "repeated_create_conflicts",
-        "create_without_reply_is_unknown",
-        "marker_resolves_create_without_reply",
         "delete_bucket_removed_it",
     ),
 }
@@ -325,42 +323,29 @@ class RunEngine:
         return "PASS", "scenario_assertions_passed" + ("_in_simulation_only" if simulated else "")
 
     def _bucket_probe(self) -> None:
-        """Can a tag sent with CreateBucket prove ownership, even when the reply is lost?"""
+        """Is a bucket ours if its create was confirmed and it then carries our tag?"""
         marker = self.registry.marker
-        first, second = f"{self.registry.prefix}probe-a", f"{self.registry.prefix}probe-b"
+        bucket = f"{self.registry.prefix}probe"
 
-        first_id = self._create("bucket", first, "CreateBucket", lambda: self.adapter.create_bucket(first, marker))
-        stored = self._inspect("bucket", first)["ownership_marker"]
+        bucket_id = self._create_bucket(bucket)
+        stored = self._inspect("bucket", bucket)["ownership_marker"]
         # Even without the tag, the decision needs the answer to the repeated create.
-        tag_stored = self._assert("tag_sent_with_create_is_stored", first, marker, stored, stop=False)
+        tag_stored = self._assert("tag_set_after_create_is_stored", bucket, marker, stored, stop=False)
 
         self._checkpoint()
         try:  # creates nothing new, so it needs no record of its own
-            self._call("CreateBucket", first, lambda: self.adapter.create_bucket(first, marker), mutation=True)
+            self._call("CreateBucket", bucket, lambda: self.adapter.create_bucket(bucket), mutation=True)
             repeated = "success"
         except ResourceAlreadyExists:
             repeated = "conflict"
-        self._assert("repeated_create_conflicts", first, "conflict", repeated)
+        self._assert("repeated_create_conflicts", bucket, "conflict", repeated)
         if not tag_stored:
-            raise AssertionMismatch("tag_sent_with_create_is_stored")
-
-        try:
-            self._create("bucket", second, "CreateBucket",
-                         lambda: self.adapter.create_bucket(second, marker, lose_reply=True))
-        except ResponseLost as exc:
-            lost = exc
-        observed = self._inspect("bucket", second)
-        if not observed["exists"] and not isinstance(lost, ReplyDiscarded):
-            raise lost  # the connection really failed and nothing was created: says nothing about the product
-        state = next(r["state"] for r in self.registry.ordered_records() if r["name"] == second)
-        self._assert("create_without_reply_is_unknown", second, "STATE_UNKNOWN", state)
-        self._assert("marker_resolves_create_without_reply", second, marker, observed["ownership_marker"])
+            raise AssertionMismatch("tag_set_after_create_is_stored")
 
         self._checkpoint()
-        self._delete_owned("bucket", first, self._inspect("bucket", first), lambda: self.adapter.delete_bucket(first))
-        self._assert("delete_bucket_removed_it", first, "absent", self._presence("bucket", first))
-        self.registry.set_state(first_id, "DELETE_CONFIRMED")
-        # The second bucket is left for cleanup, which must delete it by marker alone.
+        self._delete_owned("bucket", bucket, self._inspect("bucket", bucket), lambda: self.adapter.delete_bucket(bucket))
+        self._assert("delete_bucket_removed_it", bucket, "absent", self._presence("bucket", bucket))
+        self.registry.set_state(bucket_id, "DELETE_CONFIRMED")
 
     def _crud_scenario(self) -> None:
         prefix = self.registry.prefix
@@ -370,7 +355,7 @@ class RunEngine:
         object_name = f"{bucket}/{key}"
         metadata = {"test-run-id": self.run_id, "avf-ownership-marker": marker}
 
-        self._create("bucket", bucket, "CreateBucket", lambda: self.adapter.create_bucket(bucket, marker))
+        self._create_bucket(bucket)
         object_id = self._create(
             "object",
             object_name,
@@ -429,6 +414,17 @@ class RunEngine:
                 self._mark_unknown(resource_id)
             raise
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
+        return resource_id
+
+    def _create_bucket(self, name: str) -> str:
+        """Create, then mark. AIStor ignored a tag sent with the create, so these are two requests.
+
+        If the first is unanswered, or the run stops in between, the bucket stays unmarked. Cleanup
+        then lists it and leaves it for the operator.
+        """
+        resource_id = self._create("bucket", name, "CreateBucket", lambda: self.adapter.create_bucket(name))
+        marker = self.registry.marker
+        self._call("PutBucketTagging", name, lambda: self.adapter.tag_bucket(name, marker), mutation=True)
         return resource_id
 
     def _refused_and_absent(self, resource_type: str, name: str) -> bool:

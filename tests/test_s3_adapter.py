@@ -65,7 +65,9 @@ class AdapterTestCase(unittest.TestCase):
 class OperationTests(AdapterTestCase):
     def test_full_cycle(self):
         adapter = self.adapter
-        adapter.create_bucket(BUCKET, MARKER)
+        adapter.create_bucket(BUCKET)
+        self.assertEqual(adapter.inspect_resource("bucket", BUCKET), {"exists": True, "ownership_marker": None})
+        adapter.tag_bucket(BUCKET, MARKER)
         self.assertEqual(adapter.inspect_resource("bucket", BUCKET), {"exists": True, "ownership_marker": MARKER})
         metadata = {"avf-ownership-marker": MARKER, "test-run-id": "r"}
         adapter.put_object(BUCKET, KEY, b"payload", metadata)
@@ -79,14 +81,16 @@ class OperationTests(AdapterTestCase):
         self.assertEqual(adapter.inspect_resource("object", f"{BUCKET}/{KEY}"), absent)
         self.assertEqual(adapter.inspect_resource("bucket", BUCKET), absent)
 
-    def test_ignored_create_tag_is_visible(self):
-        self.stub.store_create_tags = False
-        self.adapter.create_bucket(BUCKET, MARKER)
+    def test_ignored_tag_is_visible(self):
+        self.stub.store_tags = False
+        self.adapter.create_bucket(BUCKET)
+        self.adapter.tag_bucket(BUCKET, MARKER)
         self.assertEqual(self.adapter.inspect_resource("bucket", BUCKET), {"exists": True, "ownership_marker": None})
 
     def test_names_outside_the_framework_are_never_changed(self):
         for action, arguments in (
-            (self.adapter.create_bucket, ("customer", MARKER)),
+            (self.adapter.create_bucket, ("customer",)),
+            (self.adapter.tag_bucket, ("customer", MARKER)),
             (self.adapter.delete_bucket, ("customer",)),
             (self.adapter.delete_resource, ("bucket", "customer")),
             (self.adapter.put_object, ("customer", KEY, b"", {})),
@@ -119,12 +123,12 @@ class ErrorTests(AdapterTestCase):
         ):
             with self.subTest(code=code):
                 self.stub.answers["CreateBucket"] = (status, code, None)
-                error = self.fails(kind, self.adapter.create_bucket, BUCKET, MARKER, applied=applied)
+                error = self.fails(kind, self.adapter.create_bucket, BUCKET, applied=applied)
                 self.assertEqual(error.code, code)
 
     def test_server_text_is_not_trusted(self):
         self.stub.answers["CreateBucket"] = (500, "synthetic-secret-value http://x/?a=b", None)
-        error = self.fails(ProductError, self.adapter.create_bucket, BUCKET, MARKER)
+        error = self.fails(ProductError, self.adapter.create_bucket, BUCKET)
         self.assertEqual((error.code, str(error)), ("ProductError", "the service returned an error"))
         self.assertIsNone(error.__cause__)
 
@@ -143,7 +147,7 @@ class ErrorTests(AdapterTestCase):
                     self.fails(kind, self.adapter.inspect_resource, *target)
 
     def test_unreadable_marker_is_an_error_not_a_missing_marker(self):
-        self.adapter.create_bucket(BUCKET, MARKER)
+        self.adapter.create_bucket(BUCKET)
         for status, code, kind in ((403, "AccessDenied", PermissionDenied), (500, "InternalError", ProductError)):
             with self.subTest(code=code):
                 self.stub.answers["GetBucketTagging"] = (status, code, None)
@@ -159,7 +163,7 @@ class ConnectionTests(AdapterTestCase):
         with socket.socket() as unused:
             unused.bind(("127.0.0.1", 0))  # bound but not listening
             adapter = self.build(endpoint=f"http://127.0.0.1:{unused.getsockname()[1]}")
-            self.fails(RequestNotSent, adapter.create_bucket, BUCKET, MARKER, applied=False)
+            self.fails(RequestNotSent, adapter.create_bucket, BUCKET, applied=False)
 
     def test_lost_and_late_answers_are_uncertain_and_sent_once(self):
         def late(handler):
@@ -170,7 +174,7 @@ class ConnectionTests(AdapterTestCase):
             with self.subTest(label=label):
                 self.stub.requests.clear()
                 self.stub.answers["CreateBucket"] = answer
-                self.fails(kind, self.adapter.create_bucket, BUCKET, MARKER, applied=True)
+                self.fails(kind, self.adapter.create_bucket, BUCKET, applied=True)
                 self.assertEqual(self.stub.operations(), ["CreateBucket"])
 
     def test_errors_and_redirects_are_never_resent(self):
@@ -179,7 +183,7 @@ class ConnectionTests(AdapterTestCase):
         no_region = {"Location": f"{elsewhere.url}/{BUCKET}"}  # boto3 would ask HeadBucket for the region
         location = {**no_region, "x-amz-bucket-region": "eu-west-1"}
         calls = {
-            "CreateBucket": lambda: self.adapter.create_bucket(BUCKET, MARKER),
+            "CreateBucket": lambda: self.adapter.create_bucket(BUCKET),
             "HeadBucket": lambda: self.adapter.inspect_resource("bucket", BUCKET),
             "PutObject": lambda: self.adapter.put_object(BUCKET, KEY, b"x", {}),
             "DeleteObject": lambda: self.adapter.delete_object(BUCKET, KEY),
@@ -262,7 +266,7 @@ class ConfigurationTests(AdapterTestCase):
             }
             with patch.dict(os.environ, hostile):
                 adapter = self.build()
-                adapter.create_bucket(BUCKET, MARKER)
+                adapter.create_bucket(BUCKET)
                 self.stub.answers["HeadBucket"] = (500, "InternalError", None)
                 self.fails(ProductError, adapter.inspect_resource, "bucket", BUCKET)
         self.assertEqual(self.stub.operations(), ["CreateBucket", "HeadBucket"])
@@ -300,9 +304,9 @@ class ConfigurationTests(AdapterTestCase):
             context.load_cert_chain(certificate, key)
             self.stub.server.socket = context.wrap_socket(self.stub.server.socket, server_side=True)
             endpoint = self.stub.url.replace("http:", "https:")
-            self.fails(ResponseLost, self.build(endpoint=endpoint).create_bucket, BUCKET, MARKER)
+            self.fails(ResponseLost, self.build(endpoint=endpoint).create_bucket, BUCKET)
             self.assertEqual(self.stub.requests, [])
-            self.build(endpoint=endpoint, ca_bundle=str(certificate)).create_bucket(BUCKET, MARKER)
+            self.build(endpoint=endpoint, ca_bundle=str(certificate)).create_bucket(BUCKET)
             self.assertEqual(self.stub.operations(), ["CreateBucket"])
 
     def test_credentials_do_not_appear_in_text(self):

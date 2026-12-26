@@ -16,7 +16,6 @@ from .errors import (
     BucketNotEmpty,
     PermissionDenied,
     ProductError,
-    ReplyDiscarded,
     RequestNotSent,
     RequestTimeout,
     ResourceAlreadyExists,
@@ -48,6 +47,7 @@ class FakeS3Adapter:
     REQUIRED_PERMISSIONS = frozenset(
         {
             "s3:CreateBucket",
+            "s3:PutBucketTagging",
             "s3:ListBucket",
             "s3:PutObject",
             "s3:GetObject",
@@ -78,13 +78,17 @@ class FakeS3Adapter:
     def missing_permissions(self) -> set[str]:
         return set(self.REQUIRED_PERMISSIONS - self.permissions)
 
-    def create_bucket(self, name: str, ownership_marker: str | None = None, *, lose_reply: bool = False) -> None:
+    def create_bucket(self, name: str) -> None:
         with self._request("CreateBucket", "s3:CreateBucket"):
             if name in self.buckets:
                 raise ResourceAlreadyExists("bucket already exists")
-            self.buckets[name] = ownership_marker
-        if lose_reply:
-            raise ReplyDiscarded("the answer was discarded on purpose")
+            self.buckets[name] = None
+
+    def tag_bucket(self, name: str, ownership_marker: str) -> None:
+        with self._request("PutBucketTagging", "s3:PutBucketTagging"):
+            self._require_bucket(name)
+            if "PutBucketTagging" not in self.faults.ignore:
+                self.buckets[name] = ownership_marker
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> None:
         with self._request("PutObject", "s3:PutObject"):

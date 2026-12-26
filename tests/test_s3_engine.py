@@ -67,13 +67,13 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(record["request_id"], "stub-request")
             self.assertIn(record["http_status"], (200, 204, 404))
 
-    def test_lost_create_reply_is_cleaned_by_marker(self):
-        def create_then_drop(handler):
+    def test_lost_tag_reply_is_cleaned_by_marker(self):
+        def tag_then_drop(handler):
             bucket = handler.path.strip("/").partition("?")[0]
             self.stub.buckets[bucket] = {"avf-ownership-marker": engine.registry.marker}
             return drop(handler)
 
-        self.stub.answers["CreateBucket"] = create_then_drop
+        self.stub.answers["PutBucketTagging"] = tag_then_drop
         engine = self.engine()
         result = engine.run()
         self.check_files()
@@ -83,7 +83,7 @@ class EngineTests(unittest.TestCase):
 
     def test_lost_create_reply_without_a_marker_stays_unknown(self):
         def create_then_drop(handler):
-            self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {}  # the tag was ignored
+            self.stub.buckets[handler.path.strip("/").partition("?")[0]] = {}
             return drop(handler)
 
         self.stub.answers["CreateBucket"] = create_then_drop
@@ -92,8 +92,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(self.stub.buckets), 1)
         self.assertNotIn("DeleteBucket", self.stub.operations())
 
-    def test_ignored_create_tag_never_leads_to_a_delete(self):
-        self.stub.store_create_tags = False
+    def test_ignored_tag_never_leads_to_a_delete(self):
+        self.stub.store_tags = False
         _, result = self.run_and_check()
         self.assertEqual(result["cleanup_outcome"], "FAILED")
         self.assertEqual(len(self.stub.buckets), 1)
