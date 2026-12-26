@@ -1,5 +1,6 @@
 """The boto3 adapter against a local stand-in. Nothing here is evidence about AIStor."""
 
+import json
 import os
 import shutil
 import socket
@@ -270,6 +271,15 @@ class ConfigurationTests(AdapterTestCase):
         self.assertIn("Credential=synthetic-access/", headers["Authorization"])
         self.assertIn("/us-east-1/s3/", headers["Authorization"])
         self.assertEqual(headers["X-Amz-Security-Token"], "synthetic-session")
+
+    def test_draft_policy_grants_exactly_what_the_adapter_needs(self):
+        path = Path(__file__).resolve().parents[1] / "examples/runner-policy.json"
+        statements = json.loads(path.read_text(encoding="utf-8"))["Statement"]
+        allowed = {action for s in statements if s["Effect"] == "Allow" for action in s["Action"]}
+        self.assertEqual(allowed, S3Adapter.REQUIRED_PERMISSIONS | {"admin:ServerInfo"})
+        for statement in statements:
+            if statement["Effect"] == "Allow":
+                self.assertTrue(all(r.startswith("arn:aws:s3:::avf-") for r in statement.get("Resource", [])))
 
     def test_unsafe_endpoints_are_refused(self):
         for endpoint in ("http://storage.example", "http://10.0.0.1:9000", "https://user:pass@storage.example",

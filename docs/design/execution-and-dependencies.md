@@ -118,7 +118,7 @@ Rules 1–5 are checks on the host itself. They cannot see a second host that ha
 3. **Several clusters.** Take every lock before starting, in sorted order of cluster identity. If one is held, release the rest and refuse.
 4. **Release.** The lock lasts until cleanup ends. The operating system releases it if the process dies, so there is no expiry to tune.
 5. **Moving to another host.** Finish or reconcile every run on the old host, then change the profile, record new attestations and update rule 6.
-6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up; the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. If the denial cannot be shown, no write is allowed.
+6. **Cluster-side restriction.** The framework uses a dedicated credential on each cluster. Its policy contains an explicit `Deny` on all actions unless `aws:SourceIp` is the runner host's address. The operator sets this up ([draft policy and commands](../operations/runner-credential.md)); the framework does not. Before the first write, prove it on that cluster: a harmless request with the credential must succeed from the runner host and be denied from another host. If the denial cannot be shown, no write is allowed.
 
 **Record of the restriction.** The operator saves one JSON record per cluster, outside the clusters:
 
@@ -131,7 +131,7 @@ Rules 1–5 are checks on the host itself. They cannot see a second host that ha
 
 It is valid until the policy, credential, runner address, proxy or load-balancer setup, or AIStor version changes. Today a person checks it before authorizing a run. The real-target code must refuse writes without a valid record before Phase 1B starts.
 
-AIStor [documents `aws:SourceIp`](https://docs.min.io/aistor/administration/iam/access/) and recommends it only for denying access, because forwarded headers can spoof it. The [trusted-proxy setting](https://docs.min.io/aistor/reference/aistor-server/settings/core/) decides which headers count. Behind a load balancer or shared address the check may see the wrong address, which is why it must be proven on each cluster. Both pages were read through search results on 2026-12-26; nothing has been tested on AIStor.
+AIStor [documents `aws:SourceIp`](https://docs.min.io/aistor/administration/iam/access/) and recommends it only for denying access, because forwarded headers can spoof it. The [trusted-proxy setting](https://docs.min.io/aistor/reference/aistor-server/settings/core/) decides which headers count. Behind a load balancer or shared address the check may see the wrong address, which is why it must be proven on each cluster. The first page was read directly and the second through search results on 2026-12-26; nothing has been tested on AIStor.
 
 **Limits.** This prevents accidental overlap, not a deliberate bypass. Someone could use a different credential, change the policy or spoof an address. Hosts behind one shared address look the same to the cluster, cloned machines may share a machine ID, and a container may have its own machine ID and `/run/lock`. Run the framework directly on the host. Ownership markers still stop one run from deleting another run's resources. Using several hosts needs a new design decision first.
 
