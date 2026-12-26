@@ -144,6 +144,17 @@ Only scenarios with `on_real_cluster` set in `scenarios.py` are allowed: the two
 
 5. For the object test, use `--scenario S3-OBJ-CRUD-001 --probe-run <run-id of the probe>` and a new run ID. The probe must have passed on the same cluster and AIStor release, and its run directory must be in the same `--output-dir`, unchanged. Otherwise the run stops before writing, with `ownership_probe_not_passed_here`.
 
+### Block all other network traffic
+
+Put `tools/no_internet.py --profile <profile> --` in front of a command to let it reach only the clusters in the profile:
+
+```sh
+.venv/bin/python tools/no_internet.py --profile <profile> -- run-all --profile <profile> \
+  --real-cluster <alias> --output-dir .local/runs --summary-id <name>
+```
+
+The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers this one command, not other programs on the host.
+
 ### Run every test, with one summary page
 
 ```sh

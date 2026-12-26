@@ -10,9 +10,29 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 1. *Done at `dc52f2c`.* An independent review of the changes in `00323bc` and later (condition of closing [Phase 1B](phase-1b-entry-plan.md#exit-criteria)). The fixes that followed were checked only by their author.
 2. *Done.* The scenarios are in `scenarios.py`, separate from the engine.
-3. *Done.* [`run-all`](../guides/operator-guide.md#run-every-test-with-one-summary-page) runs every allowed test, each as its own run, and writes one summary page. It has not been used on a cluster yet.
+3. *Done.* [`run-all`](../guides/operator-guide.md#run-every-test-with-one-summary-page) runs every allowed test, each as its own run, and writes one summary page. First used on a cluster on 2026-12-26: [result](#result-of-the-first-combined-run).
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
+
+## Result of the first combined run
+
+All 11 allowed tests passed on `cl1miniossl` on 2026-12-26 in one `run-all` (`cl1-all-1`, framework commit `90f19ac`), AIStor release `2026-09-19T17:05:25Z`. Nothing was left behind. It ran inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). For these tests it is the second pass on the same release, so it says nothing about other releases or clusters.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `1c7f6365a492b3e315e23b863f9a7c3ea86c73a352dec7e37cf3ba4b357c3564` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `569a462e7bad71cddecb3cd8aa725d99674c3035b8bc08d3143ee3904daedb3d` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `8899289b704b5af35468d53888b953f1b75939d0d0f5460cd65534bfa35698a9` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `ad7d52454f230b62264f900366b9ae086d95c229e609de4e3d811f0a6047239e` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `80cfbaf363f28580f1987037ae0a639385acf1d6b83fe175156798219d02f72b` |
+| `S3-OBJ-004` | 6 of 6 | `SAME` | `SUCCEEDED` | `d607fb3a2b0e44aa91fcba49263bac000f19b379213ae2d23ec2ce91cd436f2c` |
+| `S3-OBJ-008` | 6 of 6 | `SAME` | `SUCCEEDED` | `ee264a9d2c3e4f8e057c9cede29c1e20a080f8145c6ab7fc7ac19b7e0f0379f9` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `fd5f232ddc74667ecbe7605a541d67985f545757422aec0cdc0df49bc1f23620` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `96a16091b2590b5e0ef052565ead4e1c17f5d18e8e7964b5240106a4b5e9944b` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `e95be30f6f5e68654c4580b450c90077adf701a71599655972a3bbac41259764` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `4964e422b8ebcc4da99514c00d445d328c1bb9494bd66810f4abaa02ca276b60` |
+
+The first two are `UNKNOWN` because not every check in them cites an AWS page.
 
 ## Result of batch B
 

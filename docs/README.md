@@ -75,6 +75,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Fake-adapter execution engine](../aistor_validation/engine.py)
 - [Fake two-cluster environment profile](../examples/fake-environment.json)
 - [Fake-adapter execution tests](../tests/test_fake_execution.py)
+- [Network block for real runs](../tools/no_internet.py)
 - [IAM inventory generator](../tools/generate_iam_inventory.py)
 - [IAM inventory generation tests](../tests/test_iam_inventory_generation.py)
 - [Read-only probe tests](../tests/test_readonly_probes.py)

@@ -6,7 +6,7 @@ These rules apply to every coding agent and contributor. Keep them short; detail
 
 A framework that tests MinIO AIStor's S3 API and platform features on two lab clusters, compares the behavior with AWS documentation, and is rerun for each AIStor release before production is upgraded. Direction: `docs/testing/qualification-plan.md`. Current state: `docs/handoff/engineering-handoff.md`.
 
-**Only the [ownership probe, one small object test](docs/testing/phase-1b-entry-plan.md#evidence) [five everyday S3 tests](docs/testing/core-s3-plan.md#result-of-batch-a) and [four multipart tests](docs/testing/core-s3-plan.md#result-of-batch-b) have passed on a real cluster, once each on one cluster.** Every other result is simulated and is not evidence about AIStor. Only scenarios with `on_real_cluster` set may run on a real cluster, after `S3-BKT-PROBE-002` has passed there, and only when the owner asks for it.
+**Only the [ownership probe, one small object test](docs/testing/phase-1b-entry-plan.md#evidence) [five everyday S3 tests](docs/testing/core-s3-plan.md#result-of-batch-a) and [four multipart tests](docs/testing/core-s3-plan.md#result-of-batch-b) have passed on a real cluster, only on `cl1miniossl` and one AIStor release.** Every other result is simulated and is not evidence about AIStor. Only scenarios with `on_real_cluster` set may run on a real cluster, after `S3-BKT-PROBE-002` has passed there, and only when the owner asks for it.
 
 ## Commands
 
@@ -22,7 +22,8 @@ Linux, Python 3.11+. `boto3` is the only dependency, pinned in `pyproject.toml` 
 
 - Contact `cl1miniossl` or `cl2miniossl`, including read-only `mc` commands and `tools/readonly_*` probes.
 - Read `.local/`, credential files, `mc` configuration or environment variables that may hold secrets.
-- Push, merge, or open a pull request.
+- Push, merge, or open a pull request. The owner wants no data to leave this machine for the internet.
+- Run anything on a real cluster without [`tools/no_internet.py`](docs/guides/operator-guide.md#block-all-other-network-traffic).
 - Record a phase as approved. Authors cannot approve their own work.
 
 ## Safety rules for code
