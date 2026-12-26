@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Comparison of two run-all summaries",
+  "$defs": {
+    "side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary_id",
+        "started_at_utc",
+        "updated_at_utc",
+        "complete",
+        "stopped_because",
+        "execution_target",
+        "framework_version",
+        "catalogue_revision",
+        "environment_profile_sha256",
+        "cluster"
+      ],
+      "properties": {
+        "summary_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "started_at_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "updated_at_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "stopped_because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "execution_target": {
+          "enum": [
+            "FAKE_ADAPTER",
+            "LOCAL_STAND_IN",
+            "AISTOR"
+          ]
+        },
+        "framework_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogue_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment_profile_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "alias",
+            "observed_identity",
+            "aistor_version"
+          ],
+          "properties": {
+            "alias": {
+              "type": "string",
+              "minLength": 1
+            },
+            "observed_identity": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "aistor_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "reason",
+        "aws_parity",
+        "cleanup_outcome",
+        "failed_checks",
+        "run_id",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "UNSUPPORTED",
+            "SKIPPED",
+            "INCONCLUSIVE",
+            "ERROR",
+            "NOT_RUN"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aws_parity": {
+          "enum": [
+            "SAME",
+            "DIFFERENT",
+            "UNSUPPORTED",
+            "AISTOR_ONLY",
+            "UNKNOWN"
+          ]
+        },
+        "cleanup_outcome": {
+          "enum": [
+            "NOT_REQUIRED",
+            "SUCCEEDED",
+            "FAILED",
+            "RETAINED_INTENTIONALLY",
+            "UNKNOWN",
+            null
+          ]
+        },
+        "failed_checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "expected",
+              "observed"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expected": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "observed": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifest_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "compared_at_utc",
+    "verdict",
+    "not_comparable_because",
+    "notice",
+    "before",
+    "after",
+    "tests"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "compared_at_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "verdict": {
+      "enum": [
+        "BLOCKED",
+        "NOT_COMPARABLE",
+        "REVIEW",
+        "NO_REGRESSION"
+      ]
+    },
+    "not_comparable_because": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "notice": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "before": {
+      "$ref": "#/$defs/side"
+    },
+    "after": {
+      "$ref": "#/$defs/side"
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario_id",
+          "title",
+          "change",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "change": {
+            "enum": [
+              "DATA_FAILURE",
+              "REGRESSION",
+              "NO_LONGER_VERIFIED",
+              "STILL_NOT_PASSING",
+              "NOT_CLEAN",
+              "NEWLY_PASSING",
+              "UNCHANGED"
+            ]
+          },
+          "before": {
+            "$ref": "#/$defs/result"
+          },
+          "after": {
+            "$ref": "#/$defs/result"
+          }
+        }
+      }
+    }
+  }
+}

@@ -17,6 +17,26 @@ Validate an AIStor upgrade against a baseline run taken shortly before it. The f
 9. Review all regressions, new capabilities, and non-comparable tests.
 10. Sign off or open defects, and write the decision record. Both runs' evidence then expires under the [7-day limit](../design/results-and-reporting.md#32-access-retention-and-deletion).
 
+### Compare the two runs
+
+Steps 3 and 7 are one [`run-all`](../guides/operator-guide.md#run-every-test-with-one-summary-page) each. Step 8:
+
+```sh
+.venv/bin/python -m aistor_validation compare --before .local/runs/<old name> \
+  --after .local/runs/<new name> --output-dir .local/runs
+```
+
+It contacts nothing. It first checks each summary against the evidence of its runs, which must lie beside it, and rejects the summary if anything differs or is missing. The result is `comparison.html`, with the same data in `comparison.json`:
+
+| Verdict | When | Exit code |
+|---|---|---|
+| `BLOCKED` | A test passed before and fails now, or any test got wrong data back, whatever happened before | 1 |
+| `NOT_COMPARABLE` | Different cluster, profile, test catalogue or framework version; same or unknown release; wrong order; or the first run is more than 7 days old | 1 |
+| `REVIEW` | A test has no clear result now, still does not pass, or was not clean | 1 |
+| `NO_REGRESSION` | Every test passes now and was clean | 0 |
+
+`NO_REGRESSION` is not an approval: it covers only the tests that ran. The page does not compare speed, or answers that differ while every check still passes. The profile must stay the same file, so do not renew the attestation between the runs. The comparison falls under the same 7 days; the decision record may keep its outcome and digests.
+
 ## 3. Delta classification
 
 - Regression: previously passing supported behavior now fails.

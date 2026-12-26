@@ -1,0 +1,210 @@
+"""Release comparison. The summaries are invented or come from the local stand-in, not from AIStor."""
+
+import contextlib
+import copy
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from aistor_validation import cli, compare
+from aistor_validation.reporting import CHECKS
+from aistor_validation.scenarios import DATA_CHECKS, PROBE_ID
+from tests import test_suite
+from tests.schema_check import check_schema, errors
+from tests.test_fake_execution import ROOT, read_json
+
+
+SCHEMA = read_json(ROOT / "schemas/comparison-v1.schema.json")
+NOW = "2026-12-27T00:00:00Z"
+setUpModule = test_suite.setUpModule
+if hasattr(test_suite, "tearDownModule"):
+    tearDownModule = test_suite.tearDownModule
+
+
+def run(name="T-1", outcome="PASS", clean=True, failed=()):
+    return {
+        "scenario_id": name, "title": "a test", "run_id": f"r-{name}", "run_status": "COMPLETED", "clean_pass": clean and outcome == "PASS",
+        "observed_test_outcome": outcome, "reason": "some_reason", "aws_parity": "UNKNOWN", "cleanup_outcome": "SUCCEEDED",
+        "checks_planned": 1, "checks_passed": 1, "manifest_sha256": "a" * 64,
+        "failed_checks": [{"name": check, "expected": "x", "observed": "y"} for check in failed],
+    }
+
+
+def summary(*runs, release="old", start="2026-12-26T10:00:00Z", end="2026-12-26T11:00:00Z", not_run=(), **changes):
+    return {
+        "schema_version": 1, "summary_id": f"s-{release}", "started_at_utc": start, "updated_at_utc": end, "stopped_because": None,
+        "runs": list(runs), "not_run": [{"scenario_id": n, "title": "a test", "reason": "stopped"} for n in not_run],
+        "notice": None, "execution_target": "AISTOR", "framework_version": "1", "catalogue_revision": "1",
+        "environment_profile_sha256": "b" * 64, "complete": not not_run, "all_passed": True,
+        "cluster": {"alias": "lab", "observed_identity": "id", "aistor_version": release}, **changes,
+    }
+
+
+def after(*runs, **changes):
+    return summary(*runs, **{"release": "new", "start": "2026-12-26T12:00:00Z", "end": "2026-12-26T13:00:00Z", **changes})
+
+
+class VerdictTests(unittest.TestCase):
+    def check(self, old, new, change, verdict, at=NOW):
+        document = compare.compare(old, new, at)
+        self.assertEqual(errors(document, SCHEMA), [])
+        self.assertEqual((document["tests"][0]["change"], document["verdict"]), (change, verdict))
+        compare.render_comparison(document)
+        return document
+
+    def test_each_change(self):
+        check_schema(SCHEMA)
+        failing = run(outcome="FAIL", failed=("object_tags_are_stored",))
+        for old, new, change, verdict in (
+            (run(), run(), "UNCHANGED", "NO_REGRESSION"),
+            (run(), failing, "REGRESSION", "BLOCKED"),
+            (run(clean=False), failing, "REGRESSION", "BLOCKED"),
+            (failing, run(), "NEWLY_PASSING", "NO_REGRESSION"),
+            (failing, failing, "STILL_NOT_PASSING", "REVIEW"),
+            (run(outcome="ERROR"), failing, "STILL_NOT_PASSING", "REVIEW"),
+            (run(), run(outcome="ERROR"), "NO_LONGER_VERIFIED", "REVIEW"),
+            (run(), run(outcome="INCONCLUSIVE"), "NO_LONGER_VERIFIED", "REVIEW"),
+            (run(), run(clean=False), "NOT_CLEAN", "REVIEW"),
+            (failing, run(clean=False), "NOT_CLEAN", "REVIEW"),
+        ):
+            with self.subTest(change=change, old=old["observed_test_outcome"], new=new["observed_test_outcome"]):
+                self.check(summary(old), after(new), change, verdict)
+
+    def test_wrong_data_blocks_without_a_baseline(self):
+        for name in DATA_CHECKS:
+            broken = run(outcome="FAIL", failed=(name,))
+            self.check(summary(broken), after(broken), "DATA_FAILURE", "BLOCKED")
+        self.check(summary(run(), release="new"), after(broken), "DATA_FAILURE", "BLOCKED")  # not even comparable
+
+    def test_every_check_of_content_is_a_data_check(self):
+        self.assertLessEqual(DATA_CHECKS, set(CHECKS))
+        self.assertEqual({name for name, check in CHECKS.items() if "SHA-256" in check.text} - DATA_CHECKS, set())
+
+    def test_tests_that_did_not_run(self):
+        self.check(summary(run()), after(run("T-2"), not_run=["T-1"]), "NO_LONGER_VERIFIED", "REVIEW")
+        self.check(summary(run("T-2"), not_run=["T-1"]), after(run()), "NO_LONGER_VERIFIED", "REVIEW")  # T-2 is not mentioned
+        document = self.check(summary(run("T-2"), not_run=["T-1"]), after(run("T-2"), not_run=["T-1"]), "STILL_NOT_PASSING", "REVIEW")
+        self.assertEqual(document["tests"][0]["after"]["outcome"], "NOT_RUN")
+
+    def test_worst_change_is_first_and_decides(self):
+        old = summary(run("T-1"), run("T-2"), run("T-3"))
+        new = after(run("T-1"), run("T-2", outcome="ERROR"), run("T-3", outcome="FAIL", failed=("object_tags_are_stored",)))
+        document = self.check(old, new, "REGRESSION", "BLOCKED")
+        self.assertEqual([test["scenario_id"] for test in document["tests"]], ["T-3", "T-2", "T-1"])
+
+    def test_what_cannot_be_compared(self):
+        other = {"alias": "lab", "observed_identity": "other", "aistor_version": "new"}
+        for old, new, at, reason in (
+            (summary(run()), after(run(), execution_target="LOCAL_STAND_IN"), NOW, "on something else"),
+            (summary(run()), after(run(), framework_version="2"), NOW, "framework version"),
+            (summary(run()), after(run(), catalogue_revision="2"), NOW, "tests themselves"),
+            (summary(run()), after(run(), environment_profile_sha256="c" * 64), NOW, "profile"),
+            (summary(run()), after(run(), cluster=other), NOW, "same cluster"),
+            (summary(run(), cluster={**other, "observed_identity": None, "aistor_version": "old"}),
+             after(run(), cluster={**other, "observed_identity": None}), NOW, "same cluster"),
+            (summary(run()), after(run(), cluster={**other, "observed_identity": "id", "aistor_version": None}), NOW, "unknown"),
+            (summary(run()), after(run(), release="old"), NOW, "same AIStor release"),
+            (summary(run()), after(run(), start="2026-12-26T10:59:59Z"), NOW, "before the first one ended"),
+            (summary(run()), after(run()), "2027-01-02T11:00:01Z", "7 days"),
+        ):
+            with self.subTest(reason):
+                document = self.check(old, new, "UNCHANGED", "NOT_COMPARABLE", at)
+                self.assertEqual(len(document["not_comparable_because"]), 1)
+                self.assertIn(reason, document["not_comparable_because"][0])
+        self.check(summary(run()), after(run()), "UNCHANGED", "NO_REGRESSION", "2027-01-02T11:00:00Z")
+
+    def test_page_escapes_and_shows_the_simulation_notice(self):
+        broken = run("<s>", outcome="FAIL", failed=("<n>",))
+        broken.update(title="<t>", reason="<r>")
+        broken["failed_checks"][0].update(expected="<e>", observed="<o>")
+        page = compare.render_comparison(compare.compare(summary(run("<s>"), notice="<i>"), after(broken, release="<v>"), NOW))
+        for tag in ("<s>", "<n>", "<t>", "<r>", "<e>", "<o>", "<i>", "<v>"):
+            self.assertNotIn(tag, page)
+        self.assertIn("&lt;i&gt;", page)
+
+
+class CompareCommandTests(test_suite.RunAllTests):
+    """Real packages from the stand-in: one shared pair, to keep this quick."""
+
+    def compare(self, before="old", newer="new"):
+        out = io.StringIO()
+        arguments = ["compare", "--before", self.output / before, "--after", self.output / newer, "--output-dir", self.dir / "cmp"]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cli.main([str(argument) for argument in arguments])
+        return code, json.loads(out.getvalue())
+
+    def test_from_run_to_comparison(self):
+        few = [PROBE_ID, "S3-OBJ-010"]
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            self.assertEqual(self.run_all(summary_id="old")[0], 0)
+            self.stub.versions = ["next-version"]
+            self.assertEqual(self.run_all(summary_id="new")[0], 0)
+            self.stub.answers["DeleteObjectTagging"] = lambda h: test_suite.test_real_target.send(h, 204) or "handled"
+            self.assertEqual(self.run_all(summary_id="bad")[0], 1)
+        self.stub.requests.clear()
+        code, output = self.compare()
+        document = read_json(self.dir / "cmp/old-vs-new/comparison.json")
+        self.assertEqual(errors(document, SCHEMA), [])
+        self.assertEqual((code, output["verdict"], self.stub.requests), (0, "NO_REGRESSION", []), document["not_comparable_because"])
+        self.assertEqual((self.dir / "cmp/old-vs-new").stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.compare()[0], 2)  # never overwritten
+        code, output = self.compare(newer="bad")
+        self.assertEqual((code, output["verdict"], output["blocking_tests"]), (1, "BLOCKED", ["S3-OBJ-010"]))
+        self.rejects_what_does_not_match()
+
+    def rejects_what_does_not_match(self):
+        path = self.output / "new/summary.json"
+        good = read_json(path)
+
+        def changed(edit):
+            document = copy.deepcopy(good)
+            edit(document)
+            path.write_text(json.dumps(document))
+            code, output = self.compare()
+            self.assertEqual((code, output["error"]), (1, "evidence_package_rejected"))
+
+        for edit in (
+            lambda d: d["runs"][1].update(observed_test_outcome="FAIL"),
+            lambda d: d["cluster"].update(aistor_version="other"),
+            lambda d: d.update(schema_version=2),
+            lambda d: d.update(schema_version=True),
+            lambda d: d.update(runs=[]),
+            lambda d: d.update(summary_id="../x"),
+            lambda d: d["runs"][1].update(run_id="../new"),
+            lambda d: d["runs"][1].update(manifest_sha256="A" * 64),
+            lambda d: d["runs"].append(d["runs"][0]),
+            lambda d: d.pop("not_run"),
+            lambda d: d.update(started_at_utc="yesterday"),
+            lambda d: d.update(cluster=None),
+        ):
+            changed(edit)
+        path.write_text("[]")
+        self.assertEqual(self.compare()[0], 1)
+        path.write_text(json.dumps(good))
+        report = self.output / "new-s3-obj-010/run.json"
+        content = report.read_text()
+        report.write_text(content.replace("PASS", "FAIL", 1))
+        self.assertEqual(self.compare()[0], 1)
+        real = compare.verify_package
+
+        def changes_afterwards(package, digest):
+            report.write_text(content)
+            manifest = real(package, digest)
+            report.write_text(content + " ")
+            return manifest
+
+        with patch.object(compare, "verify_package", changes_afterwards):
+            self.assertEqual(self.compare()[0], 1)
+        report.unlink()
+        self.assertEqual(self.compare()[0], 1)
+        self.assertFalse((self.dir / "cmp/x").exists())
+
+
+# The inherited tests already run in test_suite.
+for name in [n for n in dir(test_suite.RunAllTests) if n.startswith("test_")]:
+    setattr(CompareCommandTests, name, None)
+
+
+if __name__ == "__main__":
+    unittest.main()

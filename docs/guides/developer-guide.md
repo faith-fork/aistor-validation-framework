@@ -9,6 +9,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `cli.py` | Commands, exit codes, safe error output |
 | `config.py` | Profile validation and attestation digest |
 | `engine.py` | Run lifecycle, cleanup, recovery, gate for real clusters |
+| `compare.py` | `compare`: two summaries, before and after an upgrade |
 | `suite.py` | `run-all`: every allowed test in a row, and the summary page |
 | `scenarios.py` | Each test: what it is about, its checks and steps |
 | `registry.py` | Ownership records and their integrity |
@@ -81,7 +82,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **Unfinished uploads are found by listing.** Cleanup trusts one complete listing for the exact key. Whether all AIStor nodes agree at once is unconfirmed, and so is whether AIStor deletes a bucket that still has unfinished uploads; the framework does not rely on either answer to the second.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence. A create that takes effect later leaves an empty bucket recorded as `NOT_CREATED`.
-- **One scenario per run.** `run-all` starts one run per scenario and sums them up; it does not compare with an earlier summary. The in-process fake supports only the first scenarios; the others need the S3 stand-in in `tests/`.
+- **One scenario per run.** `run-all` starts one run per scenario and sums them up. The in-process fake supports only the first scenarios; the others need the S3 stand-in in `tests/`.
 - **The probe requirement is not tamper-proof** either: someone who can write to the output directory can fake a passing probe run.
 - **The AIStor release is read once,** at the start of a run. A change during the run is not noticed.
 - **Policies are read for the report only.** If the answer is not understood, the report says so, and the outcome does not change. The report omits options of a request, such as a byte range, and the read-only identity and credential checks at the start of a run.

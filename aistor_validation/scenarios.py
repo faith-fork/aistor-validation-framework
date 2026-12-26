@@ -35,6 +35,14 @@ class Check:
     source: str | None = None  # the AWS page that documents the expected behavior
 
 
+# A failure of one of these means that wrong data came back, which blocks a release on its own.
+DATA_CHECKS = frozenset({
+    "get_object_payload_matches", "overwrite_returns_new_content", "copy_keeps_content", "copy_with_new_metadata_keeps_content",
+    "copy_leaves_source_unchanged", "range_returns_only_those_bytes", "if_match_same_returns_object",
+    "if_none_match_other_returns_object", "multipart_content_matches", "replaced_part_is_used",
+})
+
+
 @dataclass(frozen=True)
 class Scenario:
     title: str

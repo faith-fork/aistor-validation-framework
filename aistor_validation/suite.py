@@ -53,7 +53,7 @@ def run_all(
         raise RunConflict("this summary ID was already used; choose a new one")
     waiting = scenarios_to_run(simulated)
     summary: dict[str, Any] = {
-        "schema_version": SUMMARY_VERSION, "summary_id": summary_id, "started_at_utc": _now(), "stopped_because": None,
+        "schema_version": SUMMARY_VERSION, "summary_id": summary_id, "started_at_utc": now(), "stopped_because": None,
         "runs": [], "not_run": [],
     }
 
@@ -80,9 +80,9 @@ def run_all(
                 save(f"{scenario_id} did not finish; reconcile the run {engine.run_id}, if it exists")
             raise
         waiting.pop(0)
-        run = _entry(report, digest)
+        run = run_entry(report, digest)
         summary["runs"].append(run)
-        summary.update(_common(report))
+        summary.update(common_facts(report))
         note(f"{run['scenario_id']}: {run['observed_test_outcome']}, cleanup {run['cleanup_outcome']}")
         reason = _why_stop(run)
         save(reason)
@@ -106,7 +106,7 @@ def _finished(summary: dict[str, Any], unfinished: bool) -> dict[str, Any]:
     runs = summary["runs"]
     return {
         **summary,
-        "updated_at_utc": _now(),
+        "updated_at_utc": now(),
         "complete": not unfinished and not summary["not_run"],
         "all_passed": not unfinished and not summary["not_run"] and all(run["clean_pass"] for run in runs),
     }
@@ -116,7 +116,7 @@ def _not_run(scenario_id: str, reason: str | None) -> dict[str, Any]:
     return {"scenario_id": scenario_id, "title": SCENARIOS[scenario_id].title, "reason": reason}
 
 
-def _common(report: dict[str, Any]) -> dict[str, Any]:
+def common_facts(report: dict[str, Any]) -> dict[str, Any]:
     """The same for every run: the engine refuses a probe from another cluster or release."""
     run, cluster = report["run"], report["clusters"][0]
     return {
@@ -126,7 +126,7 @@ def _common(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _entry(report: dict[str, Any], manifest_sha256: str) -> dict[str, Any]:
+def run_entry(report: dict[str, Any], manifest_sha256: str) -> dict[str, Any]:
     run, scenario = report["run"], report["scenarios"][0]
     assertions = scenario["assertions"]
     return {
@@ -140,7 +140,7 @@ def _entry(report: dict[str, Any], manifest_sha256: str) -> dict[str, Any]:
     }
 
 
-def _now() -> str:
+def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 

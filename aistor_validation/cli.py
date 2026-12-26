@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, NoReturn, Sequence
 
+from .compare import write_comparison
 from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
 from .credentials import CredentialError, Credentials, load_credentials
 from .engine import DEFAULT_SETTLE_SECONDS, RUNNABLE, SCENARIO_ID, InvalidRunId, RunConflict, RunEngine, validate_run_id
@@ -55,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     verify = commands.add_parser("verify", help="check an evidence package against its receipt")
     verify.add_argument("--package", type=Path, required=True, help="directory holding the package")
     verify.add_argument("--manifest-sha256", required=True, help="digest from the export receipt")
+    against = commands.add_parser("compare", help="compare two run-all summaries, before and after an upgrade; contacts nothing")
+    against.add_argument("--before", type=Path, required=True, help="summary directory of the old release")
+    against.add_argument("--after", type=Path, required=True, help="summary directory of the new release")
+    against.add_argument("--output-dir", type=Path, required=True, help="where to write the comparison")
     export.add_argument("--run-id", required=True, help="run ID to export")
     export.add_argument("--destination", type=Path, required=True, help="directory outside every tested cluster")
     export.add_argument("--exported-by", required=True, help="operator label for the receipt")
@@ -198,6 +203,18 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         manifest = verify_package(args.package, args.manifest_sha256)
         output.emit({"verified": True, "run_id": manifest["run_id"], "run_status": manifest["run_status"]})
         return 0
+
+    if args.command == "compare":
+        document, directory = write_comparison(args.before, args.after, args.output_dir)
+        output.emit(
+            {
+                "verdict": document["verdict"],
+                "not_comparable_because": document["not_comparable_because"],
+                "blocking_tests": [t["scenario_id"] for t in document["tests"] if t["change"] in ("DATA_FAILURE", "REGRESSION")],
+                "comparison_html": str(directory / "comparison.html"),
+            }
+        )
+        return 0 if document["verdict"] == "NO_REGRESSION" else 1
 
     # Check identifiers before anything is created on disk.
     if getattr(args, "run_id", None) is not None:
