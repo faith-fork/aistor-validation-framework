@@ -2,72 +2,124 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
+import re
+import uuid
 from pathlib import Path
 from typing import Any
 
+from .atomicio import atomic_write_json
+from .evidence import sanitize
+
+
+CLEANUP_ACTIONS = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject"}
+RECORD_FIELDS = {
+    "resource_id",
+    "run_id",
+    "cluster_alias",
+    "cluster_identity",
+    "scenario_id",
+    "resource_type",
+    "name",
+    "cleanup_action",
+    "state",
+    "created_at_utc",
+}
+OPTIONAL_FIELDS = {"unknown_since_utc"}
+
 
 class OwnershipViolation(RuntimeError):
-    """Raised when cleanup targets a resource not proven to belong to this run."""
+    """Raised when ownership of a resource is not proven, or the registry is untrustworthy."""
+
+    code = "OwnershipViolation"
+
+
+def new_ownership_marker() -> str:
+    return uuid.uuid4().hex
+
+
+def resource_prefix(run_id: str, marker: str) -> str:
+    """S3-legal prefix, unique per execution even if a run ID is reused elsewhere."""
+    slug = re.sub(r"[^a-z0-9]+", "-", run_id.lower()).strip("-")[:20].strip("-") or "run"
+    return f"avf-{slug}-{marker[:16]}-"
+
+
+def _digest(document: dict[str, Any]) -> str:
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ResourceRegistry:
+    """Construction has no side effects. Call ``initialize`` or ``load`` under the run lock."""
+
     STATES = {
         "CREATE_INTENT",
         "CREATE_CONFIRMED",
+        "STATE_UNKNOWN",  # a create may or may not have taken effect
+        "NOT_CREATED",  # proven never created
+        "NOT_OWNED",  # name exists but belongs to someone else; never touched
         "DELETE_INTENT",
         "DELETE_CONFIRMED",
-        "RETAINED_INTENTIONALLY",
         "CLEANUP_FAILED",
-        "STATE_UNKNOWN",
+        "MISSING",  # vanished without this framework deleting it
+        "RETAINED_INTENTIONALLY",
     }
 
-    def __init__(self, path: str | Path, run_id: str):
+    def __init__(
+        self,
+        path: str | Path,
+        run_id: str,
+        *,
+        execution_target: str = "FAKE_ADAPTER",
+        known_secrets: tuple[str, ...] = (),
+    ):
         self.path = Path(path)
         self.run_id = run_id
+        self.execution_target = execution_target
+        self.known_secrets = known_secrets
+        self.marker = ""
         self.records: dict[str, dict[str, Any]] = {}
+
+    @property
+    def prefix(self) -> str:
+        if not self.marker:
+            raise OwnershipViolation("registry is not initialized")
+        return resource_prefix(self.run_id, self.marker)
+
+    def initialize(self, marker: str) -> None:
         if self.path.exists():
-            try:
-                document = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise OwnershipViolation("resource registry cannot be read; refusing cleanup") from exc
-            if not isinstance(document, dict) or not isinstance(document.get("resources"), list):
-                raise OwnershipViolation("resource registry structure is invalid; refusing cleanup")
-            if document.get("schema_version") != 1 or document.get("run_id") != run_id:
-                raise OwnershipViolation("registry schema or run ID does not match this execution")
-            for record in document.get("resources", []):
-                required_fields = {
-                    "resource_id",
-                    "run_id",
-                    "cluster_alias",
-                    "cluster_identity",
-                    "scenario_id",
-                    "resource_type",
-                    "name",
-                    "cleanup_action",
-                    "state",
-                }
-                if (
-                    not isinstance(record, dict)
-                    or not required_fields.issubset(record)
-                    or record.get("state") not in self.STATES
-                    or record.get("run_id") != run_id
-                ):
-                    raise OwnershipViolation("resource registry record is invalid; refusing cleanup")
-                expected_cleanup = {
-                    "bucket": "s3:DeleteBucket",
-                    "object": "s3:DeleteObject",
-                }.get(record["resource_type"])
-                expected_resource_id = f"{record['cluster_alias']}:{record['resource_type']}:{record['name']}"
-                if (
-                    expected_cleanup is None
-                    or record["cleanup_action"] != expected_cleanup
-                    or not record["name"].startswith(f"avf-{run_id}-")
-                    or record["resource_id"] != expected_resource_id
-                ):
-                    raise OwnershipViolation("resource registry ownership scope is invalid; refusing cleanup")
-                self.records[record["resource_id"]] = record
+            raise OwnershipViolation("registry already exists")
+        self.marker = marker
+        self._persist({})
+
+    def load(self, expected_marker: str) -> None:
+        """Load and fully validate; any doubt raises and leaves the file untouched."""
+        try:
+            document = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise OwnershipViolation("resource registry is missing or unreadable") from exc
+        if not isinstance(document, dict) or not isinstance(document.get("resources"), list):
+            raise OwnershipViolation("resource registry structure is invalid")
+        recorded_digest = document.pop("content_sha256", None)
+        if recorded_digest != _digest(document):
+            raise OwnershipViolation("resource registry integrity check failed")
+        if (
+            document.get("schema_version") != 1
+            or document.get("run_id") != self.run_id
+            or document.get("execution_target") != self.execution_target
+            or not expected_marker
+            or document.get("ownership_marker") != expected_marker
+        ):
+            raise OwnershipViolation("registry does not belong to this execution")
+        self.marker = expected_marker
+        records: dict[str, dict[str, Any]] = {}
+        for record in document["resources"]:
+            self._validate_record(record)
+            if record["resource_id"] in records:
+                raise OwnershipViolation("resource registry contains duplicate records")
+            records[record["resource_id"]] = record
+        self.records = records
 
     def register_intent(
         self,
@@ -77,70 +129,75 @@ class ResourceRegistry:
         scenario_id: str,
         resource_type: str,
         name: str,
-        cleanup_action: str,
+        created_at_utc: str,
     ) -> dict[str, Any]:
-        if not name.startswith(f"avf-{self.run_id}-"):
-            raise OwnershipViolation("resource name is not scoped to this run")
-        expected_cleanup = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject"}.get(resource_type)
-        if expected_cleanup is None or cleanup_action != expected_cleanup:
-            raise OwnershipViolation("resource type or cleanup action is not allowed")
-        resource_id = f"{cluster_alias}:{resource_type}:{name}"
-        existing = self.records.get(resource_id)
-        if existing:
-            if existing["cluster_identity"] != cluster_identity or existing["scenario_id"] != scenario_id:
-                raise OwnershipViolation("resource registry identity conflict")
-            return existing
         record = {
-            "resource_id": resource_id,
+            "resource_id": f"{cluster_alias}:{resource_type}:{name}",
             "run_id": self.run_id,
             "cluster_alias": cluster_alias,
             "cluster_identity": cluster_identity,
             "scenario_id": scenario_id,
             "resource_type": resource_type,
             "name": name,
-            "cleanup_action": cleanup_action,
+            "cleanup_action": CLEANUP_ACTIONS.get(resource_type, ""),
             "state": "CREATE_INTENT",
+            "created_at_utc": created_at_utc,
         }
-        self.records[resource_id] = record
-        self._persist()
-        return record
+        self._validate_record(record)
+        if record["resource_id"] in self.records:
+            raise OwnershipViolation("resource is already registered")
+        self._persist({**self.records, record["resource_id"]: record})
+        return dict(record)
 
-    def set_state(self, resource_id: str, state: str) -> None:
-        if state not in self.STATES:
-            raise ValueError(f"invalid resource state: {state}")
-        record = self.records.get(resource_id)
-        if record is None:
+    def set_state(self, resource_id: str, state: str, **fields: str) -> None:
+        if state not in self.STATES or not set(fields) <= OPTIONAL_FIELDS:
+            raise ValueError("invalid resource state update")
+        if resource_id not in self.records:
             raise OwnershipViolation("resource is not registered")
-        record["state"] = state
-        self._persist()
+        updated = {**self.records[resource_id], "state": state, **fields}
+        self._persist({**self.records, resource_id: updated})
 
     def assert_owned(
-        self,
-        *,
-        cluster_alias: str,
-        cluster_identity: str,
-        resource_type: str,
-        name: str,
+        self, *, cluster_alias: str, cluster_identity: str, resource_type: str, name: str
     ) -> dict[str, Any]:
-        resource_id = f"{cluster_alias}:{resource_type}:{name}"
-        record = self.records.get(resource_id)
-        if (
-            record is None
-            or record["run_id"] != self.run_id
-            or record["cluster_identity"] != cluster_identity
-            or record["resource_type"] != resource_type
-            or record["name"] != name
-            or not name.startswith(f"avf-{self.run_id}-")
-        ):
+        record = self.records.get(f"{cluster_alias}:{resource_type}:{name}")
+        if record is None or record["cluster_identity"] != cluster_identity:
             raise OwnershipViolation("resource ownership is absent or ambiguous")
-        return record
+        self._validate_record(record)
+        return dict(record)
 
     def ordered_records(self) -> list[dict[str, Any]]:
-        return list(self.records.values())
+        return [dict(record) for record in self.records.values()]
 
-    def _persist(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        document = {"schema_version": 1, "run_id": self.run_id, "resources": self.ordered_records()}
-        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, self.path)
+    def _validate_record(self, record: Any) -> None:
+        if (
+            not isinstance(record, dict)
+            or not RECORD_FIELDS <= set(record) <= RECORD_FIELDS | OPTIONAL_FIELDS
+            or not all(isinstance(value, str) and value for value in record.values())
+            or record["state"] not in self.STATES
+            or record["run_id"] != self.run_id
+            or record["cleanup_action"] != CLEANUP_ACTIONS.get(record["resource_type"])
+            or record["resource_id"] != f"{record['cluster_alias']}:{record['resource_type']}:{record['name']}"
+        ):
+            raise OwnershipViolation("resource registry record is invalid")
+        bucket, separator, key = record["name"].partition("/")
+        in_scope = bucket.startswith(self.prefix) and (
+            key.startswith(self.prefix) if record["resource_type"] == "object" else not separator
+        )
+        if not in_scope:
+            raise OwnershipViolation("resource name is outside this run's scope")
+
+    def _persist(self, records: dict[str, dict[str, Any]]) -> None:
+        """Write first, then adopt, so memory never runs ahead of disk."""
+        document = {
+            "schema_version": 1,
+            "run_id": self.run_id,
+            "execution_target": self.execution_target,
+            "ownership_marker": self.marker,
+            "resources": list(records.values()),
+        }
+        # Redacting a registry would corrupt cleanup, so refuse instead.
+        if sanitize(document, self.known_secrets) != document:
+            raise OwnershipViolation("registry content contains secret-like material")
+        atomic_write_json(self.path, {**document, "content_sha256": _digest(document)})
+        self.records = records

@@ -1,96 +1,194 @@
-"""Evidence redaction helpers; sanitize before handing data to a writer."""
+"""Redaction and evidence persistence. Sanitize before handing data to any writer."""
 
 from __future__ import annotations
 
-import re
+import base64
+import hashlib
 import json
-import os
+import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
+
+from .atomicio import atomic_write_json
 
 
+REDACTED = "[REDACTED]"
 SENSITIVE_KEY_PARTS = (
     "authorization",
-    "proxyauthorization",
     "credential",
     "apikey",
     "password",
-    "secretkey",
+    "passwd",
+    "passphrase",
+    "secret",
     "accesskey",
-    "sessiontoken",
-    "securitytoken",
+    "customerkey",
     "cookie",
     "signature",
     "token",
     "privatekey",
 )
-SENSITIVE_QUERY_PARTS = ("signature", "token", "credential", "secret", "accesskey", "password", "keyid")
+SENSITIVE_QUERY_PARTS = SENSITIVE_KEY_PARTS + ("keyid",)
+HEADER_CONTAINERS = {"headers", "requestheaders", "responseheaders"}
+# Header values are kept only when listed here; anything unrecognized is redacted.
+SAFE_HEADERS = {
+    "accept-ranges",
+    "content-length",
+    "content-range",
+    "content-type",
+    "date",
+    "etag",
+    "last-modified",
+    "x-amz-delete-marker",
+    "x-amz-id-2",
+    "x-amz-replication-status",
+    "x-amz-request-id",
+    "x-amz-server-side-encryption",
+    "x-amz-version-id",
+    "x-request-id",
+}
+
+ACCESS_KEY_PATTERN = re.compile(r"(?:AKIA|ASIA)[A-Z0-9]{16}")
+_TEXT_PATTERNS = (
+    re.compile(r"(?i)((?:proxy-)?authorization|(?:set-)?cookie)(['\"]?\s*[:=]\s*)[^\r\n]+"),
+    re.compile(r"(?i)\b(AWS4-HMAC-SHA256)(\s+)[^\r\n]+"),
+    re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=%-]{6,}"),
+    re.compile(
+        r"(?i)([a-z0-9_.-]*(?:signature|credential|token|secret|password|passwd|passphrase"
+        r"|access_?-?key|customer-key|api_?-?key|private_?-?key)[a-z0-9_.-]*)"
+        r"(['\"]?\s*[:=]\s*['\"]?)[^\s&'\",;<>]+"
+    ),
+)
+
+
+def _normalized(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+def is_sensitive_name(name: Any) -> bool:
+    normalized = _normalized(name)
+    return any(part in normalized for part in SENSITIVE_KEY_PARTS)
+
+
+def _secret_forms(known_secrets: tuple[str, ...]) -> list[str]:
+    forms: set[str] = set()
+    for secret in known_secrets:
+        if secret:
+            encoded = base64.b64encode(secret.encode()).decode()
+            forms.update((secret, quote(secret, safe=""), quote_plus(secret), quote(secret), encoded))
+    return sorted(forms, key=len, reverse=True)
+
+
+def _sanitize_url(text: str) -> str:
+    try:
+        parsed = urlsplit(text)
+        if not parsed.scheme or not parsed.hostname:
+            return "[REDACTED_URL]"
+        host = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{parsed.port}"
+        query = [
+            (key, REDACTED if any(part in _normalized(key) for part in SENSITIVE_QUERY_PARTS) else child)
+            for key, child in parse_qsl(parsed.query, keep_blank_values=True)
+        ]
+        return urlunsplit((parsed.scheme, host, parsed.path, urlencode(query), ""))
+    except ValueError:
+        return "[REDACTED_URL]"
+
+
+def _sanitize_text(text: str, known_secrets: tuple[str, ...]) -> str:
+    for form in _secret_forms(known_secrets):
+        text = text.replace(form, REDACTED)
+    if "://" in text:
+        text = _sanitize_url(text)
+    for pattern in _TEXT_PATTERNS:
+        text = pattern.sub(lambda match: match.group(1) + match.group(2) + REDACTED, text)
+    return ACCESS_KEY_PATTERN.sub(REDACTED, text)
+
+
+def _sanitize_headers(value: Any, known_secrets: tuple[str, ...]) -> Any:
+    if isinstance(value, dict):
+        pairs = list(value.items())
+    elif isinstance(value, (list, tuple)) and all(isinstance(i, (list, tuple)) and len(i) == 2 for i in value):
+        pairs = list(value)
+    else:
+        return REDACTED
+    return {
+        _sanitize_text(str(name), known_secrets): sanitize(child, known_secrets)
+        if str(name).lower() in SAFE_HEADERS
+        else REDACTED
+        for name, child in pairs
+    }
 
 
 def sanitize(value: Any, known_secrets: tuple[str, ...] = ()) -> Any:
     if isinstance(value, dict):
+        # {"name": "Authorization", "value": "..."} style records
+        label = value.get("name", value.get("key", value.get("Name", value.get("Key"))))
+        labelled_secret = isinstance(label, str) and is_sensitive_name(label)
         result: dict[str, Any] = {}
         for key, child in value.items():
-            normalized_key = re.sub(r"[^a-z0-9]", "", str(key).lower())
-            if any(part in normalized_key for part in SENSITIVE_KEY_PARTS):
-                result[str(key)] = "[REDACTED]"
+            clean_key = _sanitize_text(str(key), known_secrets)
+            if is_sensitive_name(key) or (labelled_secret and _normalized(key) == "value"):
+                result[clean_key] = REDACTED
+            elif _normalized(key) in HEADER_CONTAINERS:
+                result[clean_key] = _sanitize_headers(child, known_secrets)
             else:
-                result[str(key)] = sanitize(child, known_secrets)
+                result[clean_key] = sanitize(child, known_secrets)
         return result
     if isinstance(value, (list, tuple)):
+        if len(value) == 2 and isinstance(value[0], str) and is_sensitive_name(value[0]):
+            return [_sanitize_text(value[0], known_secrets), REDACTED]
         return [sanitize(child, known_secrets) for child in value]
+    if isinstance(value, (bytes, bytearray)):
+        return {"byte_count": len(value), "sha256": hashlib.sha256(value).hexdigest()}
     if isinstance(value, str):
-        clean = value
-        for secret in known_secrets:
-            if secret:
-                clean = clean.replace(secret, "[REDACTED]")
-        if "://" not in clean:
-            return clean
-        try:
-            parsed = urlsplit(clean)
-            if not parsed.scheme or not parsed.hostname:
-                return "[REDACTED_URL]"
-            host = parsed.hostname
-            if parsed.port:
-                host = f"{host}:{parsed.port}"
-            query = []
-            for key, child in parse_qsl(parsed.query, keep_blank_values=True):
-                normalized_key = re.sub(r"[^a-z0-9]", "", key.lower())
-                if any(part in normalized_key for part in SENSITIVE_QUERY_PARTS):
-                    child = "[REDACTED]"
-                query.append((key, child))
-            return urlunsplit((parsed.scheme, host, parsed.path, urlencode(query), ""))
-        except ValueError:
-            return "[REDACTED_URL]"
-    return value
+        return _sanitize_text(value, known_secrets)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return f"[UNSUPPORTED_TYPE:{type(value).__name__}]"
+
+
+class EvidenceError(ValueError):
+    """Persisted evidence cannot be trusted."""
 
 
 class EvidenceRecorder:
-    def __init__(self, known_secrets: tuple[str, ...] = (), path: str | Path | None = None):
+    """Append-only evidence. Construction has no side effects; ``load`` is explicit."""
+
+    def __init__(
+        self,
+        known_secrets: tuple[str, ...] = (),
+        path: str | Path | None = None,
+        *,
+        run_id: str | None = None,
+        execution_target: str | None = None,
+    ):
         self.known_secrets = known_secrets
         self.path = Path(path) if path is not None else None
+        self.header = {"schema_version": 1, "run_id": run_id, "execution_target": execution_target}
         self.records: list[dict[str, Any]] = []
-        if self.path is not None and self.path.exists():
-            try:
-                records = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise ValueError("persisted evidence is invalid; refusing to continue") from exc
-            if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
-                raise ValueError("persisted evidence structure is invalid; refusing to continue")
-            self.records = [sanitize(record, self.known_secrets) for record in records]
-            self._persist()
+
+    def load(self) -> None:
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            document = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise EvidenceError("persisted evidence is unreadable") from exc
+        records = document.get("records") if isinstance(document, dict) else None
+        if (
+            not isinstance(records, list)
+            or not all(isinstance(record, dict) for record in records)
+            or any(document.get(key) != value for key, value in self.header.items())
+        ):
+            raise EvidenceError("persisted evidence structure or run identity is invalid")
+        self.records = records
 
     def add(self, record: dict[str, Any]) -> None:
         safe_record = sanitize(record, self.known_secrets)
         if not isinstance(safe_record, dict):
             raise TypeError("evidence record must be an object")
-        self.records.append(safe_record)
-        self._persist()
-
-    def _persist(self) -> None:
+        updated = [*self.records, safe_record]
         if self.path is not None:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            temporary.write_text(json.dumps(self.records, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            os.replace(temporary, self.path)
+            atomic_write_json(self.path, {**self.header, "records": updated})
+        self.records = updated

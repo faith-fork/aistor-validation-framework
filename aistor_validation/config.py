@@ -2,11 +2,43 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
 import json
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from .evidence import ACCESS_KEY_PATTERN
+
+
+REFERENCE_PATTERN = re.compile(
+    r"(?:fake|secretref)://[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+)
+LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+CLOCK_SKEW = timedelta(minutes=5)
+
+PROFILE_FIELDS = {"schema_version", "test_identity_alias", "environment"}
+ENVIRONMENT_FIELDS = {
+    "name",
+    "profile_revision",
+    "classification",
+    "environment_disposition",
+    "high_risk_scenarios_enabled",
+    "disposable_attestation",
+    "clusters",
+    "limits",
+}
+ATTESTATION_FIELDS = {
+    "attested_by",
+    "attested_at_utc",
+    "profile_revision",
+    "profile_content_sha256",
+    "no_customer_data_or_preservation_workloads",
+}
+CLUSTER_FIELDS = {"alias", "expected_identity", "credentials"}
+CREDENTIAL_FIELDS = {"tenant", "admin"}
+LIMIT_FIELDS = {"max_workers", "request_timeout_seconds", "max_object_size_bytes"}
 
 
 class ProfileError(ValueError):
@@ -14,49 +46,51 @@ class ProfileError(ValueError):
 
 
 def load_profile(path: str | Path) -> tuple[dict[str, Any], str]:
-    profile_path = Path(path)
-    try:
-        raw = profile_path.read_bytes()
-        profile = json.loads(raw)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise ProfileError("profile cannot be read as JSON") from exc
+    profile, digest = read_profile(path)
     validate_profile(profile)
+    return profile, digest
+
+
+def read_profile(path: str | Path) -> tuple[Any, str]:
+    """Parse without validating; only for computing an attestation digest."""
+    try:
+        raw = Path(path).read_bytes()
+        profile = json.loads(raw, object_pairs_hook=_unique_object)
+    except ProfileError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise ProfileError("profile cannot be read as JSON") from exc
     return profile, hashlib.sha256(raw).hexdigest()
 
 
-def validate_profile(profile: Any) -> None:
-    if not isinstance(profile, dict) or profile.get("schema_version") != 1:
+def profile_content_sha256(profile: Any) -> str:
+    """Digest of everything an attestation covers, excluding the attestation itself."""
+    if not isinstance(profile, dict) or not isinstance(profile.get("environment"), dict):
+        raise ProfileError("environment is required")
+    environment = {k: v for k, v in profile["environment"].items() if k != "disposable_attestation"}
+    canonical = json.dumps({**profile, "environment": environment}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
+    _fields(profile, PROFILE_FIELDS, "profile")
+    if type(profile.get("schema_version")) is not int or profile["schema_version"] != 1:
         raise ProfileError("schema_version must be 1")
-    _reject_inline_secrets(profile)
 
     environment = profile.get("environment")
-    if not isinstance(environment, dict) or not environment.get("name"):
-        raise ProfileError("environment.name is required")
-    if not isinstance(environment.get("profile_revision"), str) or not environment["profile_revision"].strip():
-        raise ProfileError("environment.profile_revision is required")
+    _fields(environment, ENVIRONMENT_FIELDS, "environment")
+    _label(environment.get("name"), "environment.name")
+    _label(environment.get("profile_revision"), "environment.profile_revision")
+    if "classification" in environment:
+        _label(environment["classification"], "environment.classification")
 
     disposition = environment.get("environment_disposition", "PRESERVATION_REQUIRED")
-    if disposition not in {"PRESERVATION_REQUIRED", "DISPOSABLE"}:
+    if disposition not in ("PRESERVATION_REQUIRED", "DISPOSABLE"):
         raise ProfileError("environment_disposition must be PRESERVATION_REQUIRED or DISPOSABLE")
     if environment.get("high_risk_scenarios_enabled", False) is not False:
         raise ProfileError("Phase 1A does not support enabling high-risk scenarios")
-    if disposition == "DISPOSABLE":
-        attestation = environment.get("disposable_attestation")
-        if not isinstance(attestation, dict):
-            raise ProfileError("DISPOSABLE requires disposable_attestation")
-        if not attestation.get("attested_by") or not attestation.get("attested_at_utc"):
-            raise ProfileError("disposable_attestation requires attested_by and attested_at_utc")
-        timestamp = str(attestation["attested_at_utc"]).replace("Z", "+00:00")
-        try:
-            parsed_timestamp = datetime.fromisoformat(timestamp)
-        except ValueError as exc:
-            raise ProfileError("disposable_attestation.attested_at_utc must be ISO 8601") from exc
-        if parsed_timestamp.tzinfo is None:
-            raise ProfileError("disposable_attestation.attested_at_utc must include a timezone")
-        if attestation.get("no_customer_data_or_preservation_workloads") is not True:
-            raise ProfileError("disposable_attestation must confirm no customer data/workloads need preservation")
-        if attestation.get("profile_revision") != environment["profile_revision"]:
-            raise ProfileError("disposable_attestation must match the current environment profile_revision")
+    if disposition == "DISPOSABLE" or "disposable_attestation" in environment:
+        _validate_attestation(profile, environment, now or datetime.now(timezone.utc))
 
     clusters = environment.get("clusters")
     if not isinstance(clusters, list) or len(clusters) != 2:
@@ -64,60 +98,85 @@ def validate_profile(profile: Any) -> None:
     aliases: set[str] = set()
     identities: set[str] = set()
     for index, cluster in enumerate(clusters):
-        if not isinstance(cluster, dict):
-            raise ProfileError(f"clusters[{index}] must be an object")
-        alias = cluster.get("alias")
-        identity = cluster.get("expected_identity")
+        location = f"clusters[{index}]"
+        _fields(cluster, CLUSTER_FIELDS, location)
+        alias = _label(cluster.get("alias"), f"{location}.alias").casefold()
+        identity = _label(cluster.get("expected_identity"), f"{location}.expected_identity").casefold()
         credentials = cluster.get("credentials")
-        if not isinstance(alias, str) or not alias.strip():
-            raise ProfileError(f"clusters[{index}].alias is required")
-        if not isinstance(identity, str) or not identity.strip():
-            raise ProfileError(f"clusters[{index}].expected_identity is required")
-        if not isinstance(credentials, dict) or not isinstance(credentials.get("tenant"), str):
-            raise ProfileError(f"clusters[{index}].credentials.tenant reference is required")
-        if not credentials["tenant"].startswith(("fake://", "secretref://")):
-            raise ProfileError(f"clusters[{index}].credentials.tenant must be a reference, not credential material")
+        _fields(credentials, CREDENTIAL_FIELDS, f"{location}.credentials")
+        if "tenant" not in credentials:
+            raise ProfileError(f"{location}.credentials.tenant reference is required")
+        for role, reference in credentials.items():
+            _reference(reference, f"{location}.credentials.{role}")
         if alias in aliases or identity in identities:
             raise ProfileError("cluster aliases and expected identities must be distinct")
         aliases.add(alias)
         identities.add(identity)
 
     limits = environment.get("limits")
-    if not isinstance(limits, dict):
-        raise ProfileError("environment.limits is required")
-    for name in ("request_timeout_seconds", "max_object_size_bytes"):
-        value = limits.get(name)
-        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+    _fields(limits, LIMIT_FIELDS, "environment.limits")
+    for name in sorted(LIMIT_FIELDS):
+        if type(limits.get(name)) is not int or limits[name] <= 0:
             raise ProfileError(f"environment.limits.{name} must be a positive integer")
-    workers = limits.get("max_workers")
-    if not isinstance(workers, int) or isinstance(workers, bool) or workers != 1:
+    if limits["max_workers"] != 1:
         raise ProfileError("Phase 1A fake-adapter execution requires max_workers to equal 1")
 
-    identity_alias = profile.get("test_identity_alias")
-    if not isinstance(identity_alias, str) or not identity_alias.startswith(("fake://", "secretref://")):
-        raise ProfileError("test_identity_alias must be a fake or secret reference")
+    _reference(profile.get("test_identity_alias"), "test_identity_alias")
 
 
-def _reject_inline_secrets(value: Any, location: str = "profile") -> None:
-    forbidden_names = {
-        "accesskey",
-        "accesskeyid",
-        "apikey",
-        "authorization",
-        "credentialvalue",
-        "password",
-        "privatekey",
-        "secret",
-        "secretkey",
-        "sessiontoken",
-        "token",
-    }
-    if isinstance(value, dict):
-        for key, child in value.items():
-            normalized = "".join(character for character in str(key).lower() if character.isalnum())
-            if normalized in forbidden_names:
-                raise ProfileError(f"{location} contains forbidden inline credential field {key}")
-            _reject_inline_secrets(child, f"{location}.{key}")
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            _reject_inline_secrets(child, f"{location}[{index}]")
+def _validate_attestation(profile: dict[str, Any], environment: dict[str, Any], now: datetime) -> None:
+    attestation = environment.get("disposable_attestation")
+    if not isinstance(attestation, dict):
+        raise ProfileError("DISPOSABLE requires disposable_attestation")
+    _fields(attestation, ATTESTATION_FIELDS, "disposable_attestation")
+    _label(attestation.get("attested_by"), "disposable_attestation.attested_by")
+    attested_at = attestation.get("attested_at_utc")
+    if not isinstance(attested_at, str):
+        raise ProfileError("disposable_attestation.attested_at_utc is required")
+    try:
+        timestamp = datetime.fromisoformat(attested_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ProfileError("disposable_attestation.attested_at_utc must be ISO 8601") from exc
+    if timestamp.utcoffset() != timedelta(0):
+        raise ProfileError("disposable_attestation.attested_at_utc must be in UTC")
+    if timestamp > now + CLOCK_SKEW:
+        raise ProfileError("disposable_attestation.attested_at_utc is in the future")
+    if attestation.get("no_customer_data_or_preservation_workloads") is not True:
+        raise ProfileError("disposable_attestation must confirm no customer data/workloads need preservation")
+    if attestation.get("profile_revision") != environment["profile_revision"]:
+        raise ProfileError("disposable_attestation must match the current environment profile_revision")
+    if attestation.get("profile_content_sha256") != profile_content_sha256(profile):
+        raise ProfileError("disposable_attestation does not match the current profile content")
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ProfileError("profile contains a duplicate field")
+    return result
+
+
+def _fields(value: Any, allowed: set[str], location: str) -> None:
+    if not isinstance(value, dict):
+        raise ProfileError(f"{location} must be an object")
+    for key in value:
+        if key not in allowed:
+            # Echo only names that cannot plausibly be pasted secret material.
+            shown = key if re.fullmatch(r"[a-z_]{1,40}", str(key)) else "(name withheld)"
+            raise ProfileError(f"{location} contains an unknown or forbidden field: {shown}")
+
+
+def _label(value: Any, location: str) -> str:
+    if not isinstance(value, str) or not LABEL_PATTERN.fullmatch(value) or ACCESS_KEY_PATTERN.search(value):
+        raise ProfileError(f"{location} must be a plain label (letters, digits, dot, underscore, hyphen)")
+    return value
+
+
+def _reference(value: Any, location: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) > 256
+        or not REFERENCE_PATTERN.fullmatch(value)
+        or ACCESS_KEY_PATTERN.search(value)
+    ):
+        raise ProfileError(f"{location} must be a plain fake:// or secretref:// reference, not credential material")

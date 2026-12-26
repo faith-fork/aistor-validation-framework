@@ -1,0 +1,61 @@
+"""Adapter error taxonomy.
+
+``category`` decides how the engine classifies a scenario. ``may_have_applied`` says
+whether a mutation could have taken effect although the caller saw an error; when
+unsure an adapter must leave it True.
+"""
+
+from __future__ import annotations
+
+
+class AdapterError(RuntimeError):
+    code = "AdapterError"
+    category = "framework"
+    may_have_applied = True
+
+
+class ProductError(AdapterError):
+    """The service answered, and the answer was wrong for a supported request."""
+
+    code = "ProductError"
+    category = "product"
+
+
+class ResourceNotFound(ProductError):
+    code = "NotFound"
+    may_have_applied = False
+
+
+class BucketNotEmpty(ProductError):
+    code = "BucketNotEmpty"
+    may_have_applied = False
+
+
+class ResourceAlreadyExists(AdapterError):
+    """A create hit an existing resource, so that resource is not ours."""
+
+    code = "ResourceAlreadyExists"
+    category = "conflict"
+    may_have_applied = False
+
+
+class PermissionDenied(AdapterError):
+    code = "AccessDenied"
+    category = "authorization"
+    may_have_applied = False
+
+
+class RequestNotSent(AdapterError):
+    code = "RequestNotSent"
+    category = "connectivity"
+    may_have_applied = False
+
+
+class RequestTimeout(AdapterError):
+    code = "RequestTimeout"
+    category = "connectivity"
+
+
+class ResponseLost(AdapterError):
+    code = "ResponseLost"
+    category = "connectivity"

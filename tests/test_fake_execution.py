@@ -1,297 +1,697 @@
 import copy
-import hashlib
+import io
 import json
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from aistor_validation.config import ProfileError, validate_profile
-from aistor_validation.engine import RunConflict, RunEngine
-from aistor_validation.evidence import EvidenceRecorder
-from aistor_validation.fake_s3 import FakeFaults, FakeS3Adapter, SimulatedInterruption
-from aistor_validation.registry import OwnershipViolation
+from aistor_validation import cli
+from aistor_validation.config import ProfileError, load_profile, profile_content_sha256, validate_profile
+from aistor_validation.engine import InvalidRunId, RunConflict, RunEngine
+from aistor_validation.evidence import EvidenceRecorder, sanitize
+from aistor_validation.fake_s3 import (
+    FakeFaults,
+    FakeS3Adapter,
+    PersistentFakeS3Adapter,
+    SimulatedInterruption,
+)
+from aistor_validation.registry import OwnershipViolation, ResourceRegistry, _digest, resource_prefix
+from aistor_validation.reporting import render_html, write_reports
+from tests import crash_runner
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = json.loads((ROOT / "examples/fake-environment.json").read_text(encoding="utf-8"))
-PROFILE_HASH = hashlib.sha256(
-    (ROOT / "examples/fake-environment.json").read_bytes()
-).hexdigest()
+PROFILE_PATH = ROOT / "examples/fake-environment.json"
+PROFILE, PROFILE_HASH = load_profile(PROFILE_PATH)
+RUN_ID = "run123456789abcde"
 
 
-def new_engine(directory, *, profile=None, adapter=None, run_id="run123456789abcde"):
-    selected = copy.deepcopy(profile if profile is not None else PROFILE)
-    target_identity = selected["environment"]["clusters"][0]["expected_identity"]
-    return RunEngine(
-        profile=selected,
-        profile_sha256=PROFILE_HASH,
-        adapter=adapter or FakeS3Adapter(cluster_identity=target_identity),
-        output_root=directory,
-        run_id=run_id,
-    )
+def fake(**faults):
+    return FakeS3Adapter(cluster_identity="fake-deployment-a", faults=FakeFaults(**faults))
+
+
+def new_engine(directory, adapter=None, *, run_id=RUN_ID, **options):
+    options.setdefault("profile_sha256", PROFILE_HASH)
+    options.setdefault("profile", copy.deepcopy(PROFILE))
+    return RunEngine(adapter=adapter or fake(), output_root=directory, run_id=run_id, **options)
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def states(engine):
+    return {r["resource_type"]: r["state"] for r in engine.registry.ordered_records()}
+
+
+class TemporaryDirectoryTestCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
 
 
 class EnvironmentProfileTests(unittest.TestCase):
-    def test_example_profile_validates_two_distinct_targets_and_references(self):
-        validate_profile(copy.deepcopy(PROFILE))
+    def setUp(self):
+        self.profile = copy.deepcopy(PROFILE)
+        self.environment = self.profile["environment"]
 
-    def test_disposable_profile_requires_positive_operator_attestation(self):
-        profile = copy.deepcopy(PROFILE)
-        profile["environment"]["environment_disposition"] = "DISPOSABLE"
-        with self.assertRaises(ProfileError):
-            validate_profile(profile)
-        profile["environment"]["disposable_attestation"] = {
+    def rejected(self, **options):
+        with self.assertRaises(ProfileError) as caught:
+            validate_profile(self.profile, **options)
+        return str(caught.exception)
+
+    def attest(self, **overrides):
+        self.environment["environment_disposition"] = "DISPOSABLE"
+        self.environment["disposable_attestation"] = {
             "attested_by": "operator-alias",
-            "attested_at_utc": "2026-12-26T00:00:00Z",
-            "profile_revision": profile["environment"]["profile_revision"],
+            "attested_at_utc": "2026-01-01T00:00:00Z",
+            "profile_revision": self.environment["profile_revision"],
+            "profile_content_sha256": profile_content_sha256(self.profile),
             "no_customer_data_or_preservation_workloads": True,
+            **overrides,
         }
-        validate_profile(profile)
-        profile["environment"]["profile_revision"] = "changed-profile"
-        with self.assertRaises(ProfileError):
-            validate_profile(profile)
 
-    def test_profile_rejects_literal_credential_material(self):
+    def test_example_is_valid(self):
+        validate_profile(self.profile)
+
+    def test_requires_exactly_two_distinct_clusters(self):
+        clusters = self.environment["clusters"]
+        for changed in (clusters[:1], clusters + [clusters[0]], [clusters[0], clusters[0]]):
+            with self.subTest(count=len(changed)):
+                self.environment["clusters"] = changed
+                self.rejected()
+        near_duplicate = copy.deepcopy(clusters)
+        near_duplicate[1]["expected_identity"] = near_duplicate[0]["expected_identity"].upper()
+        self.environment["clusters"] = near_duplicate
+        self.rejected()
+
+    def test_attestation_is_required_and_valid(self):
+        self.environment["environment_disposition"] = "DISPOSABLE"
+        self.rejected()
+        self.attest()
+        validate_profile(self.profile)
+
+    def test_attestation_is_bound_to_profile_content(self):
+        self.attest()
+        self.environment["clusters"][0]["expected_identity"] = "some-other-cluster"
+        self.assertIn("content", self.rejected())
+
+    def test_attestation_rejects_bad_values(self):
+        future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        for overrides in (
+            {"attested_at_utc": future},
+            {"attested_at_utc": "2026-01-01T00:00:00"},
+            {"attested_at_utc": "2026-01-01T00:00:00+05:30"},
+            {"attested_by": True},
+            {"profile_revision": "older"},
+            {"no_customer_data_or_preservation_workloads": "yes"},
+        ):
+            with self.subTest(overrides=overrides):
+                self.attest(**overrides)
+                self.rejected()
+
+    def test_high_risk_execution_is_refused(self):
+        for value in (True, 1, 0, "false", None):
+            with self.subTest(value=value):
+                self.environment["high_risk_scenarios_enabled"] = value
+                self.rejected()
+
+    def test_credential_material_is_refused_wherever_a_reference_belongs(self):
+        for value in (
+            "AKIA-example-secret",
+            "secretref://user:password@host",
+            "secretref://vault/path?token=abc",
+            "secretref://AKIAABCDEFGHIJKLMNOP",
+        ):
+            with self.subTest(value=value):
+                self.setUp()
+                self.profile["test_identity_alias"] = value
+                self.assertNotIn(value, self.rejected())
+                self.setUp()
+                self.environment["clusters"][1]["credentials"]["admin"] = value
+                self.rejected()
+
+    def test_unknown_fields_are_refused_without_echoing_suspicious_names(self):
+        for name in ("SecretAccessKey", "aws_secret_access_key", "client_secret", "s3_endpoint"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.environment["clusters"][0][name] = "never-echo-this"
+                self.assertNotIn("never-echo-this", self.rejected())
+        self.setUp()
+        self.profile["wJalrXUtnFEMI"] = 1
+        self.assertNotIn("wJalrXUtnFEMI", self.rejected())
+
+    def test_duplicate_json_fields_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.json"
+            path.write_text('{"schema_version": 1, "schema_version": 1}', encoding="utf-8")
+            with self.assertRaises(ProfileError):
+                load_profile(path)
+
+
+class ScenarioTests(TemporaryDirectoryTestCase):
+    def test_clean_pass_verifies_everything_and_leaves_nothing(self):
+        adapter = fake()
+        result = new_engine(self.dir, adapter).run()
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"))
+        self.assertEqual(result["documented_support_status"], "UNKNOWN")
+        self.assertEqual(
+            [(a["name"], a["passed"]) for a in result["assertions"]],
+            [
+                ("get_object_payload_matches", True),
+                ("head_content_length_matches", True),
+                ("head_metadata_matches", True),
+                ("delete_object_removed_payload", True),
+            ],
+        )
+        self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
+        report = read_json(self.dir / RUN_ID / "run.json")
+        self.assertTrue(report["clean_pass"])
+        crud = {"CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"}
+        self.assertEqual(
+            [e["operation"] for e in report["evidence"] if e["operation"] in crud and e["status"] == "SUCCESS"],
+            ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+        )
+        for field in ("environment_profile_revision", "catalogue_revision", "framework_version", "attempt"):
+            self.assertIn(field, report["run"])
+
+    def test_each_wrong_response_fails_its_assertion_and_is_recorded_as_failed(self):
+        for corruption, assertion in (
+            ("body", "get_object_payload_matches"),
+            ("content_length", "head_content_length_matches"),
+            ("metadata", "head_metadata_matches"),
+        ):
+            with self.subTest(corruption=corruption):
+                adapter = fake(corrupt={corruption})
+                engine = new_engine(self.dir, adapter, run_id=corruption)
+                result = engine.run()
+                self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("FAIL", "SUCCEEDED"))
+                self.assertEqual((result["assertions"][-1]["name"], result["assertions"][-1]["passed"]), (assertion, False))
+                recorded = [e for e in engine.evidence.records if e["operation"] == "Assertion"]
+                self.assertEqual(recorded[-1]["status"], "FAILED")
+
+    def test_delete_that_does_nothing_is_never_a_pass_or_confirmed(self):
+        engine = new_engine(self.dir, fake(ignore={"DeleteObject"}))
+        result = engine.run()
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("FAIL", "FAILED"))
+        self.assertEqual(states(engine), {"object": "CLEANUP_FAILED", "bucket": "CLEANUP_FAILED"})
+
+    def test_cleanup_delete_that_does_nothing_is_not_confirmed(self):
+        engine = new_engine(self.dir, fake(ignore={"DeleteBucket"}))
+        result = engine.run()
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
+        self.assertEqual(states(engine)["bucket"], "CLEANUP_FAILED")
+
+    def test_wrong_identity_aborts_before_any_request(self):
+        adapter = FakeS3Adapter(cluster_identity="unexpected-deployment")
+        result = new_engine(self.dir, adapter).run()
+        self.assertEqual(
+            (result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "cluster_identity_mismatch")
+        )
+        self.assertIn("ended_at_utc", result)
+        self.assertEqual(adapter.operations, [])
+
+    def test_insufficient_permissions_skip_before_any_request(self):
+        adapter = FakeS3Adapter(
+            cluster_identity="fake-deployment-a",
+            permissions=FakeS3Adapter.REQUIRED_PERMISSIONS - {"s3:PutObject"},
+        )
+        result = new_engine(self.dir, adapter).run()
+        self.assertEqual(result["observed_test_outcome"], "SKIPPED")
+        self.assertEqual(result["missing_permissions"], ["s3:PutObject"])
+        self.assertEqual(adapter.operations, [])
+
+    def test_object_size_limit_is_enforced(self):
         profile = copy.deepcopy(PROFILE)
-        profile["environment"]["clusters"][0]["credentials"]["tenant"] = "AKIA-example-secret"
-        with self.assertRaises(ProfileError):
-            validate_profile(profile)
+        profile["environment"]["limits"]["max_object_size_bytes"] = 1
+        adapter = fake()
+        result = new_engine(self.dir, adapter, profile=profile).run()
+        self.assertEqual(result["reason"], "payload_exceeds_max_object_size")
+        self.assertEqual(adapter.operations, [])
 
-    def test_profile_rejects_high_risk_execution_in_phase_1a(self):
-        profile = copy.deepcopy(PROFILE)
-        profile["environment"]["high_risk_scenarios_enabled"] = True
-        with self.assertRaises(ProfileError):
-            validate_profile(profile)
+    def test_error_categories_are_distinct(self):
+        for name, faults, outcome, reason in (
+            ("connect", {"fail_before": {"GetObject"}}, "INCONCLUSIVE", "connectivity_failure"),
+            ("timeout", {"latency_seconds": {"GetObject": 11}}, "INCONCLUSIVE", "connectivity_failure"),
+            ("product", {"product_error": {"GetObject"}}, "FAIL", "product_error"),
+            ("bug", {"crash_with": {"GetObject": KeyError("x")}}, "ERROR", "framework_or_adapter_error"),
+        ):
+            with self.subTest(name=name):
+                adapter = fake(**faults)
+                result = new_engine(self.dir, adapter, run_id=name).run()
+                self.assertEqual((result["observed_test_outcome"], result["reason"]), (outcome, reason))
+                self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
+                self.assertEqual(adapter.buckets, {})
 
-
-class FakeExecutionTests(unittest.TestCase):
-    def test_same_run_id_cannot_be_used_concurrently_or_replayed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            first = new_engine(directory)
-            second = new_engine(directory)
-            with first._exclusive_run_lock():
-                with self.assertRaises(RunConflict):
-                    second.run()
-            first.run()
-            with self.assertRaises(RunConflict):
-                new_engine(directory).run()
-
-    def test_crud_scenario_cleans_owned_resources_and_writes_json_html(self):
-        with tempfile.TemporaryDirectory() as directory:
-            engine = new_engine(directory)
+    def test_authorization_failure_after_preflight_is_inconclusive(self):
+        adapter = fake()
+        engine = new_engine(self.dir, adapter)
+        with patch.object(adapter, "missing_permissions", return_value=set()):
+            adapter.permissions -= {"s3:PutObject"}
             result = engine.run()
-            self.assertEqual(result["observed_test_outcome"], "PASS")
-            self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
-            self.assertEqual(result["documented_support_status"], "UNKNOWN")
-            self.assertEqual(result["permission_preflight"], "PASSED_FAKE_SIMULATION")
-            self.assertEqual(result["cluster_identity_preflight"], "PASSED_FAKE_SIMULATION")
-            self.assertEqual(engine.adapter.buckets, set())
-            self.assertEqual(engine.adapter.objects, {})
-            report = json.loads((engine.output_dir / "run.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["run"]["execution_target"], "FAKE_ADAPTER")
-            self.assertEqual(report["run"]["observed_test_outcome"], "PASS")
-            self.assertTrue((engine.output_dir / "report.html").is_file())
-            self.assertEqual(
-                {record["state"] for record in report["resource_registry"]},
-                {"DELETE_CONFIRMED"},
-            )
-            self.assertEqual(
-                [item["operation"] for item in report["evidence"] if item["operation"] in {
-                    "CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"
-                }],
-                ["CreateBucket", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
-            )
+        self.assertEqual(
+            (result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "authorization_failure")
+        )
 
-    def test_wrong_cluster_identity_aborts_before_any_fake_request(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(cluster_identity="unexpected-deployment")
-            engine = new_engine(directory, adapter=adapter)
-            result = engine.run()
-            self.assertEqual(result["observed_test_outcome"], "INCONCLUSIVE")
-            self.assertEqual(result["reason"], "cluster_identity_mismatch")
-            self.assertEqual(adapter.operations, [])
+    def test_pass_and_cleanup_failure_are_independent(self):
+        result = new_engine(self.dir, fake(fail_before={"DeleteBucket"})).run()
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
+        report = read_json(self.dir / RUN_ID / "run.json")
+        self.assertEqual((report["run"]["observed_test_outcome"], report["clean_pass"]), ("PASS", False))
 
-    def test_insufficient_permissions_skip_before_resource_creation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            permissions = set(FakeS3Adapter.REQUIRED_PERMISSIONS) - {"s3:PutObject"}
-            adapter = FakeS3Adapter(cluster_identity="fake-deployment-a", permissions=permissions)
-            result = new_engine(directory, adapter=adapter).run()
-            self.assertEqual(result["observed_test_outcome"], "SKIPPED")
-            self.assertEqual(result["missing_permissions"], ["s3:PutObject"])
-            self.assertEqual(adapter.buckets, set())
+    def test_unexpected_cleanup_error_does_not_stop_other_resources_or_the_report(self):
+        adapter = fake(fail_before={"GetObject"}, crash_with={"DeleteObject": OSError("raw detail")})
+        engine = new_engine(self.dir, adapter)
+        result = engine.run()
+        self.assertEqual(result["cleanup_errors"], ["OSError", "BucketNotEmpty"])
+        self.assertNotIn("raw detail", (engine.output_dir / "run.json").read_text(encoding="utf-8"))
 
-    def test_request_failure_is_reported_and_owned_resources_are_cleaned(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(
-                cluster_identity="fake-deployment-a",
-                faults=FakeFaults(fail_before={"GetObject"}),
-            )
-            result = new_engine(directory, adapter=adapter).run()
-            self.assertEqual(result["observed_test_outcome"], "FAIL")
-            self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
-            self.assertEqual(adapter.buckets, set())
-            self.assertEqual(adapter.objects, {})
 
-    def test_runner_interruption_leaves_intent_and_recovery_keeps_persisted_evidence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(
-                cluster_identity="fake-deployment-a",
-                faults=FakeFaults(interrupt_after={"PutObject"}),
-            )
-            engine = new_engine(directory, adapter=adapter)
-            with self.assertRaises(SimulatedInterruption):
-                engine.run()
-            bucket_record, object_record = engine.registry.ordered_records()
-            self.assertEqual(bucket_record["state"], "CREATE_CONFIRMED")
-            self.assertEqual(object_record["state"], "CREATE_INTENT")
-            self.assertIn(bucket_record["name"], adapter.buckets)
-            self.assertTrue(adapter.resource_exists("object", object_record["name"]))
+class OwnershipTests(TemporaryDirectoryTestCase):
+    def test_existing_bucket_survives_a_name_conflict(self):
+        marker = "a" * 32
+        existing = f"{resource_prefix(RUN_ID, marker)}crud"
+        for owner in (None, "b" * 32):
+            with self.subTest(owner=owner):
+                adapter = fake()
+                adapter.buckets[existing] = owner
+                engine = new_engine(self.dir / str(owner), adapter)
+                with patch("aistor_validation.engine.new_ownership_marker", return_value=marker):
+                    result = engine.run()
+                self.assertEqual(
+                    (result["observed_test_outcome"], result["reason"], result["cleanup_outcome"]),
+                    ("INCONCLUSIVE", "resource_name_conflict", "NOT_REQUIRED"),
+                )
+                self.assertIn(existing, adapter.buckets)
+                self.assertNotIn("DeleteBucket", adapter.operations)
 
-            restarted = new_engine(directory, adapter=adapter)
-            cleanup_outcome, errors = restarted.reconcile_and_cleanup()
-            self.assertEqual((cleanup_outcome, errors), ("SUCCEEDED", []))
-            self.assertTrue(all(record["state"] == "DELETE_CONFIRMED" for record in restarted.registry.ordered_records()))
-            self.assertEqual(adapter.buckets, set())
-            recovered = json.loads((restarted.output_dir / "run.json").read_text(encoding="utf-8"))["run"]
-            self.assertEqual(recovered["observed_test_outcome"], "INCONCLUSIVE")
-            self.assertEqual(recovered["cleanup_outcome"], "SUCCEEDED")
-            report = json.loads((restarted.output_dir / "run.json").read_text(encoding="utf-8"))
-            self.assertIn("CreateBucket", {record["operation"] for record in report["evidence"]})
+    def test_reused_run_id_in_another_output_directory_gets_different_names(self):
+        adapter = fake(fail_before={"DeleteBucket"})
+        for directory in ("one", "two"):
+            new_engine(self.dir / directory, adapter).run()
+        self.assertEqual(len(adapter.buckets), 2)
 
-    def test_interrupted_cleanup_is_reconciled_without_repeating_delete(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(
-                cluster_identity="fake-deployment-a",
-                faults=FakeFaults(interrupt_after={"DeleteBucket"}),
-            )
-            engine = new_engine(directory, adapter=adapter)
-            with self.assertRaises(SimulatedInterruption):
-                engine.run()
-            bucket_record = next(record for record in engine.registry.ordered_records() if record["resource_type"] == "bucket")
-            self.assertEqual(bucket_record["state"], "DELETE_INTENT")
-            self.assertFalse(adapter.resource_exists("bucket", bucket_record["name"]))
+    def test_uncertain_create_of_a_foreign_bucket_is_not_deleted(self):
+        adapter = fake(interrupt_after={"CreateBucket"})
+        engine = new_engine(self.dir, adapter)
+        with self.assertRaises(SimulatedInterruption):
+            engine.run()
+        name = next(iter(adapter.buckets))
+        for owner, outcome in ((None, "FAILED"), ("someone-else", "NOT_REQUIRED")):
+            with self.subTest(owner=owner):
+                adapter.buckets[name] = owner
+                self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup()[0], outcome)
+                self.assertIn(name, adapter.buckets)
 
-            restarted = new_engine(directory, adapter=adapter)
-            cleanup_outcome, errors = restarted.reconcile_and_cleanup()
-            self.assertEqual((cleanup_outcome, errors), ("SUCCEEDED", []))
-            self.assertEqual(restarted.registry.assert_owned(
-                cluster_alias="fake-cluster-a",
-                cluster_identity="fake-deployment-a",
-                resource_type="bucket",
-                name=bucket_record["name"],
-            )["state"], "DELETE_CONFIRMED")
-            recovered = json.loads((restarted.output_dir / "run.json").read_text(encoding="utf-8"))["run"]
-            self.assertEqual(recovered["observed_test_outcome"], "PASS")
-            self.assertEqual(recovered["cleanup_outcome"], "SUCCEEDED")
+    def test_lost_create_response_is_cleaned_by_marker(self):
+        for operation in ("CreateBucket", "PutObject"):
+            with self.subTest(operation=operation):
+                adapter = fake(lose_response_after={operation})
+                result = new_engine(self.dir, adapter, run_id=operation).run()
+                self.assertEqual(
+                    (result["observed_test_outcome"], result["cleanup_outcome"]), ("INCONCLUSIVE", "SUCCEEDED")
+                )
+                self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
 
-    def test_recovery_refuses_changed_cluster_identity(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(
-                cluster_identity="fake-deployment-a",
-                faults=FakeFaults(interrupt_after={"CreateBucket"}),
-            )
-            original = new_engine(directory, adapter=adapter)
-            with self.assertRaises(SimulatedInterruption):
-                original.run()
-            bucket = original.registry.ordered_records()[0]["name"]
-            changed_target = FakeS3Adapter(cluster_identity="other-deployment")
-            restarted = new_engine(directory, adapter=changed_target)
+    def test_late_landing_create_is_unknown_until_settled_then_cleaned(self):
+        adapter = fake(product_error={"CreateBucket"})
+        engine = new_engine(self.dir, adapter)
+        self.assertEqual(engine.run()["cleanup_outcome"], "UNKNOWN")
+        record = engine.registry.ordered_records()[0]
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup()[0], "UNKNOWN")
+        adapter.buckets[record["name"]] = engine.registry.marker  # the create lands late
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup()[0], "SUCCEEDED")
+        self.assertEqual(adapter.buckets, {})
+
+    def test_never_applied_create_settles_as_not_required(self):
+        adapter = fake(product_error={"CreateBucket"})
+        new_engine(self.dir, adapter).run()
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(settle_seconds=0)[0], "NOT_REQUIRED")
+
+    def test_unregistered_resource_is_refused(self):
+        adapter = fake()
+        adapter.buckets["customer-bucket"] = None
+        engine = new_engine(self.dir, adapter)
+        engine.registry.initialize("a" * 32)
+        with self.assertRaises(OwnershipViolation):
+            engine._cleanup_resource({"resource_type": "bucket", "name": "customer-bucket"}, 0)
+        self.assertIn("customer-bucket", adapter.buckets)
+
+    def test_registry_rejects_invalid_content(self):
+        marker = "a" * 32
+        path = self.dir / "registry.json"
+        registry = ResourceRegistry(path, "abc")
+        registry.initialize(marker)
+        registry.register_intent(
+            cluster_alias="c", cluster_identity="i", scenario_id="s", resource_type="bucket",
+            name=f"{registry.prefix}crud", created_at_utc="t",
+        )
+        good = read_json(path)
+        ResourceRegistry(path, "abc").load(marker)
+
+        def rename(document, name):
+            document["resources"][0].update(name=name, resource_id=f"c:bucket:{name}")
+
+        mutations = {
+            "out of scope": lambda d: rename(d, "customer-bucket"),
+            "similar run ID": lambda d: rename(d, f"{resource_prefix('abc-def', 'c' * 32)}crud"),
+            "object path as bucket": lambda d: rename(d, f"{registry.prefix}crud/key"),
+            "duplicate": lambda d: d["resources"].append(d["resources"][0]),
+            "bad state": lambda d: d["resources"][0].update(state="WHATEVER"),
+            "bad type": lambda d: d["resources"][0].update(name=["x"]),
+            "wrong action": lambda d: d["resources"][0].update(cleanup_action="s3:DeleteObject"),
+            "wrong marker": lambda d: d.update(ownership_marker="b" * 32),
+        }
+        for label, mutate in mutations.items():
+            with self.subTest(label):
+                document = copy.deepcopy(good)
+                document.pop("content_sha256")
+                mutate(document)
+                # A recomputed digest proves the specific check, not just the integrity check.
+                path.write_text(json.dumps({**document, "content_sha256": _digest(document)}), encoding="utf-8")
+                with self.assertRaises(OwnershipViolation):
+                    ResourceRegistry(path, "abc").load(marker)
+
+    def test_bucket_names_are_s3_legal_for_any_run_id(self):
+        for run_id in ("A" * 64, "Run_ID_9", "x_-_"):
+            with self.subTest(run_id=run_id):
+                self.assertRegex(f"{resource_prefix(run_id, 'a' * 32)}crud", r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+
+class RecoveryTests(TemporaryDirectoryTestCase):
+    def interrupted(self, operation, run_id=RUN_ID):
+        adapter = fake(interrupt_after={operation})
+        engine = new_engine(self.dir, adapter, run_id=run_id)
+        with self.assertRaises(SimulatedInterruption):
+            engine.run()
+        return adapter, engine
+
+    def test_interrupted_run_keeps_assertions_and_evidence(self):
+        adapter, _ = self.interrupted("HeadObject")
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
+        report = read_json(self.dir / RUN_ID / "run.json")
+        self.assertEqual(report["run"]["observed_test_outcome"], "INCONCLUSIVE")
+        self.assertEqual([a["name"] for a in report["run"]["assertions"]], ["get_object_payload_matches"])
+        self.assertIn("CreateBucket", {e["operation"] for e in report["evidence"]})
+        self.assertEqual(adapter.buckets, {})
+
+    def test_interrupted_cleanup_keeps_the_pass_and_does_not_repeat_the_delete(self):
+        adapter, _ = self.interrupted("DeleteBucket")
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
+        self.assertEqual(adapter.operations.count("DeleteBucket"), 1)
+        self.assertEqual(read_json(self.dir / RUN_ID / "run.json")["run"]["observed_test_outcome"], "PASS")
+
+    def test_untrusted_registry_yields_unknown_and_touches_nothing(self):
+        def emptied(path):
+            document = read_json(path)
+            document["resources"] = []
+            path.write_text(json.dumps(document), encoding="utf-8")
+
+        for label, damage in (
+            ("missing", lambda path: path.unlink()),
+            ("emptied", emptied),
+            ("truncated", lambda path: path.write_text("{", encoding="utf-8")),
+        ):
+            with self.subTest(label):
+                adapter, engine = self.interrupted("PutObject", run_id=label)
+                damage(engine.registry.path)
+                before = list(adapter.operations)
+                outcome = new_engine(self.dir, adapter, run_id=label).reconcile_and_cleanup()
+                self.assertEqual(outcome, ("UNKNOWN", ["ResourceRegistryUntrusted"]))
+                self.assertEqual(adapter.operations, before)
+
+    def test_resource_that_vanished_is_not_reported_as_cleaned(self):
+        adapter, _ = self.interrupted("GetObject")
+        adapter.buckets.clear()
+        adapter.objects.clear()
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup()[0], "UNKNOWN")
+
+    def test_changed_identity_or_profile_is_refused(self):
+        adapter, engine = self.interrupted("PutObject")
+        other = FakeS3Adapter(cluster_identity="other-deployment")
+        for restarted in (new_engine(self.dir, other), new_engine(self.dir, adapter, profile_sha256="0" * 64)):
             with self.assertRaises(RunConflict):
                 restarted.reconcile_and_cleanup()
-            self.assertIn(bucket, adapter.buckets)
+        self.assertEqual(other.operations, [])
+        self.assertEqual(len(adapter.buckets), 1)
 
-    def test_cleanup_refuses_unregistered_resource(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(cluster_identity="fake-deployment-a")
-            adapter.create_bucket("unregistered-bucket")
-            engine = new_engine(directory, adapter=adapter)
-            unregistered = {
-                "resource_id": "fake-cluster-a:bucket:unregistered-bucket",
-                "resource_type": "bucket",
-                "name": "unregistered-bucket",
-            }
-            with self.assertRaises(OwnershipViolation):
-                engine.cleanup_resource(unregistered)
-            self.assertIn("unregistered-bucket", adapter.buckets)
+    def test_engine_built_early_cannot_erase_later_records(self):
+        adapter = fake(interrupt_after={"PutObject"})
+        early = new_engine(self.dir, adapter)
+        with self.assertRaises(SimulatedInterruption):
+            new_engine(self.dir, adapter).run()
+        self.assertEqual(early.reconcile_and_cleanup(), ("SUCCEEDED", []))
+        self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
 
-    def test_registry_with_out_of_scope_resource_fails_closed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            run_id = "run123456789abcde"
-            output_dir = Path(directory) / run_id
-            output_dir.mkdir()
-            record = {
-                "resource_id": "fake-cluster-a:bucket:customer-bucket",
-                "run_id": run_id,
-                "cluster_alias": "fake-cluster-a",
-                "cluster_identity": "fake-deployment-a",
-                "scenario_id": "S3-OBJ-CRUD-FAKE-001",
-                "resource_type": "bucket",
-                "name": "customer-bucket",
-                "cleanup_action": "s3:DeleteBucket",
-                "state": "CREATE_CONFIRMED",
-            }
-            (output_dir / "registry.json").write_text(
-                json.dumps({"schema_version": 1, "run_id": run_id, "resources": [record]}),
-                encoding="utf-8",
-            )
-            with self.assertRaises(OwnershipViolation):
-                new_engine(directory, run_id=run_id)
+    def test_constructor_writes_nothing(self):
+        new_engine(self.dir)
+        self.assertEqual(list(self.dir.iterdir()), [])
+        new_engine(self.dir).run()
+        path = self.dir / RUN_ID / "evidence.json"
+        before = path.stat().st_ino
+        new_engine(self.dir)
+        self.assertEqual(path.stat().st_ino, before)
 
-    def test_secret_headers_known_values_and_signed_url_values_are_redacted(self):
-        evidence = EvidenceRecorder(known_secrets=("literal-secret-value",))
-        evidence.add(
-            {
-                "headers": {
-                    "Authorization": "Bearer literal-secret-value",
-                    "X-Amz-Security-Token": "session-secret-value",
-                    "X-Amz-Credential": "key-id-and-scope",
-                    "x-request-id": "request-safe-123",
-                },
-                "url": "https://user:pass@storage.example/object?X-Amz-Signature=signed-value&part=1#fragment-secret",
-            }
+    def test_run_id_cannot_be_concurrent_or_replayed(self):
+        first = new_engine(self.dir)
+        with first._exclusive_run_lock(create=True):
+            for action in (new_engine(self.dir).run, new_engine(self.dir).reconcile_and_cleanup):
+                with self.assertRaises(RunConflict):
+                    action()
+        first.run()
+        with self.assertRaises(RunConflict):
+            new_engine(self.dir).run()
+
+    def test_settled_run_is_not_rewritten(self):
+        adapter = fake()
+        new_engine(self.dir, adapter).run()
+        path = self.dir / RUN_ID / "run.json"
+        before = path.read_bytes()
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_failed_cleanup_can_be_retried_and_history_is_kept(self):
+        adapter = fake(fail_before={"DeleteBucket"})
+        ended = new_engine(self.dir, adapter).run()["ended_at_utc"]
+        adapter.faults.fail_before.clear()
+        self.assertEqual(new_engine(self.dir, adapter).reconcile_and_cleanup(), ("SUCCEEDED", []))
+        run = read_json(self.dir / RUN_ID / "run.json")["run"]
+        self.assertEqual(run["ended_at_utc"], ended)
+        self.assertEqual(len(run["reconciliations"]), 1)
+
+
+class ProcessKillTests(unittest.TestCase):
+    def test_recovery_after_sigkill_before_every_file_write(self):
+        self.kill_at_every_write("before")
+
+    def test_recovery_after_sigkill_after_every_file_write(self):
+        self.kill_at_every_write("after")
+
+    @staticmethod
+    def execute(directory, number, moment):
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "tests.crash_runner", directory, str(number), moment],
+            cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
         )
-        encoded = json.dumps(evidence.records)
-        for secret in (
-            "literal-secret-value",
-            "session-secret-value",
-            "key-id-and-scope",
-            "signed-value",
-            "user:pass",
-            "fragment-secret",
+
+    def kill_at_every_write(self, moment):
+        with tempfile.TemporaryDirectory() as directory:
+            complete = self.execute(directory, 0, moment)
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        writes = int(complete.stdout)
+        self.assertGreater(writes, 25)
+        with ThreadPoolExecutor(max_workers=4) as pool:  # each case has its own directory
+            results = list(pool.map(lambda number: self.kill_and_recover(number, moment), range(1, writes + 1)))
+        self.assertEqual([failure for failure in results if failure], [])
+
+    def kill_and_recover(self, number, moment):
+        with tempfile.TemporaryDirectory() as directory:
+            process = self.execute(directory, number, moment)
+            try:
+                self.assertEqual(process.returncode, -signal.SIGKILL, process.stderr)
+                self.recover(Path(directory))
+            except Exception as exc:
+                return f"write {number}: {exc!r}"
+        return None
+
+    def recover(self, output):
+        adapter = PersistentFakeS3Adapter(
+            output / crash_runner.CLUSTER_FILE, cluster_identity="fake-deployment-a", must_exist=True
+        )
+        engine = new_engine(output, adapter, run_id=crash_runner.RUN_ID)
+        if not engine.state_path.exists():
+            self.assertEqual(adapter.buckets, {})  # nothing may be created before state exists
+            return
+        first, _ = engine.reconcile_and_cleanup()
+        if first == "UNKNOWN":
+            first, _ = new_engine(output, adapter, run_id=crash_runner.RUN_ID).reconcile_and_cleanup(0)
+        self.assertIn(first, {"SUCCEEDED", "NOT_REQUIRED"})
+        adapter = PersistentFakeS3Adapter(output / crash_runner.CLUSTER_FILE, cluster_identity="x")
+        self.assertEqual((adapter.buckets, adapter.objects), ({}, {}))
+
+
+class RedactionTests(TemporaryDirectoryTestCase):
+    SECRET = "pl4nted/Secret+Value=="
+
+    def test_secret_shapes_are_redacted(self):
+        secret = self.SECRET
+        for value in (
+            {"secret": secret},
+            {"client_secret": secret},
+            {"x-amz-server-side-encryption-customer-key": secret},
+            {"headers": {"Authorization": secret, "X-Unlisted": secret}},
+            {"headers": [["Authorization", secret]]},
+            {"headers": f"Authorization: {secret}"},
+            {"items": [("Cookie", secret)]},
+            {"name": "X-Amz-Security-Token", "value": secret},
+            {"message": f"Authorization: AWS4-HMAC-SHA256 Credential=a/b, Signature={secret}"},
+            {"message": f"sent Bearer {secret}"},
+            {"message": f"aws_secret_access_key = {secret}"},
+            {"path": f"/bucket/key?X-Amz-Signature={secret}&part=1"},
+            {"url": f"https://user:{secret}@host/x"},
+            {"url": f"https://host/x?X-Amz-Signature={secret}#{secret}"},
         ):
-            self.assertNotIn(secret, encoded)
-        self.assertIn("request-safe-123", encoded)
-        self.assertIn("[REDACTED]", encoded)
+            with self.subTest(value=value):
+                clean = json.dumps(sanitize(value))
+                self.assertNotIn("pl4nted", clean)
+                self.assertEqual(json.dumps(sanitize(json.loads(clean))), clean)
 
-    def test_secret_bearing_evidence_is_sanitized_before_report_persistence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            engine = new_engine(directory)
-            engine.evidence.add(
-                {
-                    "operation": "synthetic-evidence-test",
-                    "headers": {"Authorization": "Bearer must-not-appear"},
-                    "url": "https://alice:password@fake.example/object?X-Amz-Signature=must-not-appear",
-                }
-            )
-            engine.run()
-            report_text = (engine.output_dir / "run.json").read_text(encoding="utf-8")
-            self.assertNotIn("must-not-appear", report_text)
-            self.assertNotIn("alice:password", report_text)
+    def test_known_secret_is_removed_in_encoded_forms_and_keys(self):
+        value = {
+            f"k{self.SECRET}": 1,
+            "plain": f"x {self.SECRET} y",
+            "percent": "pl4nted%2FSecret%2BValue%3D%3D",
+            "base64": "cGw0bnRlZC9TZWNyZXQrVmFsdWU9PQ==",
+        }
+        clean = json.dumps(sanitize(value, (self.SECRET,)))
+        for leaked in ("pl4nted", "cGw0bnRlZC9"):
+            self.assertNotIn(leaked, clean)
 
-    def test_pass_and_cleanup_failure_are_reported_independently(self):
-        with tempfile.TemporaryDirectory() as directory:
-            adapter = FakeS3Adapter(
-                cluster_identity="fake-deployment-a",
-                faults=FakeFaults(fail_before={"DeleteBucket"}),
-            )
-            engine = new_engine(directory, adapter=adapter)
-            result = engine.run()
-            self.assertEqual(result["observed_test_outcome"], "PASS")
-            self.assertEqual(result["cleanup_outcome"], "FAILED")
-            report = json.loads((engine.output_dir / "run.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["run"]["observed_test_outcome"], "PASS")
-            self.assertEqual(report["run"]["cleanup_outcome"], "FAILED")
-            self.assertEqual(len(adapter.buckets), 1)
+    def test_useful_values_survive(self):
+        value = {"headers": {"x-amz-request-id": "abc-123", "ETag": "e1"}, "url": "https://host/a?part=1"}
+        self.assertEqual(sanitize(value), value)
+        self.assertEqual(sanitize({"b": b"abc"})["b"]["byte_count"], 3)
+
+    def test_planted_secrets_reach_no_output_file(self):
+        engine = new_engine(self.dir, fake(crash_with={"GetObject": ValueError(self.SECRET)}),
+                            known_secrets=(self.SECRET,))
+        engine.evidence.add({"operation": "planted", "note": self.SECRET, "headers": {"Authorization": self.SECRET}})
+        engine.evidence.path.rename(self.dir / "aside.json")  # run() refuses pre-existing run files
+        engine.run()
+        files = [path for path in self.dir.rglob("*") if path.is_file()]
+        self.assertGreaterEqual(len(files), 6)
+        for path in files:
+            self.assertNotIn("pl4nted", path.read_text(encoding="utf-8"), path.name)
+
+    def test_run_results_are_sanitized_not_only_evidence(self):
+        write_reports(self.dir, {"note": self.SECRET, "token": "t0ken"}, [], [], (self.SECRET,))
+        for name in ("run.json", "report.html"):
+            text = (self.dir / name).read_text(encoding="utf-8")
+            self.assertNotIn("pl4nted", text)
+            self.assertNotIn("t0ken", text)
+
+    def test_registry_refuses_known_secrets(self):
+        registry = ResourceRegistry(self.dir / "r.json", self.SECRET, known_secrets=(self.SECRET,))
+        with self.assertRaises(OwnershipViolation):
+            registry.initialize("a" * 32)
+
+    def test_failed_evidence_write_does_not_change_memory(self):
+        recorder = EvidenceRecorder(path=self.dir / "e.json")
+        with patch("aistor_validation.evidence.atomic_write_json", side_effect=OSError):
+            with self.assertRaises(OSError):
+                recorder.add({"a": 1})
+        self.assertEqual(recorder.records, [])
+
+
+class ReportTests(TemporaryDirectoryTestCase):
+    def test_html_matches_json_and_warns_about_simulation(self):
+        engine = new_engine(self.dir, fake(fail_before={"DeleteBucket"}))
+        engine.run()
+        report = read_json(engine.output_dir / "run.json")
+        page = (engine.output_dir / "report.html").read_text(encoding="utf-8")
+        self.assertEqual(page, render_html(report))
+        for text in (report["notice"], "documented_support_status", "RequestNotSent", "CLEANUP_FAILED",
+                     "Clean pass: <strong>NO</strong>", "delete_object_removed_payload"):
+            self.assertIn(text, page)
+
+    def test_every_run_file_is_tagged_as_fake(self):
+        engine = new_engine(self.dir)
+        engine.run()
+        for name in ("run-state.json", "registry.json", "evidence.json"):
+            self.assertEqual(read_json(engine.output_dir / name)["execution_target"], "FAKE_ADAPTER", name)
+        self.assertIn("SIMULATION ONLY", read_json(engine.output_dir / "run.json")["notice"])
+
+    def test_html_is_escaped_everywhere(self):
+        attack = "<script>alert('x')</script>"
+        page = render_html({
+            "notice": attack, "clean_pass": False,
+            "run": {attack: attack, "cleanup_errors": [attack],
+                    "assertions": [{"name": attack, "passed": False, "expected": attack, "observed": attack}]},
+            "resource_registry": [{"resource_type": attack, "name": attack, "state": attack}],
+        })
+        self.assertNotIn("<script", page)
+
+    def test_non_fake_adapter_is_refused(self):
+        adapter = fake()
+        adapter.execution_target = "AISTOR"
+        with self.assertRaises(ValueError):
+            new_engine(self.dir, adapter)
+
+
+class CommandLineTests(TemporaryDirectoryTestCase):
+    def run_cli(self, command, *extra):
+        stdout = io.StringIO()
+        arguments = [command, "--profile", str(PROFILE_PATH), *extra]
+        if command != "profile-digest":
+            arguments += ["--output-dir", str(self.dir)]
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            code = cli.main(arguments)
+        return code, json.loads(stdout.getvalue())
+
+    def test_run_then_replay_and_bad_input(self):
+        self.assertEqual(self.run_cli("run", "--run-id", "a")[0], 0)
+        self.assertEqual(self.run_cli("run", "--run-id", "a")[0], 2)
+        self.assertEqual(self.run_cli("run", "--run-id", "../x")[0], 2)
+        self.assertEqual(self.run_cli("run", "--run-id", "")[0], 2)
+
+    def test_identity_mismatch_is_reachable(self):
+        code, output = self.run_cli("run", "--simulated-identity", "someone-else")
+        self.assertEqual((code, output["reason"]), (1, "cluster_identity_mismatch"))
+
+    def test_reconcile(self):
+        self.assertEqual(self.run_cli("reconcile", "--run-id", "nope")[0], 2)
+        adapter = PersistentFakeS3Adapter(
+            self.dir / "fake-cluster.fake-cluster-a.json", cluster_identity="fake-deployment-a",
+            faults=FakeFaults(interrupt_after={"PutObject"}),
+        )
+        with self.assertRaises(SimulatedInterruption):
+            new_engine(self.dir, adapter, run_id="r").run()
+        code, output = self.run_cli("reconcile", "--run-id", "r")
+        self.assertEqual((code, output["cleanup_outcome"], output["observed_test_outcome"]),
+                         (0, "SUCCEEDED", "INCONCLUSIVE"))
+        self.assertEqual(self.run_cli("reconcile", "--run-id", "nope")[0], 2)
+        self.assertFalse((self.dir / "nope").exists())
+
+    def test_framework_error_hides_raw_message(self):
+        with patch.object(cli.RunEngine, "run", side_effect=OSError("raw-detail")):
+            code, output = self.run_cli("run")
+        self.assertEqual(code, 3)
+        self.assertNotIn("raw-detail", json.dumps(output))
+
+    def test_profile_digest_matches_attestation_contract(self):
+        self.assertEqual(self.run_cli("profile-digest"), (0, {"profile_content_sha256": profile_content_sha256(PROFILE)}))
+
+    def test_invalid_run_id_type(self):
+        with self.assertRaises(InvalidRunId):
+            new_engine(self.dir, run_id="-leading")
 
 
 if __name__ == "__main__":
