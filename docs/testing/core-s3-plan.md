@@ -35,13 +35,14 @@ IDs are from the [scenario catalogue](scenario-catalogue.md).
 
 ## The report
 
-Each run writes `report.html`. It shows the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, and the permissions the test needs.
+Each run writes `report.html`. It shows what the test is about, the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, and the permissions the test needs.
 
 | Still missing | Added with |
 |---|---|
 | Several scenarios on one page, with a summary | Step 3 above |
 | Same as or different from AWS, with the source | Step 4 above |
-| The policy each user had, and which requests it allowed or refused | The tenancy stage, where the tests set the policies themselves |
+| The policy attached to the bucket, if any, and the policy of the test user, read from the cluster | Before batch A. Reading a bucket policy needs `s3:GetBucketPolicy`. How a limited user can read its own policy on AIStor is still to be checked |
+| Policies that the tests set, for each user and bucket, and which requests they allowed or refused | The tenancy stage |
 | Comparison with the previous AIStor release | The first rerun on a new release |
 
 ## Done when

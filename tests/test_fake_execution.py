@@ -29,7 +29,7 @@ from aistor_validation.fake_s3 import (
 )
 from aistor_validation.package import file_sha256, verify_package
 from aistor_validation.registry import OwnershipViolation, ResourceRegistry, resource_prefix
-from aistor_validation.reporting import render_html, write_reports
+from aistor_validation.reporting import ABOUT, SCENARIO_FACTS, render_html, write_reports
 from tests import crash_runner
 from tests.schema_check import errors
 
@@ -721,7 +721,7 @@ class ReportTests(TemporaryDirectoryTestCase):
         engine = new_engine(self.dir, fake(fail_before={"DeleteBucket"}))
         engine.run()
         page = (engine.output_dir / "report.html").read_text(encoding="utf-8")
-        steps = page[page.index("What was done, in order"):page.index("Access used")]
+        steps = page[page.index("What was done, in order"):page.index("Access and policies")]
         positions = [steps.index(text) for text in (
             "<td>CreateBucket</td>", "aws s3api create-bucket", "<td>PutObject</td>", "<td>GetObject</td>",
             "Check: The content read back", "<td>DeleteObject</td>", "Check: The object is gone", "<td>DeleteBucket</td>",
@@ -729,6 +729,10 @@ class ReportTests(TemporaryDirectoryTestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn('<tr class="error">', steps)  # the failed bucket delete
         self.assertIn("<code>s3:PutObject</code>", page)
+
+    def test_every_scenario_says_what_it_is_about(self):
+        self.assertEqual(set(ABOUT), set(SCENARIO_FACTS))
+        self.assertIn(ABOUT["S3-OBJ-CRUD-FAKE-001"][0], (self.finished_run() / "report.html").read_text(encoding="utf-8"))
 
     def test_html_shows_a_request_without_a_result_and_a_failed_check(self):
         report = read_json(self.finished_run() / "run.json")

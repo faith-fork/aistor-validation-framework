@@ -62,6 +62,28 @@ COMMANDS = {
     "InspectObject": (_HEAD_OBJECT,),
     "DeleteObject": ("aws s3api delete-object --bucket {bucket} --key {key}",),
 }
+_OBJECT_ABOUT = (
+    "Can an application store a small file, read it back unchanged, see its details, and delete it? The test creates its "
+    "own bucket, stores one text file of about 30 bytes, reads it back and compares it, checks its size and metadata, "
+    "deletes it, and then deletes the bucket.",
+    "It does not cover large files, versioning, policies, encryption or replication.",
+)
+_PROBE_LIMIT = "It does not cover objects. A failure means that the framework's own safety rule does not work here, not that AIStor is faulty."
+ABOUT = {
+    "S3-OBJ-CRUD-FAKE-001": _OBJECT_ABOUT,
+    "S3-OBJ-CRUD-001": _OBJECT_ABOUT,
+    "S3-BKT-PROBE-002": (
+        "Can the framework prove which buckets it created, so that it never deletes someone else's? The test creates one "
+        "empty bucket, tags it, reads the tag back, tries to create the same bucket again, which must be refused, and "
+        "then deletes it.",
+        _PROBE_LIMIT,
+    ),
+    "S3-BKT-PROBE-001": (
+        "Does the cluster store a tag that is sent together with the request to create a bucket? This test was replaced "
+        "by S3-BKT-PROBE-002.",
+        _PROBE_LIMIT,
+    ),
+}
 CHECKS = {
     "get_object_payload_matches": "The content read back is the content that was stored (SHA-256)",
     "head_content_length_matches": "The reported size is right",
@@ -301,6 +323,9 @@ def render_html(report: dict[str, Any]) -> str:
             f"<p>Test: {_outcome(scenario.get('observed_test_outcome'))} ({html.escape(_plain(str(scenario.get('reason'))))}). "
             f"Cleanup: {_outcome(scenario.get('cleanup_outcome'))}.</p>"
         )
+        about = ABOUT.get(scenario["scenario_id"], ())
+        if about:
+            parts.append("<h3>What this test is about</h3>" + "".join(f"<p>{html.escape(text)}</p>" for text in about))
         parts.append("<h3>What was checked</h3>")
         parts.append(
             _table(
@@ -320,9 +345,11 @@ def render_html(report: dict[str, Any]) -> str:
         "checks decide. The run's check of the cluster's identity is not listed.</p>"
     )
     parts.append(_steps(report.get("evidence", [])))
-    parts.append("<h2>Access used</h2>")
+    parts.append("<h2>Access and policies</h2>")
     parts.append(
-        "<p>These are the permissions the test needs. The policy that was in force on the cluster is not read or recorded.</p>"
+        "<ul><li><strong>Bucket policy:</strong> this framework version never sets one, and does not read whether one is "
+        "attached.</li><li><strong>User policy:</strong> not read from the cluster, so it is not shown here.</li></ul>"
+        "<p>The test user needs these permissions:</p>"
     )
     for scenario in report["scenarios"]:
         items = "".join(f"<li><code>{html.escape(str(p))}</code></li>" for p in scenario.get("required_permissions", []))
