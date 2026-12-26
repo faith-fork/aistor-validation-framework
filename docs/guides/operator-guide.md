@@ -153,7 +153,7 @@ Put `tools/no_internet.py --profile <profile> --` in front of a command to let i
   --real-cluster <alias> --output-dir .local/runs --summary-id <name>
 ```
 
-The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers this one command, not other programs on the host.
+The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers the traffic of this one command, not other programs on the host. A local service that the command asks through a socket file, such as a name cache, could still send a request of its own.
 
 ### Run every test, with one summary page
 
@@ -166,6 +166,7 @@ This runs a new ownership probe first and then every allowed test, one after the
 
 - **It goes on** after a failed test, if that test cleaned up after itself.
 - **It stops** if something is left behind, a run is cancelled or aborted, or the probe does not pass. The tests that did not run are listed with the reason. Reconcile the named run, then start again with a new name. `reconcile` does not change the summary.
+- **Ctrl+C** or a stop signal ends the whole sequence, also during cleanup or between two tests: the current test cleans up, and nothing new starts. The exit code is 130. A second signal stops at once; then reconcile the run named in the summary.
 - **It skips** the other multipart tests if cancelling an upload (`S3-MPU-002`) did not pass, because their cleanup depends on it.
 - Exit code 0 means that every test ran, passed and cleaned up. The other codes are the same as for a single run.
 - The owner must authorize it like any other run. Every test in the list then runs.

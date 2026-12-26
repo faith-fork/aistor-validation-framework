@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from .atomicio import atomic_write_json, atomic_write_text, fsync_directory
-from .engine import InvalidRunId, RunConflict, validate_run_id
+from . import suite
+from .engine import CATALOGUE_REVISION, InvalidRunId, RunConflict, validate_run_id
 from .evidence import sanitize
 from .package import MANIFEST, PackageError, is_sha256, verify_package
 from .reporting import PARITY, STYLE, check_text, outcome_html
 from .scenarios import DATA_CHECKS
-from .suite import SUMMARY_VERSION, common_facts, now, run_entry
+from .suite import SUMMARY_VERSION, add_facts, common_facts, completeness, now, run_entry
 
 
 COMPARISON_VERSION = 1
@@ -28,7 +29,7 @@ CONTEXT = ("execution_target", "framework_version", "catalogue_revision", "envir
 
 # What happened to one test, worst first: its meaning, and whether it blocks or needs review.
 CHANGES = {
-    "DATA_FAILURE": ("wrong data was returned", "BLOCKED"),
+    "DATA_FAILURE": ("stored data came back wrong or not at all", "BLOCKED"),
     "REGRESSION": ("passed before, fails now", "BLOCKED"),
     "NO_LONGER_VERIFIED": ("passed before, no clear result now", "REVIEW"),
     "STILL_NOT_PASSING": ("did not pass before or now", "REVIEW"),
@@ -53,21 +54,48 @@ def load_summary(directory: Path) -> dict[str, Any]:
         validate_run_id(summary["summary_id"])
         if not summary["runs"]:
             raise PackageError("the summary holds no run")
+        facts: dict[str, Any] = {}
+        reports = []
         for claimed in summary["runs"]:
             if not is_sha256(claimed["manifest_sha256"]):
                 raise PackageError("the summary holds an invalid digest")
             package = directory.parent / validate_run_id(claimed["run_id"])
             report = _verified_report(package, claimed["manifest_sha256"])
             recorded = {**run_entry(report, claimed["manifest_sha256"]), "checks_planned": claimed["checks_planned"]}
-            if recorded != claimed or common_facts(report) != {key: summary[key] for key in CONTEXT}:
+            if recorded != claimed:
                 raise PackageError("the summary does not match the evidence of its runs")
-        names = [item["scenario_id"] for item in summary["runs"] + summary["not_run"]]
-        if len(set(names)) != len(names):
-            raise PackageError("the summary lists a test twice")
-        _time(summary["started_at_utc"]), _time(summary["updated_at_utc"])
+            add_facts(facts, report)
+            reports.append(report)
+        for report in reports:
+            found = common_facts(report)
+            if report["run"]["run_status"] != "COMPLETED":  # it may have stopped before, or because of, these facts
+                found["cluster"] = facts["cluster"]
+            if found != {key: summary[key] for key in CONTEXT}:
+                raise PackageError("the summary does not match the evidence of its runs")
+        _check_the_rest(summary)
+        # From the evidence, not from the summary: these decide whether two runs can be compared.
+        summary["started_at_utc"] = _seconds(min(_time(report["run"]["started_at_utc"]) for report in reports))
+        summary["updated_at_utc"] = _seconds(max(_time(report["run"]["ended_at_utc"]) for report in reports))
         return summary
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, InvalidRunId) as exc:
         raise PackageError("a summary, or the evidence of one of its runs, is missing or cannot be read") from exc
+
+
+def _check_the_rest(summary: dict[str, Any]) -> None:
+    """What no single run can prove: that every test is listed, once, and what the summary says about all of them."""
+    for item in summary["not_run"]:
+        if set(item) != {"scenario_id", "title", "reason"} or not all(isinstance(text, str) and text for text in item.values()):
+            raise PackageError("the summary's list of tests that did not run is damaged")
+    names = [item["scenario_id"] for item in summary["runs"] + summary["not_run"]]
+    if len(set(names)) != len(names):
+        raise PackageError("the summary lists a test twice")
+    if summary["catalogue_revision"] == CATALOGUE_REVISION:  # else see _problems
+        if set(names) != set(suite.scenarios_to_run(summary["execution_target"] == "FAKE_ADAPTER")):
+            raise PackageError("the summary does not list every test")
+    if any(summary[key] is not value for key, value in completeness(summary["runs"], bool(summary["not_run"])).items()):
+        raise PackageError("the summary contradicts itself")
+    if not isinstance(summary["stopped_because"], (str, type(None))):
+        raise PackageError("the summary is damaged")
 
 
 def _verified_report(package: Path, manifest_sha256: str) -> dict[str, Any]:
@@ -85,6 +113,8 @@ def compare(before: dict[str, Any], after: dict[str, Any], at_utc: str) -> dict[
     tests = [_test(name, old.get(name), new.get(name), left_out) for name in names]
     problems = _problems(before, after, at_utc)
     effects = {CHANGES[test["change"]][1] for test in tests}
+    if not (before["complete"] and after["complete"]):
+        effects.add("REVIEW")
     if any(test["change"] == "DATA_FAILURE" for test in tests):
         verdict = "BLOCKED"  # needs no baseline
     elif problems:
@@ -129,16 +159,18 @@ def _problems(before: dict[str, Any], after: dict[str, Any], at_utc: str) -> lis
     found = [
         text for key, text in (
             ("execution_target", "one ran on a cluster and the other on something else"),
-            ("framework_version", "the framework version differs"),
+            ("framework_version", "the framework's own code differs"),
             ("catalogue_revision", "the tests themselves changed between the runs"),
             ("environment_profile_sha256", "the environment profile differs"),
         ) if before[key] != after[key]
     ]
+    if CATALOGUE_REVISION not in (before["catalogue_revision"], after["catalogue_revision"]):
+        found.append("the tests changed since these runs; use the framework version that made them")
     old, new = before["cluster"], after["cluster"]
     if not old["observed_identity"] or old["observed_identity"] != new["observed_identity"]:
         found.append("they are not from the same cluster")
-    if not old["aistor_version"] or not new["aistor_version"]:
-        found.append("an AIStor release is unknown")
+    if {old["aistor_version"], new["aistor_version"]} & {None, "", "MIXED"}:
+        found.append("an AIStor release is unknown, or the servers ran different ones")
     elif old["aistor_version"] == new["aistor_version"]:
         found.append("both ran on the same AIStor release")
     if _time(after["started_at_utc"]) < _time(before["updated_at_utc"]):
@@ -149,7 +181,14 @@ def _problems(before: dict[str, Any], after: dict[str, Any], at_utc: str) -> lis
 
 
 def _time(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:
+        raise ValueError("a time without a time zone")
+    return moment
+
+
+def _seconds(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _side(summary: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +235,7 @@ def render_comparison(document: dict[str, Any]) -> str:
     for name, read in (
         ("AIStor release", lambda s: s["cluster"]["aistor_version"] or "unknown"), ("Cluster", lambda s: s["cluster"]["alias"]),
         ("Run", lambda s: s["summary_id"]), ("Started (UTC)", lambda s: s["started_at_utc"]),
-        ("Every test ran", lambda s: "yes" if s["complete"] else f"no: {s['stopped_because'] or 'some were skipped'}"),
+        ("Every test ran to its end", lambda s: "yes" if s["complete"] else f"no: {s['stopped_because'] or 'some were skipped or stopped'}"),
     ):
         parts.append(f"<tr><th>{name}</th><td>{text(read(old))}</td><td>{text(read(new))}</td></tr>")
     parts.append("</table><h2>Every test</h2><table><tr>" + "".join(f"<th>{name}</th>" for name in (

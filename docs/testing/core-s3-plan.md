@@ -109,7 +109,7 @@ Each run writes `report.html`. It shows what the test is about, the outcome, eac
 | Still missing | Added with |
 |---|---|
 | Policies that the tests set, for each user and bucket, and which requests they allowed or refused | The tenancy stage |
-| Comparison with the previous AIStor release | The first rerun on a new release |
+| A real [comparison with the previous AIStor release](../operations/upgrade-regression.md#compare-the-two-runs); built, but tried only on simulated releases | The first rerun on a new release |
 
 ## Done when
 

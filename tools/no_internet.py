@@ -20,31 +20,40 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+PRIVATE = [ipaddress.ip_network(network) for network in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")]
+
+
+class Refused(Exception):
+    pass
+
+
 def cluster_addresses(profile: dict, hosts: str) -> list[str]:
     """Private addresses of every cluster, without asking a DNS server."""
     found = set()
     for cluster in profile["environment"]["clusters"]:
         name = urlsplit(cluster.get("endpoint", "")).hostname
         if not name:
-            raise ValueError("a cluster in this profile has no endpoint")
+            raise Refused("a cluster in this profile has no endpoint")
         try:
             addresses = {str(ipaddress.ip_address(name))}
         except ValueError:
             lines = [line.split("#")[0].lower().split() for line in hosts.splitlines()]
             addresses = {line[0] for line in lines if name in line[1:]}
         if not addresses:
-            raise ValueError("a cluster's name is not in /etc/hosts")
-        if any(_public(address) for address in addresses):
-            raise ValueError("a cluster has a public address")
+            raise Refused("a cluster's name is not in /etc/hosts")
+        if not all(_private(address) for address in addresses):
+            raise Refused("a cluster's address is not a private one")
         found |= addresses
     if not found:
-        raise ValueError("this profile has no cluster")
+        raise Refused("this profile has no cluster")
     return sorted(found)
 
 
-def _public(address: str) -> bool:
+def _private(address: str) -> bool:
+    """Only the ranges reserved for private networks; anything else might be routed to the internet."""
     ip = ipaddress.ip_address(address)
-    return (getattr(ip, "ipv4_mapped", None) or ip).is_global or ip.is_multicast or ip.is_unspecified
+    return any(ip in network for network in PRIVATE)
 
 
 def blocked(port: int) -> bool:
@@ -63,16 +72,20 @@ def main() -> int:
         if not blocked(int(sys.argv[2])):
             print("refused: the network block does not work here; nothing was started", file=sys.stderr)
             return 2
+        os.close(int(sys.argv[3]))  # the listener was made outside the block
         print("network block checked: only the cluster can be reached", file=sys.stderr)
-        os.execv(sys.executable, [sys.executable, "-m", "aistor_validation", *sys.argv[3:]])
+        os.execv(sys.executable, [sys.executable, "-m", "aistor_validation", *sys.argv[4:]])
     parser = argparse.ArgumentParser(description="Run a framework command that can reach only the profile's clusters")
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("command", nargs="+", help="after --: arguments for aistor_validation")
     args = parser.parse_args()
     try:
         allowed = cluster_addresses(json.loads(args.profile.read_text()), Path("/etc/hosts").read_text())
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"refused: {exc if type(exc) is ValueError else 'the profile cannot be used'}", file=sys.stderr)
+    except Refused as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        print("refused: the profile or /etc/hosts cannot be used", file=sys.stderr)
         return 2
     listener = socket.create_server(("127.0.0.1", 0))
     listener.set_inheritable(True)  # stays open for the check inside the block
@@ -81,7 +94,7 @@ def main() -> int:
     os.execvp("systemd-run", [
         "systemd-run", "--scope", "--quiet", "--collect", "-p", "IPAddressDeny=any",
         *(f"-pIPAddressAllow={address}" for address in allowed),
-        "--", sys.executable, os.path.abspath(__file__), "--inside", str(port), *args.command,
+        "--", sys.executable, os.path.abspath(__file__), "--inside", str(port), str(listener.fileno()), *args.command,
     ])
 
 

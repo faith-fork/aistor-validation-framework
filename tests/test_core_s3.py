@@ -15,7 +15,7 @@ from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.package import PackageError, _load
 from aistor_validation.registry import OwnershipViolation
 from aistor_validation.reporting import _command, _parity, _policies, render_html
-from aistor_validation.scenarios import OBJECT_ID, SCENARIOS
+from aistor_validation.scenarios import DATA_CHECKS, OBJECT_ID, SCENARIOS
 from tests.s3_stub import error, send
 from tests.test_fake_execution import RUN_ID, new_engine
 from tests.test_s3_adapter import drop
@@ -135,6 +135,10 @@ class ScenarioTests(CoreTestCase):
         def names(scenario):
             return {check.name for check in SCENARIOS[scenario].checks}
 
+        def always_wrong(handler):
+            send(handler, 200, b"WRONG", {"ETag": '"x"'})
+            return "handled"
+
         one_page = "<IsTruncated>true</IsTruncated><NextContinuationToken>same</NextContinuationToken>" + "".join(
             f"<Contents><Key>x{number}</Key></Contents>" for number in range(3))
         cases = (
@@ -144,6 +148,8 @@ class ScenarioTests(CoreTestCase):
             ("S3-OBJ-004", {"CopyObject": wrong_copy}, names("S3-OBJ-004")),
             ("S3-OBJ-008", {"GetObject": ignore_conditions},
              {"range_returns_only_those_bytes", "range_is_reported", "if_match_other_is_refused", "if_none_match_same_is_not_modified"}),
+            ("S3-OBJ-008", {"GetObject": always_wrong},
+             names("S3-OBJ-008") - {"if_match_same_returns_object", "if_none_match_other_returns_object"}),
             ("S3-OBJ-008", {"GetObject": refuse_conditions},
              {"if_match_same_returns_object", "if_none_match_same_is_not_modified", "if_none_match_other_returns_object"}),
             ("S3-OBJ-010", {"PutObjectTagging": acknowledge(200)}, {"object_tags_are_stored", "object_tags_are_replaced_as_a_set"}),
@@ -207,7 +213,31 @@ class ScenarioTests(CoreTestCase):
                 return "handled"
 
         _, failed = self.failed_checks("S3-OBJ-008", {"GetObject": wrong})
-        self.assertLessEqual({"if_match_same_returns_object", "if_none_match_other_returns_object"}, failed)
+        self.assertIn("partial_reads_return_the_content", failed)
+        self.assertTrue(failed & DATA_CHECKS)
+
+    def test_difference_that_is_not_wrong_data(self):
+        def ignore_range(handler):
+            del handler.headers["Range"]
+
+        def refuse_match(handler):
+            if handler.headers.get("If-Match"):
+                send(handler, 412, error("PreconditionFailed"))
+                return "handled"
+
+        for answer in (ignore_range, refuse_match):
+            self.in_new_directory()
+            _, failed = self.failed_checks("S3-OBJ-008", {"GetObject": answer})
+            self.assertTrue(failed)
+            self.assertFalse(failed & DATA_CHECKS)
+
+    def test_stored_file_that_is_gone_is_lost_data(self):
+        for scenario in ("S3-OBJ-002", "S3-OBJ-004", "S3-OBJ-008", "S3-MPU-001", "S3-MPU-003"):
+            with self.subTest(scenario):
+                self.in_new_directory()
+                self.small_parts()
+                result, failed = self.failed_checks(scenario, {"GetObject": (404, "NoSuchKey", None)})
+                self.assertEqual((failed, result["reason"]), ({"stored_object_is_found"}, "assertion_failed"))
 
     def test_listing_that_is_split_or_miscounted(self):
         original = self.stub.listing
@@ -535,6 +565,34 @@ class UploadTests(CoreTestCase):
                 self.stub.answers = {"CompleteMultipartUpload": answer}
                 _, result = self.core("S3-MPU-005")
                 self.assertEqual((result["reason"], result["assertions"]), (reason, []))
+
+    def test_unanswered_completion_is_not_called_deleted(self):
+        for scenario, answer in (("S3-MPU-001", (500, "InternalError", None)), ("S3-MPU-003", drop)):
+            with self.subTest(scenario):
+                self.in_new_directory()
+                self.stub.requests.clear()
+                self.stub.answers = {"CompleteMultipartUpload": answer,
+                                     "ListMultipartUploads": self.hide_uploads("CompleteMultipartUpload")}
+                _, result = self.core(scenario)
+                self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("UNKNOWN", "DELETE_INTENT"))
+                self.assertEqual(self.engine().reconcile_and_cleanup(0)[0], "UNKNOWN")  # waiting proves nothing
+                self.assertEqual(self.states()["upload"], "MISSING")
+                self.assertNotIn("DeleteBucket", self.stub.operations())
+                self.stub.answers = {}
+                self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+                self.assertEqual((self.stub.uploads, self.stub.buckets), ({}, {}))
+
+    def test_completion_that_worked_without_an_answer_is_cleaned_up(self):
+        def complete_then_drop(handler):
+            bucket, key = handler.path.partition("?")[0].strip("/").split("/", 1)
+            upload = self.stub.uploads.pop(handler.query["uploadId"])
+            self.stub.objects[(bucket, key)] = (b"done", upload["metadata"])
+            return drop(handler)
+
+        self.stub.answers = {"CompleteMultipartUpload": complete_then_drop}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual((result["cleanup_outcome"], self.states()["upload"]), ("SUCCEEDED", "DELETE_CONFIRMED"))
+        self.assertEqual((self.stub.uploads, self.stub.objects, self.stub.buckets), ({}, {}, {}))
 
     def test_only_a_confirmed_upload_can_be_completed(self):
         engine, _ = self.core("S3-MPU-001")

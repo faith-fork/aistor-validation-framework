@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from aistor_validation import cli, compare
+from aistor_validation.engine import CATALOGUE_REVISION, RunEngine
 from aistor_validation.reporting import CHECKS
 from aistor_validation.scenarios import DATA_CHECKS, PROBE_ID
 from tests import test_suite
@@ -35,7 +36,7 @@ def summary(*runs, release="old", start="2026-12-26T10:00:00Z", end="2026-12-26T
     return {
         "schema_version": 1, "summary_id": f"s-{release}", "started_at_utc": start, "updated_at_utc": end, "stopped_because": None,
         "runs": list(runs), "not_run": [{"scenario_id": n, "title": "a test", "reason": "stopped"} for n in not_run],
-        "notice": None, "execution_target": "AISTOR", "framework_version": "1", "catalogue_revision": "1",
+        "notice": None, "execution_target": "AISTOR", "framework_version": "1", "catalogue_revision": CATALOGUE_REVISION,
         "environment_profile_sha256": "b" * 64, "complete": not not_run, "all_passed": True,
         "cluster": {"alias": "lab", "observed_identity": "id", "aistor_version": release}, **changes,
     }
@@ -79,7 +80,12 @@ class VerdictTests(unittest.TestCase):
 
     def test_every_check_of_content_is_a_data_check(self):
         self.assertLessEqual(DATA_CHECKS, set(CHECKS))
-        self.assertEqual({name for name, check in CHECKS.items() if "SHA-256" in check.text} - DATA_CHECKS, set())
+        self.assertEqual({name for name, check in CHECKS.items() if "SHA-256" in check.text} | {
+            "copy_with_new_metadata_keeps_content", "range_returns_no_wrong_bytes", "stored_object_is_found"}, DATA_CHECKS)
+
+    def test_incomplete_runs_need_review(self):
+        for old, new in ((summary(run(), complete=False), after(run())), (summary(run()), after(run(), complete=False))):
+            self.check(old, new, "UNCHANGED", "REVIEW")
 
     def test_tests_that_did_not_run(self):
         self.check(summary(run()), after(run("T-2"), not_run=["T-1"]), "NO_LONGER_VERIFIED", "REVIEW")
@@ -97,8 +103,10 @@ class VerdictTests(unittest.TestCase):
         other = {"alias": "lab", "observed_identity": "other", "aistor_version": "new"}
         for old, new, at, reason in (
             (summary(run()), after(run(), execution_target="LOCAL_STAND_IN"), NOW, "on something else"),
-            (summary(run()), after(run(), framework_version="2"), NOW, "framework version"),
+            (summary(run()), after(run(), framework_version="2"), NOW, "own code differs"),
             (summary(run()), after(run(), catalogue_revision="2"), NOW, "tests themselves"),
+            (summary(run(), catalogue_revision="2"), after(run(), catalogue_revision="2"), NOW, "tests changed since"),
+            (summary(run(), release="MIXED"), after(run()), NOW, "different ones"),
             (summary(run()), after(run(), environment_profile_sha256="c" * 64), NOW, "profile"),
             (summary(run()), after(run(), cluster=other), NOW, "same cluster"),
             (summary(run(), cluster={**other, "observed_identity": None, "aistor_version": "old"}),
@@ -143,15 +151,47 @@ class CompareCommandTests(test_suite.RunAllTests):
             self.stub.answers["DeleteObjectTagging"] = lambda h: test_suite.test_real_target.send(h, 204) or "handled"
             self.assertEqual(self.run_all(summary_id="bad")[0], 1)
         self.stub.requests.clear()
-        code, output = self.compare()
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            code, output = self.compare()
         document = read_json(self.dir / "cmp/old-vs-new/comparison.json")
         self.assertEqual(errors(document, SCHEMA), [])
         self.assertEqual((code, output["verdict"], self.stub.requests), (0, "NO_REGRESSION", []), document["not_comparable_because"])
         self.assertEqual((self.dir / "cmp/old-vs-new").stat().st_mode & 0o777, 0o700)
-        self.assertEqual(self.compare()[0], 2)  # never overwritten
-        code, output = self.compare(newer="bad")
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            self.assertEqual(self.compare()[0], 2)  # never overwritten
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            code, output = self.compare(newer="bad")
         self.assertEqual((code, output["verdict"], output["blocking_tests"]), (1, "BLOCKED", ["S3-OBJ-010"]))
-        self.rejects_what_does_not_match()
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            self.rejects_what_does_not_match()
+
+    def test_wrong_data_is_found_when_a_later_test_was_aborted(self):
+        original = RunEngine.run
+
+        def break_later(engine):
+            if engine.scenario_id == "S3-OBJ-010":
+                self.stub.answers["ServerInfo"] = (503, "SlowDown", None)
+            return original(engine)
+
+        few = [PROBE_ID, "S3-OBJ-002", "S3-OBJ-010"]
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+            self.assertEqual(self.run_all(summary_id="old")[0], 0)
+            self.stub.versions = ["next-version"]
+            self.stub.answers["GetObject"] = (404, "NoSuchKey", None)
+            with patch.object(RunEngine, "run", break_later):
+                self.assertEqual(self.run_all(summary_id="new")[0], 1)
+            code, output = self.compare()
+        self.assertEqual((code, output["verdict"], output["blocking_tests"], output["execution_target"]),
+                         (1, "BLOCKED", ["S3-OBJ-002"], "AISTOR"))
+        failed = read_json(self.dir / "cmp/old-vs-new/comparison.json")["tests"][0]["after"]["failed_checks"]
+        self.assertEqual([check["name"] for check in failed], ["stored_object_is_found"])
+
+    def test_comparison_is_sanitized(self):
+        side = summary(run())
+        side["cluster"]["alias"] = "https://user:hunter2@host/"
+        with patch.object(compare, "load_summary", return_value=side):
+            _, directory = compare.write_comparison(self.dir, self.dir, self.dir / "out")
+        self.assertNotIn("hunter2", (directory / "comparison.json").read_text())
 
     def rejects_what_does_not_match(self):
         path = self.output / "new/summary.json"
@@ -175,10 +215,19 @@ class CompareCommandTests(test_suite.RunAllTests):
             lambda d: d["runs"][1].update(manifest_sha256="A" * 64),
             lambda d: d["runs"].append(d["runs"][0]),
             lambda d: d.pop("not_run"),
-            lambda d: d.update(started_at_utc="yesterday"),
+            lambda d: d["runs"].pop(),  # hides a test
+            lambda d: d.update(not_run=[{"scenario_id": "S3-OBJ-010", "reason": "x"}], runs=d["runs"][:1], complete=False, all_passed=False),
+            lambda d: d.update(complete=False),
+            lambda d: d.update(all_passed=False),
+            lambda d: d.update(complete=1),
+            lambda d: d.update(stopped_because=["x"]),
             lambda d: d.update(cluster=None),
         ):
             changed(edit)
+        edited = copy.deepcopy(good)
+        edited["started_at_utc"] = edited["updated_at_utc"] = "2030-01-01T00:00:00Z"
+        path.write_text(json.dumps(edited))
+        self.assertLess(compare.load_summary(path.parent)["updated_at_utc"], "2030")  # taken from the evidence
         path.write_text("[]")
         self.assertEqual(self.compare()[0], 1)
         path.write_text(json.dumps(good))

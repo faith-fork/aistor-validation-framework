@@ -19,6 +19,7 @@ from .scenarios import CANCEL_ID, OBJECT_ID, PROBE_ID, SCENARIOS
 
 
 SUMMARY_VERSION = 1
+CANCELLED = "cancelled by the operator"
 MAX_ID_LENGTH = 40  # the test's ID is added to it to make each run ID
 FIRST = (PROBE_ID, OBJECT_ID, CANCEL_ID)  # the others rely on what these show
 
@@ -45,6 +46,7 @@ def run_all(
     simulated: bool,
     make_engine: Callable[[str, str, str], RunEngine],  # scenario ID, run ID, run ID of the probe
     execute: Callable[[RunEngine], dict[str, Any]],
+    cancelled: Callable[[], bool] = lambda: False,
     note: Callable[[str], None],
     known_secrets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
@@ -57,12 +59,17 @@ def run_all(
         "runs": [], "not_run": [],
     }
 
-    def save(stopped_because: str | None = None) -> None:
+    def save(stopped_because: str | None = None, started: str | None = None) -> None:
         summary["stopped_because"] = stopped_because
         left = [_not_run(name, stopped_because or "not reached yet") for name in waiting]
+        if started and not stopped_because:  # what a reader finds if this process is killed
+            left[0]["reason"] = f"started; if run-all is no longer running, reconcile the run {started}"
         _write(directory, _finished({**summary, "not_run": [*summary["not_run"], *left]}, bool(waiting)), known_secrets)
 
     while waiting:
+        if cancelled():  # between two tests, or while the last one was cleaning up
+            save(CANCELLED)
+            break
         scenario_id = waiting[0]
         scenario = SCENARIOS[scenario_id]
         passed = {run["scenario_id"] for run in summary["runs"] if run["clean_pass"]}
@@ -71,6 +78,8 @@ def run_all(
             save()
             continue
         engine = make_engine(scenario_id, run_id_for(summary_id, scenario_id), run_id_for(summary_id, PROBE_ID))
+        if summary["runs"]:
+            save(started=engine.run_id)
         try:
             execute(engine)
             report, digest = engine.finished_report()
@@ -82,7 +91,7 @@ def run_all(
         waiting.pop(0)
         run = run_entry(report, digest)
         summary["runs"].append(run)
-        summary.update(common_facts(report))
+        add_facts(summary, report)
         note(f"{run['scenario_id']}: {run['observed_test_outcome']}, cleanup {run['cleanup_outcome']}")
         reason = _why_stop(run)
         save(reason)
@@ -107,9 +116,13 @@ def _finished(summary: dict[str, Any], unfinished: bool) -> dict[str, Any]:
     return {
         **summary,
         "updated_at_utc": now(),
-        "complete": not unfinished and not summary["not_run"],
-        "all_passed": not unfinished and not summary["not_run"] and all(run["clean_pass"] for run in runs),
+        **completeness(runs, unfinished or bool(summary["not_run"])),
     }
+
+
+def completeness(runs: list[dict[str, Any]], missing: bool) -> dict[str, bool]:
+    complete = not missing and all(run["run_status"] == "COMPLETED" for run in runs)
+    return {"complete": complete, "all_passed": complete and all(run["clean_pass"] for run in runs)}
 
 
 def _not_run(scenario_id: str, reason: str | None) -> dict[str, Any]:
@@ -117,13 +130,20 @@ def _not_run(scenario_id: str, reason: str | None) -> dict[str, Any]:
 
 
 def common_facts(report: dict[str, Any]) -> dict[str, Any]:
-    """The same for every run: the engine refuses a probe from another cluster or release."""
+    """The same for every completed run: the engine refuses a probe from another cluster or release."""
     run, cluster = report["run"], report["clusters"][0]
     return {
         "notice": report["notice"],
         **{key: run[key] for key in ("execution_target", "framework_version", "catalogue_revision", "environment_profile_sha256")},
         "cluster": {key: cluster[key] for key in ("alias", "observed_identity", "aistor_version")},
     }
+
+
+def add_facts(summary: dict[str, Any], report: dict[str, Any]) -> None:
+    """Keep what the first run found. A run that could not check the target knows less, not better."""
+    facts = common_facts(report)
+    known = summary.get("cluster", facts["cluster"])
+    summary.update({**facts, "cluster": {key: facts["cluster"][key] if known[key] is None else known[key] for key in known}})
 
 
 def run_entry(report: dict[str, Any], manifest_sha256: str) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from typing import Any
 from .atomicio import atomic_write_json, atomic_write_text
 from .evidence import sanitize
 from .runner import REAL_TARGET
-from .scenarios import SCENARIOS, SOURCES_READ_ON
+from .scenarios import LOST, SCENARIOS, SOURCES_READ_ON
 
 
 CLEAN_CLEANUP_OUTCOMES = {"SUCCEEDED", "NOT_REQUIRED"}
@@ -59,7 +59,7 @@ COMMANDS = {
     "InspectObject": (_HEAD_OBJECT,),
     "DeleteObject": ("aws s3api delete-object --bucket {bucket} --key {key}",),
 }
-CHECKS = {check.name: check for scenario in SCENARIOS.values() for check in scenario.checks}
+CHECKS = {LOST.name: LOST, **{check.name: check for scenario in SCENARIOS.values() for check in scenario.checks}}
 PARITY = {"SAME": "same", "DIFFERENT": "different; needs review"}
 STYLE = (
     "body{font-family:sans-serif;margin:2rem;color:#1a1a1a;background:#fff;line-height:1.45}"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.9"
+CATALOGUE_REVISION = "2026-12-26.10"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -72,6 +73,18 @@ def validate_run_id(run_id: str, known_secrets: tuple[str, ...] = ()) -> str:
 
 def _open_private(path: str, flags: int) -> int:
     return os.open(path, flags | os.O_NOFOLLOW, 0o600)
+
+
+def _code_digest() -> str:
+    """Of this package's source, so that two runs show whether the same code made them."""
+    digest = hashlib.sha256()
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        content = path.read_bytes()
+        digest.update(f"{path.name} {len(content)}\n".encode() + content)
+    return digest.hexdigest()[:12]
+
+
+FRAMEWORK_VERSION = f"{__version__}+{_code_digest()}"
 
 
 def utc_now() -> str:
@@ -207,7 +220,7 @@ class RunEngine:
             "run_id": self.run_id,
             "run_status": None,  # stays empty until the run ends
             "attempt": 1,
-            "framework_version": __version__,
+            "framework_version": FRAMEWORK_VERSION,
             "scenario_id": self.scenario_id,
             "catalogue_revision": CATALOGUE_REVISION,
             "execution_target": self.adapter.execution_target,
@@ -435,13 +448,14 @@ class RunEngine:
     def _complete_upload(self, name: str, action: Callable[[], Any]) -> None:
         """Turn an upload into an object. Only success ends the upload; after a refusal it must still be there."""
         upload_id = self._owned_in_state("upload", name, "CREATE_CONFIRMED")
-        self.registry.set_state(upload_id, "DELETE_INTENT")
+        self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=utc_now())
         try:
             self._create("object", name, "CompleteMultipartUpload", action)
         except AdapterError as exc:
             if exc.had_no_effect:
-                self.registry.set_state(upload_id, "CREATE_CONFIRMED")
+                self.registry.set_state(upload_id, "CREATE_CONFIRMED", completion_unanswered_utc=None)
             raise
+        self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=None)
 
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
@@ -520,6 +534,8 @@ class RunEngine:
                     self.registry.set_state(resource_id, "NOT_CREATED")
             elif owned["state"] in {"CREATE_CONFIRMED", "MISSING"}:
                 self.registry.set_state(resource_id, "MISSING")
+            elif "completion_unanswered_utc" in owned:
+                self._conclude_completion(owned, settle_seconds)
             else:
                 self._deleted(owned, settle_seconds)
             return
@@ -553,6 +569,17 @@ class RunEngine:
             and r["state"] not in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED"}
             for r in self.registry.ordered_records()
         )
+
+    def _conclude_completion(self, upload: dict[str, Any], settle_seconds: float) -> None:
+        """The upload is not listed and its completion got no clear answer. Only the object proves that it is over."""
+        completed = any(
+            r["resource_type"] == "object" and r["name"] == upload["name"] and r["state"] in {"DELETE_INTENT", "DELETE_CONFIRMED"}
+            for r in self.registry.ordered_records()
+        )
+        if completed:
+            self._deleted(upload, settle_seconds)
+        elif self._age_seconds(upload["completion_unanswered_utc"]) >= settle_seconds:
+            self.registry.set_state(upload["resource_id"], "MISSING")
 
     def _deleted(self, record: dict[str, Any], settle_seconds: float) -> None:
         """An unanswered change could still take effect. For an object that is ruled out once its bucket is

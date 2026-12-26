@@ -10,7 +10,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
-from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists
+from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
     from .engine import RunEngine
@@ -35,11 +35,13 @@ class Check:
     source: str | None = None  # the AWS page that documents the expected behavior
 
 
-# A failure of one of these means that wrong data came back, which blocks a release on its own.
+LOST = Check("stored_object_is_found", "A file that was stored can be read back")  # only recorded when it fails
+# A failure of one of these means that stored data came back wrong or not at all, which blocks a release on
+# its own. A wrong status, header or metadata does not belong here: that is a difference, not a data failure.
 DATA_CHECKS = frozenset({
     "get_object_payload_matches", "overwrite_returns_new_content", "copy_keeps_content", "copy_with_new_metadata_keeps_content",
-    "copy_leaves_source_unchanged", "range_returns_only_those_bytes", "if_match_same_returns_object",
-    "if_none_match_other_returns_object", "multipart_content_matches", "replaced_part_is_used",
+    "copy_leaves_source_content", "range_returns_no_wrong_bytes", "partial_reads_return_the_content",
+    "multipart_content_matches", "replaced_part_is_used", LOST.name,
 })
 
 
@@ -112,6 +114,15 @@ def _probe(run: RunEngine) -> None:
     run.registry.set_state(bucket_id, "DELETE_CONFIRMED")
 
 
+def _get(run: RunEngine, name: str, read: Callable[[], Any]) -> Any:
+    """Read a file whose write was confirmed. "Not found" then means lost data, not just a failed request."""
+    try:
+        return run._call("GetObject", name, read)
+    except ResourceNotFound:
+        run._assert(LOST.name, name, "found", "not found", stop=False)
+        raise
+
+
 # -- one small object ------------------------------------------------------------
 
 
@@ -123,7 +134,7 @@ def _crud(run: RunEngine) -> None:
     run._create_bucket(bucket)
     object_id = _put(run, bucket, key, PAYLOAD, _labels(run))
 
-    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
     run._assert("get_object_payload_matches", name, _sha256(PAYLOAD), _sha256(body))
     head = run._call("HeadObject", name, lambda: run.adapter.head_object(bucket, key))
     run._assert("head_content_length_matches", name, len(PAYLOAD), head["content_length"])
@@ -171,7 +182,7 @@ def _overwrite(run: RunEngine) -> None:
     run._change("object", name, "PutObject",
                 lambda: run.adapter.put_object(bucket, key, second, _labels(run, stage="second")))
 
-    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
     run._assert("overwrite_returns_new_content", name, _sha256(second), _sha256(body), stop=False)
     head = run._call("HeadObject", name, lambda: run.adapter.head_object(bucket, key))
     run._assert("overwrite_reports_new_size", name, len(second), head["content_length"], stop=False)
@@ -239,7 +250,7 @@ def _copy(run: RunEngine) -> None:
 
     def look(key: str) -> tuple[str, str | None]:
         name = f"{bucket}/{key}"
-        body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+        body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
         head = run._call("HeadObject", name, lambda: run.adapter.head_object(bucket, key))
         return _sha256(body), head["metadata"].get("color")
 
@@ -260,36 +271,40 @@ def _copy(run: RunEngine) -> None:
     run._assert("copy_with_new_metadata_keeps_content", f"{bucket}/{replaced}", _sha256(PAYLOAD), content, stop=False)
     run._assert("copy_with_new_metadata_replaces_it", f"{bucket}/{replaced}", "green", color, stop=False)
     content, color = look(source)
-    unchanged = f"{_sha256(PAYLOAD)} blue"
-    run._assert("copy_leaves_source_unchanged", f"{bucket}/{source}", unchanged, f"{content} {color}", stop=False)
+    run._assert("copy_leaves_source_content", f"{bucket}/{source}", _sha256(PAYLOAD), content, stop=False)
+    run._assert("copy_leaves_source_metadata", f"{bucket}/{source}", "blue", color, stop=False)
 
 
 def _partial_reads(run: RunEngine) -> None:
     prefix = run.registry.prefix
     bucket, key = f"{prefix}read", f"{prefix}file.txt"
     name = f"{bucket}/{key}"
+    whole: set[str] = set()  # what came back whenever the answer was the whole file
 
     def read(**conditions: str) -> dict[str, Any]:
-        return run._call("GetObject", name, lambda: run.adapter.read_object(bucket, key, **conditions))
+        answer = _get(run, name, lambda: run.adapter.read_object(bucket, key, **conditions))
+        if answer["status"] == 200:
+            whole.add(_sha256(answer["body"]))
+        return answer
 
     run._create_bucket(bucket)
     _put(run, bucket, key, PAYLOAD, _labels(run))
 
     part = read(byte_range="bytes=5-14")
     run._assert("range_returns_only_those_bytes", name, PAYLOAD[5:15].decode(), part["body"].decode("latin-1"), stop=False)
+    ignored = part["status"] == 200 and part["body"] == PAYLOAD  # a difference, but not wrong data
+    run._assert("range_returns_no_wrong_bytes", name, True, ignored or part["body"] == PAYLOAD[5:15], stop=False)
     observed = f"{part['status']}, {part['content_range']}"
     run._assert("range_is_reported", name, f"206, bytes 5-14/{len(PAYLOAD)}", observed, stop=False)
     etag, other = read()["etag"], '"00000000000000000000000000000000"'
-    whole = f"200, {_sha256(PAYLOAD)}"
     for check, conditions, expected in (
-        ("if_match_same_returns_object", {"if_match": etag}, whole),
+        ("if_match_same_returns_object", {"if_match": etag}, "200"),
         ("if_match_other_is_refused", {"if_match": other}, "412"),
         ("if_none_match_same_is_not_modified", {"if_none_match": etag}, "304"),
-        ("if_none_match_other_returns_object", {"if_none_match": other}, whole),
+        ("if_none_match_other_returns_object", {"if_none_match": other}, "200"),
     ):
-        answer = read(**conditions)
-        observed = f"{answer['status']}, {_sha256(answer['body'])}" if answer["status"] == 200 else str(answer["status"])
-        run._assert(check, name, expected, observed, stop=False)
+        run._assert(check, name, expected, str(read(**conditions)["status"]), stop=False)
+    run._assert("partial_reads_return_the_content", name, _sha256(PAYLOAD), ", ".join(sorted(whole)), stop=False)
 
 
 def _object_tags(run: RunEngine) -> None:
@@ -364,7 +379,7 @@ def _multipart(run: RunEngine) -> None:
     parts = [_part(run, bucket, key, upload, 1, first), _part(run, bucket, key, upload, 2, SMALL_PART)]
     _complete(run, bucket, key, upload, parts)
 
-    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
     run._assert("multipart_content_matches", name, _sha256(first + SMALL_PART), _sha256(body), stop=False)
     head = run._call("HeadObject", name, lambda: run.adapter.head_object(bucket, key))
     run._assert("multipart_size_matches", name, len(first + SMALL_PART), head["content_length"], stop=False)
@@ -408,7 +423,7 @@ def _multipart_replace(run: RunEngine) -> None:
     run._assert("parts_are_listed", name, f"1: {len(new)} bytes, 3: {len(SMALL_PART)} bytes", observed, stop=False)
 
     _complete(run, bucket, key, upload, [first, last])
-    body = run._call("GetObject", name, lambda: run.adapter.get_object(bucket, key))
+    body = _get(run, name, lambda: run.adapter.get_object(bucket, key))
     run._assert("replaced_part_is_used", name, _sha256(new + SMALL_PART), _sha256(body), stop=False)
 
 
@@ -516,7 +531,8 @@ SCENARIOS = {
             Check("copy_keeps_tags", "The copy keeps the tags", _TAGGING),
             Check("copy_with_new_metadata_keeps_content", "The second copy has the same content", f"{_API}CopyObject.html"),
             Check("copy_with_new_metadata_replaces_it", "The second copy has the new metadata", f"{_API}CopyObject.html"),
-            Check("copy_leaves_source_unchanged", "The original is unchanged (SHA-256 and metadata)", f"{_API}CopyObject.html"),
+            Check("copy_leaves_source_content", "The original has the same content (SHA-256)", f"{_API}CopyObject.html"),
+            Check("copy_leaves_source_metadata", "The original keeps its metadata", f"{_API}CopyObject.html"),
         ),
         _copy, permissions=frozenset({"s3:GetObjectTagging", "s3:PutObjectTagging"}), on_real_cluster=True,
     ),
@@ -528,11 +544,13 @@ SCENARIOS = {
         ("S3-OBJECT-READ",), (*_BUCKET, "PutObject", "GetObject", *_CLEANUP),
         (
             Check("range_returns_only_those_bytes", "Only the requested bytes are returned", f"{_API}GetObject.html"),
+            Check("range_returns_no_wrong_bytes", "What came back is that part, or the whole file unchanged", f"{_API}GetObject.html"),
             Check("range_is_reported", "The answer says which part it is (206)", f"{_API}GetObject.html"),
-            Check("if_match_same_returns_object", "If-Match with the right ETag returns the file (status and SHA-256)", f"{_API}GetObject.html"),
+            Check("if_match_same_returns_object", "If-Match with the right ETag returns the file (200)", f"{_API}GetObject.html"),
             Check("if_match_other_is_refused", "If-Match with another ETag is refused (412)", f"{_API}GetObject.html"),
             Check("if_none_match_same_is_not_modified", "If-None-Match with the right ETag says \"not modified\" (304)", f"{_API}GetObject.html"),
-            Check("if_none_match_other_returns_object", "If-None-Match with another ETag returns the file (status and SHA-256)", f"{_API}GetObject.html"),
+            Check("if_none_match_other_returns_object", "If-None-Match with another ETag returns the file (200)", f"{_API}GetObject.html"),
+            Check("partial_reads_return_the_content", "Whenever the whole file came back, it was unchanged (SHA-256)", f"{_API}GetObject.html"),
         ),
         _partial_reads, on_real_cluster=True,
     ),

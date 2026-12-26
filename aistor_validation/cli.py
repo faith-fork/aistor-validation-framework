@@ -144,8 +144,27 @@ def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Cre
         raise RunConflict(str(exc)) from exc
 
 
+class _Sequence:
+    """Remembers a cancel for all of run-all, whichever test is running or finishing."""
+
+    def __init__(self) -> None:
+        self.cancel_requested = False
+        self.engine: RunEngine | None = None
+
+    def request_cancel(self) -> None:
+        self.cancel_requested = True
+        if self.engine:
+            self.engine.request_cancel()
+
+    def execute(self, engine: RunEngine) -> dict[str, Any]:
+        self.engine = engine
+        if self.cancel_requested:  # it came just before the line above
+            engine.request_cancel()
+        return engine.run()
+
+
 @contextmanager
-def _cancel_on_signal(engine: RunEngine) -> Iterator[None]:
+def _cancel_on_signal(target: RunEngine | _Sequence) -> Iterator[None]:
     """First signal: stop safely and clean up. Second: stop now and leave it to reconcile.
 
     Includes SIGHUP, so a closed terminal does not leave resources behind. Signals that the parent
@@ -153,9 +172,9 @@ def _cancel_on_signal(engine: RunEngine) -> Iterator[None]:
     """
 
     def handle(number: int, frame: Any) -> None:
-        if engine.cancel_requested:
+        if target.cancel_requested:
             raise KeyboardInterrupt
-        engine.request_cancel()
+        target.request_cancel()
 
     wanted = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     previous = {n: signal.signal(n, handle) for n in wanted if signal.getsignal(n) is not signal.SIG_IGN}
@@ -209,6 +228,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         output.emit(
             {
                 "verdict": document["verdict"],
+                "execution_target": document["after"]["execution_target"],
+                "notice": document["notice"],
                 "not_comparable_because": document["not_comparable_because"],
                 "blocking_tests": [t["scenario_id"] for t in document["tests"] if t["change"] in ("DATA_FAILURE", "REGRESSION")],
                 "comparison_html": str(directory / "comparison.html"),
@@ -309,14 +330,13 @@ def _run_all(
             probe_run=probe_run,
         )
 
-    def execute(engine: RunEngine) -> dict[str, Any]:
-        with _cancel_on_signal(engine):
-            return engine.run()
-
-    summary = run_all(
-        summary_id=summary_id, output_root=args.output_dir, simulated=credentials is None, make_engine=make_engine,
-        execute=execute, note=output.note, known_secrets=output.known_secrets,
-    )
+    sequence = _Sequence()
+    with _cancel_on_signal(sequence):
+        summary = run_all(
+            summary_id=summary_id, output_root=args.output_dir, simulated=credentials is None, make_engine=make_engine,
+            execute=sequence.execute, cancelled=lambda: sequence.cancel_requested, note=output.note,
+            known_secrets=output.known_secrets,
+        )
     output.emit(
         {
             "summary_id": summary_id,
@@ -328,6 +348,6 @@ def _run_all(
             "summary_html": str(args.output_dir / summary_id / "summary.html"),
         }
     )
-    if any(run["run_status"] == "CANCELLED" for run in summary["runs"]):
+    if sequence.cancel_requested:
         return 130
     return 0 if summary["all_passed"] else 1

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from aistor_validation import cli
 from aistor_validation.engine import RunEngine
 from aistor_validation.scenarios import CANCEL_ID, OBJECT_ID, PROBE_ID, SCENARIOS
-from aistor_validation.suite import _write, render_summary, scenarios_to_run
+from aistor_validation.suite import _write, completeness, render_summary, scenarios_to_run
 from tests import test_real_target
 from tests.schema_check import check_schema, errors
 from tests.test_fake_execution import ROOT, read_json
@@ -29,6 +29,8 @@ if hasattr(test_real_target, "tearDownModule"):
 class RunAllTests(test_real_target.RealTargetTestCase):
     def setUp(self):
         super().setUp()
+        # A shell ignores SIGINT for background jobs; do not depend on how the tests were started.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         self.profile = self.make_profile(limits=LIMITS)
 
     def run_all(self, *extra, real="lab-a", summary_id="all"):
@@ -105,6 +107,97 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         self.assertEqual(self.run_all()[0], 130)
         self.stopped("cancelled", PROBE_ID, OBJECT_ID)
         self.assertEqual(self.stub.buckets, {})
+
+    def few(self, *names):
+        return patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(names))
+
+    def test_cancel_during_cleanup_stops_the_sequence(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number), self.few(PROBE_ID, OBJECT_ID, "S3-OBJ-010"):
+                self.stub.requests.clear()
+                old = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                self.addCleanup(signal.signal, signal.SIGHUP, old)
+                self.stub.answers["DeleteBucket"] = lambda handler: (  # of the second test, whose steps are then over
+                    signal.raise_signal(number) if "PutObject" in self.stub.operations() else None)
+                code, output = self.run_all(summary_id=f"c{int(number)}")
+                self.assertEqual((code, output["ran"], output["not_run"], output["all_passed"]), (130, 2, 1, False))
+                self.assertEqual(output["stopped_because"], "cancelled by the operator")
+                self.assertEqual(self.stub.buckets, {})
+
+    def test_cancel_between_two_tests(self):
+        real = RunEngine.finished_report
+
+        def then_signal(engine):
+            report = real(engine)
+            signal.raise_signal(signal.SIGTERM)
+            return report
+
+        with patch.object(RunEngine, "finished_report", then_signal), self.few(PROBE_ID, OBJECT_ID):
+            code, output = self.run_all()
+        self.assertEqual((code, output["ran"], output["not_run"]), (130, 1, 1))
+
+    def test_second_signal_stops_at_once_and_names_the_run(self):
+        def twice(handler):
+            signal.raise_signal(signal.SIGINT)  # two different ones: equal signals may arrive as one
+            signal.raise_signal(signal.SIGTERM)
+
+        self.stub.answers["PutObject"] = twice
+        with self.few(PROBE_ID, OBJECT_ID):
+            code, output = self.run_all()
+        self.assertEqual((code, output["error"], output["run_id"]), (130, "interrupted", "all-s3-obj-crud-001"))
+        summary = read_json(self.output / "all/summary.json")
+        self.assertIn("reconcile the run all-s3-obj-crud-001", summary["not_run"][0]["reason"])
+        self.assertIn("did not finish", summary["stopped_because"])
+
+    def test_only_completed_runs_make_a_complete_summary(self):
+        for status, complete in (("COMPLETED", True), ("ABORTED", False), ("CANCELLED", False)):
+            self.assertEqual(completeness([{"run_status": status, "clean_pass": True}], False),
+                             {"complete": complete, "all_passed": complete})
+
+    def test_summary_names_the_test_in_progress(self):
+        seen = []
+        self.stub.answers["PutObject"] = lambda handler: seen.append(read_json(self.output / "all/summary.json"))
+        with self.few(PROBE_ID, OBJECT_ID):
+            self.run_all()
+        self.assertIn("reconcile the run all-s3-obj-crud-001", seen[0]["not_run"][0]["reason"])
+        self.assertFalse(seen[0]["complete"])
+
+    def test_aborted_test_stops_and_keeps_what_was_known(self):
+        original = RunEngine.run
+
+        def run(engine):
+            if engine.scenario_id == OBJECT_ID:
+                self.stub.answers["ServerInfo"] = (503, "SlowDown", None)
+            return original(engine)
+
+        with patch.object(RunEngine, "run", run), self.few(PROBE_ID, OBJECT_ID, "S3-OBJ-010"):
+            self.assertEqual(self.run_all()[0], 1)
+        summary = read_json(self.output / "all/summary.json")
+        self.assertEqual([r["run_status"] for r in summary["runs"]], ["COMPLETED", "ABORTED"])
+        self.assertEqual((summary["cluster"]["aistor_version"], len(summary["not_run"])), ("test-version", 1))
+        self.assertIn("was aborted", summary["stopped_because"])
+
+    def test_finished_report_is_verified_and_locked(self):
+        original = RunEngine.finished_report
+        for problem in ("changed", "locked"):
+            def broken(engine):
+                if problem == "changed":
+                    (engine.output_dir / "report.html").write_text("other")
+                    return original(engine)
+                with engine._exclusive_run_lock(create=False):
+                    return original(engine)
+
+            with self.subTest(problem), patch.object(RunEngine, "finished_report", broken), self.few(PROBE_ID):
+                self.assertIn(self.run_all(summary_id=problem)[0], (1, 2))
+                self.assertFalse((self.output / problem).exists())
+
+    def test_summary_hides_known_secrets(self):
+        with patch("aistor_validation.suite.CANCELLED", f"x {test_real_target.SECRET}"), self.few(PROBE_ID, OBJECT_ID, "S3-OBJ-010"):
+            self.stub.answers["DeleteBucket"] = lambda handler: (
+                signal.raise_signal(signal.SIGTERM) if "PutObject" in self.stub.operations() else None)
+            self.run_all()
+        self.assertEqual(read_json(self.output / "all/summary.json")["stopped_because"], "x [REDACTED]")
+        self.assertNotIn(test_real_target.SECRET, (self.output / "all/summary.html").read_text())
 
     def test_crash_leaves_a_summary_of_what_was_finished(self):
         original = RunEngine.run

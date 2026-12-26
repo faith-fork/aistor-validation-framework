@@ -143,3 +143,21 @@ A sixth review, by a separate Claude agent at `35851dd`, covered the fixes above
 | - | - | 14 changes that no test noticed | Tests added or redundant checks removed. Three are covered by a second check |
 
 These fixes were checked only by their author.
+
+A seventh review, by a separate Claude agent at `376a0cd`, covered these fixes, `run-all`, the network block and the release comparison. It approved the network block and allowing the multipart tests, and requested **changes** to the rest. It found nothing that contradicts the recorded results, but did not see their evidence.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | `run-all` ignored a stop signal that came during cleanup and went on | One signal handler for the whole sequence; it stops before the next test, exit code 130 |
+| 2 | High | Wrong data was hidden behind "evidence rejected" if a later test could not check its target | The first known cluster facts are kept; a stopped run may know less |
+| 3 | Medium | A summary with a test or a time edited was accepted | Every test must be listed; times and completeness come from the evidence |
+| 4 | Medium | After an unanswered completion, an upload missing from the list was called deleted | Only the finished object, or a cancel that was seen to work, ends it; otherwise the bucket is kept |
+| 5 | Medium | A wrong status counted as wrong data, and lost data did not count | Content is checked separately; a stored file that is not found is a data failure |
+| 6 | Medium | An incomplete or mixed-release first run could give "no regression" | Review, or not comparable |
+| 7 | Medium | Changed framework code was not noticed | The recorded version includes a digest of the code |
+| 8 | Low | The network block accepted addresses that embed a public one, and left its test socket open | Only private ranges; closed |
+| 9 | Low | A simulated comparison was not marked on the command line; a killed test was called "not reached" | Both shown |
+| 10 | Low | Nine removed checks that no test noticed | Tests added |
+| 11 | Low | Outdated documents | Corrected |
+
+These fixes were checked only by their author.
