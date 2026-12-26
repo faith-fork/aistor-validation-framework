@@ -57,6 +57,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Engineering handoff](handoff/engineering-handoff.md)
 - [Hostile independent review brief for built-in IAM foundation](reviews/phase-0c-builtin-iam-hostile-review.md)
 - [Phase 1A review and fixes](reviews/phase-1a-independent-review.md)
+- [Phase 1B safety code: author self-review](reviews/phase-1b-safety-self-review.md)
 - [Phase 0B and 0D independent review brief and record](reviews/phase-0b-0d-review-brief.md)
 
 ## Schemas

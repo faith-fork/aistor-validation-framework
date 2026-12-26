@@ -51,6 +51,16 @@ class SafetyTestCase(TemporaryDirectoryTestCase):
 
 
 class CancellationTests(SafetyTestCase):
+    def setUp(self):
+        super().setUp()
+        # A shell ignores SIGINT for background jobs; do not depend on how the tests were started.
+        for number, handler in (
+            (signal.SIGINT, signal.default_int_handler),
+            (signal.SIGTERM, signal.SIG_DFL),
+            (signal.SIGHUP, signal.SIG_DFL),
+        ):
+            self.addCleanup(signal.signal, number, signal.signal(number, handler))
+
     def hook(self, operation, action):
         """Run ``action`` inside one fake request, as a signal arriving mid-request would."""
         original = getattr(FakeS3Adapter, operation)
@@ -134,7 +144,7 @@ class CancellationTests(SafetyTestCase):
         self.assertEqual((run["run_status"], run["cleanup_outcome"]), ("CANCELLED", "SUCCEEDED"))
 
     def test_real_signals(self):
-        for number in (signal.SIGINT, signal.SIGTERM):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(number=number), tempfile.TemporaryDirectory() as directory:
                 self.dir = Path(directory)
                 before = signal.getsignal(number)
@@ -142,6 +152,13 @@ class CancellationTests(SafetyTestCase):
                     code, output, _ = self.run_cli()
                 self.assertEqual((code, output["run_status"], output["cleanup_outcome"]), (130, "CANCELLED", "SUCCEEDED"))
                 self.assertIs(signal.getsignal(number), before)
+
+    def test_signal_the_parent_asked_to_ignore_stays_ignored(self):
+        previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what nohup does
+        self.addCleanup(signal.signal, signal.SIGHUP, previous)
+        with self.hook("put_object", lambda: os.kill(os.getpid(), signal.SIGHUP)):
+            code, output, _ = self.run_cli()
+        self.assertEqual((code, output["run_status"]), (0, "COMPLETED"))
 
     def test_second_signal_stops_now_and_reconcile_finishes(self):
         def twice():
@@ -451,6 +468,15 @@ class PackageTests(SafetyTestCase):
         with self.assertRaises(PackageError):
             engine.export(self.dir / "exports")
         self.assertFalse((self.dir / "exports").exists())
+
+    def test_export_into_the_run_itself_is_refused(self):
+        engine, digest = self.finished()
+        link = self.dir / "link"
+        link.symlink_to(engine.output_dir)
+        for destination in (engine.output_dir, engine.output_dir / "sub", link):
+            with self.subTest(destination=destination.name), self.assertRaises(PackageError):
+                engine.export(destination)
+        verify_package(engine.output_dir, digest)
 
     def test_bad_copy_is_detected_and_removed(self):
         engine, _ = self.finished()

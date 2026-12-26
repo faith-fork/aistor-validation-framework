@@ -62,7 +62,7 @@ A confirmation records who confirmed, the UTC time, run ID, profile content dige
 
 | Rule | Requirement |
 |---|---|
-| Age | Valid for 60 minutes from the confirmation time. Checked immediately before **each** high-risk scenario starts; a scenario already running may finish |
+| Age | Valid for 60 minutes from the confirmation time (owner decision, 2026-12-26). Checked immediately before **each** high-risk scenario starts; a scenario already running may finish |
 | Clock difference | A time more than five minutes ahead is refused |
 | Single use | Bound to one run ID. Its use is saved before the first high-risk request, and run IDs cannot be reused |
 | Invalidated by | Any change to a recorded value, cancellation, or interruption |
@@ -90,7 +90,7 @@ Examples:
 
 ### One runner host per cluster
 
-Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock. The owner has not yet confirmed this rule.
+Only one host may run the framework against a given cluster, with one run at a time. There is no distributed lock. The owner confirmed this rule on 2026-12-26.
 
 Rules 1–5 are checks on the host itself. They cannot see a second host that has its own profile, so rule 6 makes the cluster refuse it.
 
@@ -148,7 +148,7 @@ A run without a `run_status` is unfinished: treat it as interrupted and reconcil
 - A cancel request received after every scenario has an outcome does not change `COMPLETED`. A second request stops cleanup, which makes the run `INTERRUPTED`.
 - Only a `COMPLETED` run can be a clean pass or serve as release-gate evidence. A failure found in a cancelled or interrupted run still counts and must be investigated.
 - `run` exits with 130 for `CANCELLED`, and when it is stopped before finishing. `reconcile` exits by the cleanup result.
-- The first SIGINT or SIGTERM is a cancel request. The request in progress finishes first, within its timeout.
+- The first SIGINT, SIGTERM or SIGHUP (a closed terminal) is a cancel request, unless the parent process set that signal to be ignored, as `nohup` does. The request in progress finishes first, within its timeout.
 
 If the process or host exits unexpectedly, the next invocation marks in-flight operations `STATE_UNKNOWN`, performs read-only reconciliation using the registry and verified cluster identity, then either resumes a safe idempotent step, cleans a confirmed owned resource, or stops for operator review. It must not report the scenario as cleanly completed while cleanup remains unresolved.
 

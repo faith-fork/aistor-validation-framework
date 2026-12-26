@@ -1,4 +1,6 @@
+import base64
 import copy
+import html
 import io
 import json
 import signal
@@ -11,6 +13,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
 from aistor_validation import cli
 from aistor_validation.config import ProfileError, load_profile, profile_content_sha256, validate_profile
@@ -607,6 +611,23 @@ class RedactionTests(TemporaryDirectoryTestCase):
         clean = json.dumps(sanitize(value, (self.SECRET,)))
         for leaked in ("pl4nted", "cGw0bnRlZC9"):
             self.assertNotIn(leaked, clean)
+
+    def test_known_secret_is_removed_from_escaped_and_encoded_text(self):
+        secret = 'p&ss"w<rd/+\u00e99'
+        raw = secret.encode()
+        for label, text in {
+            "json": json.dumps(secret)[1:-1],
+            "json unicode": json.dumps(secret, ensure_ascii=False)[1:-1],
+            "xml": escape(secret),
+            "html": html.escape(secret),
+            "lowercase percent": quote(secret, safe="").lower(),
+            "url-safe base64": base64.urlsafe_b64encode(raw).decode(),
+            "unpadded base64": base64.b64encode(raw).decode().rstrip("="),
+            "bytes": repr(raw)[2:-1],
+            "hex": raw.hex(),
+        }.items():
+            with self.subTest(label=label):
+                self.assertEqual(sanitize({"m": f"before {text} after"}, (secret,)), {"m": "before [REDACTED] after"})
 
     def test_useful_values_survive(self):
         value = {"headers": {"x-amz-request-id": "abc-123", "ETag": "e1"}, "url": "https://host/a?part=1"}

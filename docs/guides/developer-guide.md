@@ -58,6 +58,8 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
 - **No real credential is resolved yet.** `_resolve_known_secrets` in `cli.py` returns nothing for simulated references. A real adapter must resolve its credentials there, so terminal output and run files are protected before first use.
+- **Known secrets are matched in common forms only:** URL, JSON, XML, HTML, base64, hex and Python bytes. A secret that is split, truncated or encoded another way is not detected.
+- **A killed export** can leave a private `.<run-id>.<pid>.partial` directory at the destination. Delete it by hand.
 - **The host-wide lock is untested in real use.** Simulations lock beside their simulated cluster.
 - **`flock` on network filesystems** is untested. Keep run directories on local disk.
 - **Power loss is untested.** Files are fsynced, but only process death is exercised.

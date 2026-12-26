@@ -96,14 +96,19 @@ def _resolve_known_secrets(profile: dict[str, Any]) -> tuple[str, ...]:
 
 @contextmanager
 def _cancel_on_signal(engine: RunEngine) -> Iterator[None]:
-    """First SIGINT or SIGTERM: stop safely and clean up. Second: stop now and leave it to reconcile."""
+    """First signal: stop safely and clean up. Second: stop now and leave it to reconcile.
+
+    Includes SIGHUP, so a closed terminal does not leave resources behind. Signals that the parent
+    asked to ignore, as nohup does, stay ignored.
+    """
 
     def handle(number: int, frame: Any) -> None:
         if engine.cancel_requested:
             raise KeyboardInterrupt
         engine.request_cancel()
 
-    previous = {number: signal.signal(number, handle) for number in (signal.SIGINT, signal.SIGTERM)}
+    wanted = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {n: signal.signal(n, handle) for n in wanted if signal.getsignal(n) is not signal.SIG_IGN}
     try:
         yield
     finally:

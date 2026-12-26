@@ -124,6 +124,9 @@ def export_package(source: Path, destination_root: Path, run_id: str) -> tuple[P
         raise PackageError("the run has no manifest; reconcile it first")
     digest = file_sha256(source / MANIFEST)
     manifest = verify_package(source, digest)
+    inside, run_directory = destination_root.resolve(), source.resolve()
+    if inside == run_directory or run_directory in inside.parents:
+        raise PackageError("the destination must be outside the run directory")
     target = destination_root / run_id
     partial = destination_root / f".{run_id}.{os.getpid()}.partial"
     if target.exists() or target.is_symlink():

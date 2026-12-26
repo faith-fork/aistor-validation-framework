@@ -80,7 +80,7 @@ The JSON Schemas define every field, type and allowed value. The tests check rea
 
 `manifest.json` is written last, after cleanup, and contains: `schema_version`, run ID, `run_status`, cleanup outcome, framework and catalogue revisions, creation time, and for every other file in the run directory its relative path, size in bytes and lowercase SHA-256 of the raw bytes. Only `.run.lock` is left out. Reconciling a run removes the old manifest first, then writes a new one that records the old one's digest. A run directory without a manifest is unfinished: reconcile it.
 
-**Export.** Copy the package outside every tested cluster, then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
+**Export.** Copy the package outside every tested cluster and outside the run directory, then verify the copy. Record a receipt with the run ID, SHA-256 of `manifest.json`, destination, time and who exported it. Keep receipts where the runner account cannot change them.
 
 **Verification** fails if the manifest digest differs from the receipt, a listed file is missing or differs in size or digest, an unlisted file, link or directory is present, the manifest or `run.json` has an unknown version, or the two describe different runs. Evidence that fails verification cannot support a release decision.
 
@@ -92,7 +92,7 @@ Run directories are mode 0700 and files 0600, owned by the runner account. Expor
 
 **Evidence is kept for at most 7 days after the run ends** (owner decision, 2026-12-26). This covers the whole run directory and every exported copy, for all runs, including release runs and runs linked to a defect.
 
-The owner decided the 7-day limit. The author proposed the exceptions below, and the owner has not confirmed them:
+The owner decided the 7-day limit and confirmed these exceptions on 2026-12-26:
 
 | Kept longer | Why | Until |
 |---|---|---|

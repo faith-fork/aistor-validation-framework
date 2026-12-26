@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
+from xml.sax.saxutils import escape
 
 from .atomicio import atomic_write_json
 
@@ -72,11 +74,20 @@ def is_sensitive_name(name: Any) -> bool:
 
 
 def _secret_forms(known_secrets: tuple[str, ...]) -> list[str]:
+    """The secret as it would appear in URLs, JSON, XML, HTML, logs and common encodings."""
     forms: set[str] = set()
-    for secret in known_secrets:
-        if secret:
-            encoded = base64.b64encode(secret.encode()).decode()
-            forms.update((secret, quote(secret, safe=""), quote_plus(secret), quote(secret), encoded))
+    for secret in filter(None, known_secrets):
+        raw = secret.encode("utf-8")
+        percent = quote(secret, safe="")
+        plain, url_safe = base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()
+        forms.update((
+            secret, quote(secret), quote_plus(secret), percent,
+            re.sub(r"%[0-9A-F]{2}", lambda match: match.group().lower(), percent), percent.lower(),
+            json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1],
+            escape(secret), html.escape(secret), html.escape(secret).replace("&#x27;", "&apos;"),
+            plain, plain.rstrip("="), url_safe, url_safe.rstrip("="),
+            repr(raw)[2:-1], raw.hex(), raw.hex().upper(),
+        ))
     return sorted(forms, key=len, reverse=True)
 
 

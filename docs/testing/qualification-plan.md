@@ -31,7 +31,10 @@ Stage 6 requires emptying one cluster. That is an operator action, never framewo
 | Tenancy | Separate buckets; no fixed limit on users or buckets |
 | Production replication | Primarily bucket replication |
 | Upgrade blockers | The three listed below |
-| Evidence retention | At most 7 days |
+| Evidence retention | At most 7 days, except recovery files for unfinished cleanup, release decision summaries and deletion records |
+| Runner | One host per cluster |
+| High-risk confirmation | Expires after 60 minutes |
+| Real adapter | May use `boto3` |
 
 This statement is not a runtime safety control. Before any cluster write, an operator must record a separate attestation for each cluster in the profile.
 
