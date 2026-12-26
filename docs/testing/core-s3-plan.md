@@ -14,6 +14,24 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Result of the second combined run
+
+All 11 tests passed again on `cl1miniossl` on 2026-12-26 (`cl1-all-2`, framework commit `fdbe89d`, version `0.1.0+2f473bca3900`), AIStor release `2026-09-19T17:05:25Z`, after the fixes of the seventh review. Nothing was left behind. It ran inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). It is the same release and cluster as before.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `1110d84ccc2cd30c244d0793d3f5566ea18953be834e0c060fac22dfee83c342` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `2dc176bee904280d16882ed121e24e308b8c3f4a75c7dec402c1b9fdfa236485` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `417afd19459a53dcb53a7a6fffa21a2c2857d2729b6d17d44ff576e4693c3d87` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `2db9b8c210689b98337920d092b659660b43c622e2e38faf9b79aad0499a6cdc` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `1ec8e5aa82f84bfc044b9499d2f9a1b4915034febd99887ff829ef8f0fe5918c` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `c78fd0ca140c9b6aac4683cb5aa79648825431c8f681c6d8b2a2a04dd2ba3f4d` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `b52b5824d7aa197581a24b96be1ea448d8e5fc74bd855883d91453a7da394b84` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `fa03d76f7ec8a544371e18d8d1fc6597533883a8e9edecccd528285f9d2e0811` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `6a042693d93092d6e1d56c31411a6caf467dcd76e169d0e2314929511defd398` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `a6302498564ec294f2ed8ef41758f05ad4436aa44a8ccde39e50da14720047d6` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `88bd6766d4905253cd9e016af4b9b4b3311d34427c7493bcfccaa0abbbcd5a7d` |
+
 ## Result of the first combined run
 
 All 11 allowed tests passed on `cl1miniossl` on 2026-12-26 in one `run-all` (`cl1-all-1`, framework commit `90f19ac`), AIStor release `2026-09-19T17:05:25Z`. Nothing was left behind. It ran inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). For these tests it is the second pass on the same release, so it says nothing about other releases or clusters.
