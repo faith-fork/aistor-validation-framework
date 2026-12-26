@@ -1,18 +1,18 @@
 # Core S3 plan: the next tests
 
-**Status:** draft for the owner, 2026-12-26. Nothing here is built. It does not authorize a cluster run.
+**Status:** the owner agreed to this order on 2026-12-26. Batch A is built and tested only locally. It may not run on a cluster yet: that needs an independent review and the owner's authorization.
 
 ## Goal
 
-Show which everyday S3 operations work on AIStor, which do not, and where they differ from AWS documentation. The [qualification plan](qualification-plan.md) puts tenancy before core S3. This plan proposes core S3 first, because it needs only the existing limited credential plus a few permissions, not an administrator credential. Tenancy and policies come straight after.
+Show which everyday S3 operations work on AIStor, which do not, and where they differ from AWS documentation. The [qualification plan](qualification-plan.md) puts tenancy before core S3. The owner agreed to do core S3 first, because it needs only the existing limited credential plus a few permissions, not an administrator credential. Tenancy and policies come straight after.
 
 ## Before the first new cluster run
 
 1. An independent review of the changes in `00323bc` and later (condition of closing [Phase 1B](phase-1b-entry-plan.md#exit-criteria)).
-2. Move the scenarios out of `engine.py` behind one small interface, without changing behavior.
+2. *Done.* The scenarios are in `scenarios.py`, separate from the engine.
 3. Let one run hold several scenarios, with one report. Today each run holds one.
-4. For each check, record the AWS documentation it is compared with, so the report can say same, different or unknown ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
-5. The owner agrees to the [report contents](#the-report).
+4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
+5. The owner updates the policy of the runner's user: `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
 ## Order
 
@@ -26,6 +26,8 @@ IDs are from the [scenario catalogue](scenario-catalogue.md).
 
 `S3-OBJ-001` and `S3-OBJ-003` are largely covered by `S3-OBJ-CRUD-001`; batch A adds what is missing. Bucket policies, CORS and encryption (`S3-BKT-002`, `S3-BKT-003`) belong to the tenancy and KMS stages.
 
+Batch A leaves out what the AWS pages read on 2026-12-26 do not state: copying an object onto itself, the error for a range outside the object, and what happens to tags when an object is overwritten.
+
 ## New safety work
 
 - **Unfinished uploads are resources.** They take space but do not show up in a normal listing. Each is registered with its upload ID and aborted in cleanup. If the reply to the create is lost, the upload has no marker; it can only be found by listing uploads for this run's exact key in this run's own bucket.
@@ -35,13 +37,11 @@ IDs are from the [scenario catalogue](scenario-catalogue.md).
 
 ## The report
 
-Each run writes `report.html`. It shows what the test is about, the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, and the permissions the test needs.
+Each run writes `report.html`. It shows what the test is about, the outcome, each check with expected and observed values, every request in order with its answer, time and request ID, the equivalent AWS CLI command, the permissions the test needs, the result compared with AWS documentation, and the policies attached to the bucket and to the test user. Reading the user's own policy uses the request that `mc` calls AccountInfo; whether AIStor answers it as expected is not confirmed. If not, the report says that the policy could not be read.
 
 | Still missing | Added with |
 |---|---|
 | Several scenarios on one page, with a summary | Step 3 above |
-| Same as or different from AWS, with the source | Step 4 above |
-| The policy attached to the bucket, if any, and the policy of the test user, read from the cluster | Before batch A. Reading a bucket policy needs `s3:GetBucketPolicy`. How a limited user can read its own policy on AIStor is still to be checked |
 | Policies that the tests set, for each user and bucket, and which requests they allowed or refused | The tenancy stage |
 | Comparison with the previous AIStor release | The first rerun on a new release |
 

@@ -32,7 +32,7 @@ Each test result includes:
 - capability and API IDs;
 - `documented_support_status`, its versioned evidence reference, and applicable AIStor release/build;
 - `observed_test_outcome` and reason for this execution;
-- independent `aws_parity` with its AWS documentation reference ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md); the field exists, but is always `UNKNOWN` until the comparison is built);
+- independent `aws_parity` with its AWS documentation reference ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md));
 - independent `cleanup_outcome`, cleanup attempts, retained-resource reasons, and registry references;
 - expected versus observed behavior;
 - request operation, sanitized parameters, HTTP status, relevant headers, and error code;

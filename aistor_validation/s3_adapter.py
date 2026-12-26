@@ -46,6 +46,8 @@ from .errors import (
 OWNED_PREFIX = "avf-"
 MARKER_TAG = "avf-ownership-marker"
 STAND_IN_HEADER = "x-avf-test-stand-in"
+ACCOUNT_INFO_PATH = "/minio/admin/v4/accountinfo"  # what mc calls AccountInfo; not yet seen to work on a cluster
+MAX_POLICY_BYTES = 20 * 1024  # the AWS limit for a bucket policy
 SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"
 MAX_SERVER_INFO_BYTES = 8 * 1024 * 1024
 AUTHORIZATION_CODES = {
@@ -56,7 +58,10 @@ BUSY_CODES = {
 }
 BUSY_STATUSES = {408, 429, 502, 503, 504}
 SUCCESS_STATUS = {"delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
-OBJECT_OPERATIONS = {"delete_object", "get_object", "head_object", "put_object"}
+OBJECT_OPERATIONS = {
+    "copy_object", "delete_object", "delete_object_tagging", "get_object", "get_object_tagging", "head_object",
+    "put_object", "put_object_tagging",
+}
 # Read by boto3 or Python directly: they load code, write TLS keys to disk or add headers.
 REFUSED_VARIABLES = (
     "AWS_LAMBDA_FUNCTION_NAME", "BOTOCORE_EXPERIMENTAL__PLUGINS", "BOTO_EXPERIMENTAL__ADD_PROXY_HOST_HEADER", "SSLKEYLOGFILE",
@@ -89,6 +94,7 @@ class S3Adapter:
             "s3:CreateBucket",
             "s3:DeleteBucket",
             "s3:DeleteObject",
+            "s3:GetBucketPolicy",
             "s3:GetBucketTagging",
             "s3:GetObject",
             "s3:ListBucket",
@@ -154,7 +160,7 @@ class S3Adapter:
                 response_checksum_validation="when_required",
             ),
         )
-        self._info_url = endpoint.rstrip("/") + SERVER_INFO_PATH
+        self._endpoint = endpoint.rstrip("/")
         self._signer = S3SigV4Auth(
             SigningCredentials(credentials.access_key, credentials.secret_key, credentials.session_token), "s3", region
         )
@@ -175,7 +181,7 @@ class S3Adapter:
         bucket, such as an administrator's. It cannot prove narrower limits. The caller compares the ID with the profile.
         """
         self.cluster_identity = self.aistor_version = self.server_count = None
-        headers, info = self._server_info()
+        headers, info = self._admin_read(SERVER_INFO_PATH)
         # A local port may be a tunnel to a real cluster, so a stand-in must identify itself.
         if self.execution_target == "LOCAL_STAND_IN" and headers.get(STAND_IN_HEADER) != "yes":
             raise UnexpectedAnswer("the local server is not the test stand-in")
@@ -199,13 +205,14 @@ class S3Adapter:
             self.server_count = len(servers)
         self.cluster_identity = identity
 
-    def _server_info(self) -> tuple[Any, dict[str, Any]]:
-        """The one admin request, sent like the S3 ones: once, with no redirect or proxy."""
+    def _admin_read(self, path: str) -> tuple[Any, dict[str, Any]]:
+        """A read-only admin request, sent like the S3 ones: once, with no redirect or proxy."""
         self.last_answer = {}
         with _transport_errors():
-            request = AWSRequest("GET", self._info_url, headers={"User-Agent": "aistor-validation"}, stream_output=True)
+            request = AWSRequest("GET", self._endpoint + path, headers={"User-Agent": "aistor-validation"}, stream_output=True)
             self._signer.add_auth(request)
             response = self._http.send(request.prepare())
+        self._remember({"HTTPStatusCode": response.status_code, "HTTPHeaders": response.headers})
         body = self._read_body(response.raw, MAX_SERVER_INFO_BYTES)
         if response.status_code in (401, 403):
             raise PermissionDenied("the service refused the credential or permission")
@@ -264,6 +271,95 @@ class S3Adapter:
         finally:
             stream.close()
         return body
+
+    def read_object(
+        self, bucket: str, key: str, *, byte_range: str | None = None, if_match: str | None = None,
+        if_none_match: str | None = None,
+    ) -> dict[str, Any]:
+        """Like get_object, but "not modified" and "condition failed" are answers, not errors."""
+        options = {"Range": byte_range, "IfMatch": if_match, "IfNoneMatch": if_none_match}
+        try:
+            answer = self._send("get_object", {200, 206}, Bucket=bucket, Key=key, **{k: v for k, v in options.items() if v})
+        except AdapterError:
+            status = self.last_answer.get("http_status")
+            if status in (304, 412) and "request_id" in self.last_answer:
+                return {"status": status, "body": b"", "etag": None, "content_range": None}
+            raise
+        return {
+            "status": self.last_answer["http_status"],
+            "body": self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes),
+            "etag": answer.get("ETag"),
+            "content_range": answer.get("ContentRange"),
+        }
+
+    def copy_object(self, bucket: str, source: str, key: str, metadata: dict[str, str] | None) -> None:
+        """Within one bucket. With ``metadata`` the copy gets that instead of the source's."""
+        _owned(bucket, source)
+        _owned(bucket, key)
+        options = {} if metadata is None else {"MetadataDirective": "REPLACE", "Metadata": metadata}
+        answer = self._send("copy_object", Bucket=bucket, Key=key, CopySource={"Bucket": bucket, "Key": source}, **options)
+        if not answer.get("CopyObjectResult", {}).get("ETag"):
+            raise UnexpectedAnswer("the copy was not confirmed with an ETag")
+        _refuse_versions(answer)
+
+    def put_object_tags(self, bucket: str, key: str, tags: dict[str, str]) -> None:
+        _owned(bucket, key)
+        tag_set = [{"Key": name, "Value": value} for name, value in tags.items()]
+        _refuse_versions(self._send("put_object_tagging", Bucket=bucket, Key=key, Tagging={"TagSet": tag_set}))
+
+    def get_object_tags(self, bucket: str, key: str) -> dict[str, str]:
+        try:
+            answer = self._send("get_object_tagging", Bucket=bucket, Key=key)
+        except ProductError as exc:
+            if exc.code == "NoSuchTagSet":
+                return {}
+            raise
+        try:
+            return {tag["Key"]: tag["Value"] for tag in answer["TagSet"]}
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the tags could not be understood") from None
+
+    def delete_object_tags(self, bucket: str, key: str) -> None:
+        _owned(bucket, key)
+        _refuse_versions(self._send("delete_object_tagging", {200, 204}, Bucket=bucket, Key=key))
+
+    def list_objects(
+        self, bucket: str, *, version: int = 2, prefix: str | None = None, delimiter: str | None = None,
+        max_keys: int | None = None, start_after: str | None = None, position: str | None = None,
+    ) -> dict[str, Any]:
+        """One page. ``position`` is the previous page's ``next``."""
+        options: dict[str, Any] = {"Prefix": prefix, "Delimiter": delimiter, "MaxKeys": max_keys}
+        if version == 2:
+            options.update(StartAfter=start_after, ContinuationToken=position)
+        else:
+            options.update(Marker=position)
+        answer = self._send(
+            "list_objects_v2" if version == 2 else "list_objects", Bucket=bucket,
+            **{name: value for name, value in options.items() if value is not None},
+        )
+        try:
+            keys = [entry["Key"] for entry in answer.get("Contents", [])]
+            prefixes = [entry["Prefix"] for entry in answer.get("CommonPrefixes", [])]
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the listing could not be understood") from None
+        if version == 2:
+            following = answer.get("NextContinuationToken")
+        else:  # AWS sends NextMarker only with a delimiter; otherwise the last key continues the listing
+            following = answer.get("NextMarker") or (keys[-1] if keys else None)
+        return {"keys": keys, "prefixes": prefixes, "truncated": answer.get("IsTruncated") is True, "next": following}
+
+    def read_bucket_policy(self, bucket: str) -> dict[str, Any] | None:
+        try:
+            text = self._send("get_bucket_policy", Bucket=bucket).get("Policy")
+        except AdapterError as exc:
+            if exc.code == "NoSuchBucketPolicy":
+                return None
+            raise
+        return _policy_document(text)
+
+    def read_own_policy(self) -> dict[str, Any]:
+        """The policy of the credential in use. The rest of the answer, such as bucket names, is dropped."""
+        return _policy_document(self._admin_read(ACCOUNT_INFO_PATH)[1].get("Policy"))
 
     def head_object(self, bucket: str, key: str) -> dict[str, Any]:
         answer = self._send("head_object", Bucket=bucket, Key=key)
@@ -328,7 +424,7 @@ class S3Adapter:
 
     # -- one request -------------------------------------------------------------
 
-    def _send(self, operation: str, **parameters: Any) -> dict[str, Any]:
+    def _send(self, operation: str, accept: set[int] | None = None, /, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
         self.last_answer = {}
         with _transport_errors():
@@ -339,7 +435,7 @@ class S3Adapter:
                 raise _service_error(operation, exc.response) from None
         metadata = answer["ResponseMetadata"]
         self._remember(metadata)
-        if not _from_s3(metadata) or metadata["HTTPStatusCode"] not in SUCCESS_STATUS.get(operation, {200}):
+        if not _from_s3(metadata) or metadata["HTTPStatusCode"] not in (accept or SUCCESS_STATUS.get(operation, {200})):
             raise UnexpectedAnswer("the answer is not a normal S3 success")
         return answer
 
@@ -408,6 +504,16 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,63}", code):
         error.code = code
     return error
+
+
+def _policy_document(value: Any) -> dict[str, Any]:
+    try:
+        document = json.loads(value) if isinstance(value, str) else value
+        if isinstance(document, dict) and len(json.dumps(document)) <= MAX_POLICY_BYTES:
+            return document
+    except (ValueError, RecursionError):
+        pass
+    raise UnexpectedAnswer("the policy could not be understood")
 
 
 def _refuse_versions(answer: dict[str, Any]) -> None:

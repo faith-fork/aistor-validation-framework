@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import html
+import json
 import shlex
 from pathlib import Path
 from typing import Any
 
 from .atomicio import atomic_write_json, atomic_write_text
 from .evidence import sanitize
+from .runner import REAL_TARGET
+from .scenarios import SCENARIOS, SOURCES_READ_ON
 
 
 CLEAN_CLEANUP_OUTCOMES = {"SUCCEEDED", "NOT_REQUIRED"}
@@ -26,29 +29,6 @@ RUN_REASONS = {
     "INTERRUPTED": "process_stopped_before_finishing",
     "ABORTED": "preflight_refused",
 }
-SCENARIO_FACTS = {
-    "S3-OBJ-CRUD-FAKE-001": {
-        "title": "Framework object CRUD vertical slice",
-        "capability_ids": ["S3-OBJECT-CRUD"],
-        "operations": ["CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
-    },
-    "S3-OBJ-CRUD-001": {
-        "title": "Small object put, get, head and delete",
-        "capability_ids": ["S3-OBJECT-CRUD"],
-        "operations": ["CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
-    },
-    "S3-BKT-PROBE-002": {
-        "title": "Bucket ownership probe, tag after create",
-        "capability_ids": ["S3-BUCKET-LIFECYCLE"],
-        "operations": ["CreateBucket", "PutBucketTagging", "HeadBucket", "GetBucketTagging", "DeleteBucket"],
-    },
-    "S3-BKT-PROBE-001": {  # retired; kept so that its one real run can still be reconciled
-        "title": "Bucket ownership probe",
-        "capability_ids": ["S3-BUCKET-LIFECYCLE"],
-        "operations": ["CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"],
-    },
-}
-
 _HEAD_BUCKET = "aws s3api head-bucket --bucket {bucket}"
 _HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
 COMMANDS = {
@@ -57,49 +37,26 @@ COMMANDS = {
     "InspectBucket": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}"),
     "DeleteBucket": ("aws s3api delete-bucket --bucket {bucket}",),
     "PutObject": ("aws s3api put-object --bucket {bucket} --key {key} --body FILE --metadata test-run-id=RUN,avf-ownership-marker=MARKER",),
+    "CopyObject": ("aws s3api copy-object --bucket {bucket} --key {key} --copy-source BUCKET/KEY",),
+    "PutObjectTagging": ("aws s3api put-object-tagging --bucket {bucket} --key {key} --tagging 'TagSet=[{{Key=NAME,Value=VALUE}}]'",),
+    "GetObjectTagging": ("aws s3api get-object-tagging --bucket {bucket} --key {key}",),
+    "DeleteObjectTagging": ("aws s3api delete-object-tagging --bucket {bucket} --key {key}",),
+    "ListObjectsV2": ("aws s3api list-objects-v2 --bucket {bucket}",),
+    "ListObjects": ("aws s3api list-objects --bucket {bucket}",),
+    "GetBucketPolicy": ("aws s3api get-bucket-policy --bucket {bucket}",),
     "GetObject": ("aws s3api get-object --bucket {bucket} --key {key} FILE",),
     "HeadObject": (_HEAD_OBJECT,),
     "InspectObject": (_HEAD_OBJECT,),
     "DeleteObject": ("aws s3api delete-object --bucket {bucket} --key {key}",),
 }
-_OBJECT_ABOUT = (
-    "Can an application store a small file, read it back unchanged, see its details, and delete it? The test creates its "
-    "own bucket, stores one text file of about 30 bytes, reads it back and compares it, checks its size and metadata, "
-    "deletes it, and then deletes the bucket.",
-    "It does not cover large files, versioning, policies, encryption or replication.",
-)
-_PROBE_LIMIT = "It does not cover objects. A failure means that the framework's own safety rule does not work here, not that AIStor is faulty."
-ABOUT = {
-    "S3-OBJ-CRUD-FAKE-001": _OBJECT_ABOUT,
-    "S3-OBJ-CRUD-001": _OBJECT_ABOUT,
-    "S3-BKT-PROBE-002": (
-        "Can the framework prove which buckets it created, so that it never deletes someone else's? The test creates one "
-        "empty bucket, tags it, reads the tag back, tries to create the same bucket again, which must be refused, and "
-        "then deletes it.",
-        _PROBE_LIMIT,
-    ),
-    "S3-BKT-PROBE-001": (
-        "Does the cluster store a tag that is sent together with the request to create a bucket? This test was replaced "
-        "by S3-BKT-PROBE-002.",
-        _PROBE_LIMIT,
-    ),
-}
-CHECKS = {
-    "get_object_payload_matches": "The content read back is the content that was stored (SHA-256)",
-    "head_content_length_matches": "The reported size is right",
-    "head_metadata_matches": "The metadata was kept",
-    "head_ownership_marker_matches": "The ownership marker was kept",
-    "delete_object_removed_payload": "The object is gone after the delete",
-    "tag_set_after_create_is_stored": "The bucket tag was stored",
-    "repeated_create_conflicts": "Creating the same bucket again is refused",
-    "delete_bucket_removed_it": "The bucket is gone after the delete",
-}
+CHECKS = {check.name: check for scenario in SCENARIOS.values() for check in scenario.checks}
+PARITY = {"SAME": "same", "DIFFERENT": "different; needs review"}
 STYLE = (
     "body{font-family:sans-serif;margin:2rem;color:#1a1a1a;background:#fff;line-height:1.45}"
     "table{border-collapse:collapse;margin-bottom:1.5rem;font-size:.9rem}"
     "th,td{border:1px solid #767676;padding:.3rem .6rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}"
     "th{background:#eee}code{white-space:pre-wrap}small{font-weight:normal}"
-    "tr.check{background:#e8f5e9}tr.error{background:#fff4d6}tr.bad{background:#fde0de}"
+    "pre{background:#f6f6f6;border:1px solid #ccc;padding:.6rem;overflow-x:auto}tr.check{background:#e8f5e9}tr.error{background:#fff4d6}tr.bad{background:#fde0de}"
     "strong.ok{color:#0b6623}strong.bad{color:#a30000}strong.unsure{color:#7a4b00}"
     ".notice{border:3px solid #a30000;padding:1rem;font-weight:bold}"
 )
@@ -121,6 +78,7 @@ def build_report(
 ) -> dict[str, Any]:
     """Arrange engine state as report version 2 (schemas/run-v2.schema.json)."""
     limits = profile["environment"]["limits"]
+    scenario = SCENARIOS[state["scenario_id"]]
     started = state["scenario_started_at_utc"]
     preflight = {"PASSED_FAKE_SIMULATION": "PASSED"}
     records = [_evidence_record(number, state, record) for number, record in enumerate(evidence, start=1)]
@@ -138,7 +96,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **({"ownership_probe": state["ownership_probe"]} if "ownership_probe" in state else {}),
+            **{key: state[key] for key in ("ownership_probe", "policies") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -169,7 +127,9 @@ def build_report(
         ],
         "scenarios": [
             {
-                **SCENARIO_FACTS[state["scenario_id"]],
+                "title": scenario.title,
+                "capability_ids": list(scenario.capability_ids),
+                "operations": list(scenario.operations),
                 **{
                     key: state[key]
                     for key in (
@@ -182,8 +142,7 @@ def build_report(
                 "test_identity_aliases": [state["test_identity_alias"]],
                 "permission_preflight": preflight.get(state["permission_preflight"], state["permission_preflight"]),
                 "documented_support_reference": None,
-                "aws_parity": "UNKNOWN",  # needs a documented comparison and a real cluster (ADR-0005)
-                "aws_parity_reference": None,
+                **_parity(state),
                 "retained_resource_reasons": [
                     f"retained by policy: {record['resource_id']}"
                     for record in registry
@@ -199,6 +158,20 @@ def build_report(
         "evidence": records,
         "resource_registry": registry,
     }
+
+
+def _parity(state: dict[str, Any]) -> dict[str, Any]:
+    """Compared with AWS documentation, and only from a real cluster (ADR-0005)."""
+    url = SCENARIOS[state["scenario_id"]].aws_reference
+    outcome = (state["observed_test_outcome"], state["reason"])
+    parity = {
+        ("PASS", "scenario_assertions_passed"): "SAME",
+        ("FAIL", "assertion_failed"): "DIFFERENT",
+    }.get(outcome, "UNKNOWN")
+    if state["execution_target"] != REAL_TARGET or not url or parity == "UNKNOWN":
+        return {"aws_parity": "UNKNOWN", "aws_parity_reference": None}
+    reference = {"url": url, "accessed_on": SOURCES_READ_ON, "applies_to": "AWS S3 documentation; other pages per check"}
+    return {"aws_parity": parity, "aws_parity_reference": reference}
 
 
 def _evidence_record(number: int, state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
@@ -232,7 +205,7 @@ def _fields_table(record: dict[str, Any]) -> str:
     """Every field except tables shown separately; nested values as readable text."""
     rows = []
     for key, value in sorted(record.items()):
-        if key == "assertions":
+        if key in ("assertions", "policies"):
             continue
         if isinstance(value, dict):
             value = ", ".join(f"{name}: {child}" for name, child in sorted(value.items()))
@@ -296,8 +269,24 @@ def _steps(evidence: list[dict[str, Any]]) -> str:
     return f"<table><tr>{head}</tr>{''.join(rows)}</table>"
 
 
+def _policies(policies: list[dict[str, Any]] | None) -> str:
+    if policies is None:
+        return "<p>This run did not read which policies were attached to the bucket or to the test user.</p>"
+    parts = ["<p>No test attaches or changes a policy yet. This is what the cluster reported during the run:</p>"]
+    for policy in policies:
+        whose = "Test user" if policy["attached_to"] == "user" else f"Bucket {policy['name']}"
+        text = {
+            "ATTACHED": "policy in force" if policy["attached_to"] == "user" else "a policy is attached",
+            "NONE": "no policy is attached",
+        }.get(policy["status"], f"could not be read ({policy['detail']})")
+        parts.append(f"<h3>{html.escape(whose)}: {html.escape(text)}</h3>")
+        if policy["document"] is not None:
+            parts.append(f"<pre>{html.escape(json.dumps(policy['document'], indent=2, sort_keys=True))}</pre>")
+    return "".join(parts)
+
+
 def _plain(name: str) -> str:
-    return CHECKS.get(name, str(name).replace("_", " "))
+    return CHECKS[name].text if name in CHECKS else str(name).replace("_", " ")
 
 
 def _outcome(value: str | None) -> str:
@@ -323,15 +312,17 @@ def render_html(report: dict[str, Any]) -> str:
             f"<p>Test: {_outcome(scenario.get('observed_test_outcome'))} ({html.escape(_plain(str(scenario.get('reason'))))}). "
             f"Cleanup: {_outcome(scenario.get('cleanup_outcome'))}.</p>"
         )
-        about = ABOUT.get(scenario["scenario_id"], ())
-        if about:
-            parts.append("<h3>What this test is about</h3>" + "".join(f"<p>{html.escape(text)}</p>" for text in about))
+        known = SCENARIOS.get(scenario["scenario_id"])
+        if known:
+            parts.append(f"<h3>What this test is about</h3><p>{html.escape(known.about)}</p><p>{html.escape(known.limits)}</p>")
+        parts.append(f"<p>Compared with AWS documentation: <strong>{PARITY.get(scenario.get('aws_parity'), 'not compared')}</strong></p>")
         parts.append("<h3>What was checked</h3>")
         parts.append(
             _table(
-                ("Check", "Result", "Expected", "Observed", "Name"),
+                ("Check", "Result", "Expected", "Observed", "Name", "AWS documentation"),
                 [
-                    (_plain(a["name"]), "passed" if a["passed"] is True else "FAILED", a["expected"], a["observed"], a["name"])
+                    (_plain(a["name"]), "passed" if a["passed"] is True else "FAILED", a["expected"], a["observed"], a["name"],
+                     (CHECKS[a["name"]].source if a["name"] in CHECKS else None) or "not cited")
                     for a in scenario["assertions"]
                 ],
             )
@@ -342,15 +333,12 @@ def render_html(report: dict[str, Any]) -> str:
     parts.append(
         "<p>The framework sends these requests with boto3, not with the AWS CLI. The commands show the same operation "
         "and need your own <code>--endpoint-url</code> and credential. An error can be the expected answer: the "
-        "checks decide. The run's check of the cluster's identity is not listed.</p>"
+        "checks decide. Options of a request, such as a byte range, are not shown yet. The run's check of the cluster's identity is not listed.</p>"
     )
     parts.append(_steps(report.get("evidence", [])))
     parts.append("<h2>Access and policies</h2>")
-    parts.append(
-        "<ul><li><strong>Bucket policy:</strong> this framework version never sets one, and does not read whether one is "
-        "attached.</li><li><strong>User policy:</strong> not read from the cluster, so it is not shown here.</li></ul>"
-        "<p>The test user needs these permissions:</p>"
-    )
+    parts.append(_policies(report["run"].get("policies")))
+    parts.append("<p>The test user needs these permissions:</p>")
     for scenario in report["scenarios"]:
         items = "".join(f"<li><code>{html.escape(str(p))}</code></li>" for p in scenario.get("required_permissions", []))
         parts.append(f"<ul>{items}</ul>")

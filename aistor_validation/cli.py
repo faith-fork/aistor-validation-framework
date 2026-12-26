@@ -18,7 +18,7 @@ from typing import Any, Iterator, NoReturn, Sequence
 
 from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
 from .credentials import CredentialError, Credentials, load_credentials
-from .engine import DEFAULT_SETTLE_SECONDS, REQUIRED_ASSERTIONS, SCENARIO_ID, InvalidRunId, RunConflict, RunEngine, validate_run_id
+from .engine import DEFAULT_SETTLE_SECONDS, RUNNABLE, SCENARIO_ID, InvalidRunId, RunConflict, RunEngine, validate_run_id
 from .errors import AdapterError
 from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--output-dir", type=Path, required=True, help="local directory for run evidence")
     for command in (run, reconcile, check):
         command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
-    run.add_argument("--scenario", choices=sorted(REQUIRED_ASSERTIONS), default=SCENARIO_ID)
+    run.add_argument("--scenario", choices=sorted(RUNNABLE), default=SCENARIO_ID)
     run.add_argument("--probe-run", metavar="RUN_ID", help="passing ownership probe on this cluster; needed for other real scenarios")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(

@@ -22,10 +22,12 @@ from aistor_validation.errors import (
     RequestNotSent,
     RequestTimeout,
     ResourceAlreadyExists,
+    ResourceNotFound,
     ResponseLost,
 )
 from aistor_validation.evidence import sanitize
 from aistor_validation.s3_adapter import Credentials, S3Adapter, ServiceBusy, UnexpectedAnswer
+from aistor_validation.scenarios import SCENARIOS
 from tests.s3_stub import Stub, send
 
 
@@ -90,6 +92,14 @@ class OperationTests(AdapterTestCase):
         self.fails(BucketVersioned, self.adapter.head_object, BUCKET, KEY)
         self.fails(BucketVersioned, self.adapter.delete_object, BUCKET, KEY, applied=True)
         self.fails(BucketVersioned, self.adapter.inspect_resource, "object", f"{BUCKET}/{KEY}")
+
+    def test_only_failed_conditions_are_answers_to_a_read(self):
+        for status, code, kind in ((403, "AccessDenied", PermissionDenied), (404, "NoSuchKey", ResourceNotFound),
+                                   (416, "InvalidRange", ProductError)):
+            self.stub.answers["GetObject"] = (status, code, None)
+            self.fails(kind, self.adapter.read_object, BUCKET, KEY)
+        self.stub.answers["GetObject"] = (412, "PreconditionFailed", {"x-amz-request-id": None})  # not from S3
+        self.fails(UnexpectedAnswer, self.adapter.read_object, BUCKET, KEY)
 
     def test_delete_marker_alone_means_versioned(self):
         with patch.object(self.adapter, "_send", return_value={"DeleteMarker": True}):
@@ -300,7 +310,7 @@ class ConfigurationTests(AdapterTestCase):
         path = Path(__file__).resolve().parents[1] / "examples/runner-policy.json"
         statements = json.loads(path.read_text(encoding="utf-8"))["Statement"]
         allowed = {action for s in statements if s["Effect"] == "Allow" for action in s["Action"]}
-        self.assertEqual(allowed, S3Adapter.REQUIRED_PERMISSIONS | {"admin:ServerInfo"})
+        self.assertEqual(allowed, S3Adapter.REQUIRED_PERMISSIONS.union(*(s.permissions for s in SCENARIOS.values())) | {"admin:ServerInfo"})
         for statement in statements:
             if statement["Effect"] == "Allow":
                 self.assertTrue(all(r.startswith("arn:aws:s3:::avf-") for r in statement.get("Resource", [])))

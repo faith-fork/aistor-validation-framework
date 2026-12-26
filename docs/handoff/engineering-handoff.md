@@ -34,7 +34,7 @@ The capability inventory and scenario catalogue are drafts. The built-in IAM fix
 
 This workstream makes these contracts explicit before framework implementation:
 
-- `documented_support_status`, `observed_test_outcome`, `aws_parity` (not implemented yet), and `cleanup_outcome` are separate fields. For example, `DOCUMENTED_SUPPORTED` can coexist with `FAIL`, and a passing test can coexist with failed cleanup.
+- `documented_support_status`, `observed_test_outcome`, `aws_parity`, and `cleanup_outcome` are separate fields. For example, `DOCUMENTED_SUPPORTED` can coexist with `FAIL`, and a passing test can coexist with failed cleanup.
 - Run identity includes exact AIStor version/build, verified cluster identity, profile/catalogue revision, test identity alias, relevant configuration, and evidence references.
 - Resource registry entries bind resource type/name to run ID, cluster identity, scenario, lifecycle state, and cleanup status. Cleanup refuses unregistered or ambiguous resources.
 - Evidence is sanitized, integrity-addressable, and persisted outside clusters before final cluster teardown.
@@ -71,7 +71,7 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 1. Phase 1A (at `c2ff277`), Phase 0B (at `bd03e61`), Phase 0D, the safety code and the S3 adapter (at `2aadf25`) are approved.
 2. [ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md) is accepted, and the owner closed Phase 1B at `df775fc`. **Before the next cluster run,** `00323bc` and later changes need an independent review. The small object test has passed on `cl1miniossl` ([result](../testing/phase-1b-entry-plan.md#result-of-the-second-object-run)); the [exit criteria](../testing/phase-1b-entry-plan.md#exit-criteria) are listed there.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
-4. Next is the [core S3 plan](../testing/core-s3-plan.md), a draft for the owner. Keep the Keycloak layout open.
+4. Next is the [core S3 plan](../testing/core-s3-plan.md). Its batch A is built and tested only locally. Keep the Keycloak layout open.
 5. Do not run anything on a cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
 
 ## Open questions

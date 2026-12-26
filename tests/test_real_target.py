@@ -16,10 +16,11 @@ from unittest.mock import patch
 from aistor_validation import atomicio, cli, credentials, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
-from aistor_validation.engine import OBJECT_ID, PROBE_ID, RunConflict
+from aistor_validation.engine import RunConflict
 from aistor_validation.package import file_sha256, write_manifest
 from aistor_validation.errors import PermissionDenied, RequestTimeout
 from aistor_validation.fake_s3 import SimulatedInterruption
+from aistor_validation.scenarios import OBJECT_ID, PROBE_ID, SCENARIOS
 from aistor_validation.s3_adapter import CredentialNotLimited, S3Adapter, ServiceBusy, UnexpectedAnswer
 from tests.s3_stub import Stub, send
 from tests.schema_check import errors
@@ -260,6 +261,12 @@ class ObjectTests(RealTargetTestCase):
         self.assertTrue(report["clean_pass"])
         self.assertEqual({r["state"] for r in report["resource_registry"]}, {"DELETE_CONFIRMED"})
         self.assertEqual(sorted(r["resource_type"] for r in report["resource_registry"]), ["bucket", "object"])
+
+    def test_unreviewed_scenario_is_refused_even_with_a_passing_probe(self):
+        for number, scenario in enumerate(sorted(n for n, s in SCENARIOS.items() if s.steps and not s.on_real_cluster)):
+            with self.subTest(scenario):
+                code, _ = self.cli("run", "--scenario", scenario, "--probe-run", "probe", run_id=f"no-{number}")
+                self.assertEqual((code, self.stub.requests), (2, []))
 
     def test_probe_run_must_be_named(self):
         self.assertEqual(self.objects(probe=None)[0], 2)

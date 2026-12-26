@@ -75,3 +75,7 @@ class StorageFull(AdapterError):
 
     code = "StorageFull"
     category = "capacity"
+
+
+class AssertionMismatch(Exception):
+    """An observed value did not match the scenario contract. Not an adapter error."""

@@ -176,7 +176,7 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Contract | Today | Needed before |
 |---|---|---|
 | Ownership, recovery and per-run lock | Implemented against the fake | Done for Phase 1A |
-| `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` is always `UNKNOWN` | Review before Phase 1B |
+| `run_status`, cancellation and report version 2 | Implemented against the fake. `aws_parity` follows [ADR-0005](../decisions/ADR-0005-aws-parity-model.md) | Review before Phase 1B |
 | One runner host per cluster | Implemented in `runner.py`. A simulation uses a lock beside its simulated cluster; the fixed host directory is used only by a real target, first used by the probe runs | Done |
 | Dedicated runner credential | Created on the first lab cluster; read-only checks passed on 2026-12-26. Not created on the second. Used by the probe runs | Done for the first cluster |
 | Terminal redaction of resolved credentials | Implemented. The credential is read from its private file and registered before anything is printed. Tested with synthetic values and used by the probe runs | Done |

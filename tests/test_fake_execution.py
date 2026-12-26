@@ -29,7 +29,8 @@ from aistor_validation.fake_s3 import (
 )
 from aistor_validation.package import file_sha256, verify_package
 from aistor_validation.registry import OwnershipViolation, ResourceRegistry, resource_prefix
-from aistor_validation.reporting import ABOUT, SCENARIO_FACTS, render_html, write_reports
+from aistor_validation.reporting import render_html, write_reports
+from aistor_validation.scenarios import SCENARIO_ID, SCENARIOS
 from tests import crash_runner
 from tests.schema_check import errors
 
@@ -731,8 +732,8 @@ class ReportTests(TemporaryDirectoryTestCase):
         self.assertIn("<code>s3:PutObject</code>", page)
 
     def test_every_scenario_says_what_it_is_about(self):
-        self.assertEqual(set(ABOUT), set(SCENARIO_FACTS))
-        self.assertIn(ABOUT["S3-OBJ-CRUD-FAKE-001"][0], (self.finished_run() / "report.html").read_text(encoding="utf-8"))
+        self.assertTrue(all(scenario.about and scenario.limits for scenario in SCENARIOS.values()))
+        self.assertIn(SCENARIOS[SCENARIO_ID].about, (self.finished_run() / "report.html").read_text(encoding="utf-8"))
 
     def test_html_shows_a_request_without_a_result_and_a_failed_check(self):
         report = read_json(self.finished_run() / "run.json")

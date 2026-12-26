@@ -555,6 +555,51 @@
               "pattern": "^[0-9a-f]{64}$"
             }
           }
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "attached_to",
+              "name",
+              "status",
+              "detail",
+              "document"
+            ],
+            "properties": {
+              "attached_to": {
+                "enum": [
+                  "user",
+                  "bucket"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "ATTACHED",
+                  "NONE",
+                  "NOT_READABLE"
+                ]
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "document": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
         }
       }
     },

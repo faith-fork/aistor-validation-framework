@@ -1,9 +1,8 @@
-"""Run lifecycle, scenarios, cleanup and recovery, and the gate in front of real clusters."""
+"""Run lifecycle, cleanup and recovery, and the gate in front of real clusters."""
 
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import itertools
 import json
 import os
@@ -18,41 +17,22 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, BucketVersioned, ResourceAlreadyExists
+from .errors import AdapterError, AssertionMismatch, BucketVersioned, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
 from .registry import OwnershipViolation, ResourceRegistry, new_ownership_marker
 from .reporting import build_report, is_clean_pass, write_reports
 from .runner import REAL_TARGET, SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
+from .scenarios import PROBE_ID, SCENARIO_ID, SCENARIOS
 
 if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
-PROBE_ID = "S3-BKT-PROBE-002"
-OBJECT_ID = "S3-OBJ-CRUD-001"
-REAL_SCENARIOS = {PROBE_ID, OBJECT_ID}  # all that may run against a real cluster
-CATALOGUE_REVISION = "2026-12-26.5"
+CATALOGUE_REVISION = "2026-12-26.6"
 SUPPORT_STATUS = "UNKNOWN"
-PAYLOAD = b"aistor-validation CRUD payload\n"
-CRUD_ASSERTIONS = (
-    "get_object_payload_matches",
-    "head_content_length_matches",
-    "head_metadata_matches",
-    "head_ownership_marker_matches",
-    "delete_object_removed_payload",
-)
-REQUIRED_ASSERTIONS = {
-    SCENARIO_ID: CRUD_ASSERTIONS,
-    OBJECT_ID: CRUD_ASSERTIONS,
-    PROBE_ID: (
-        "tag_set_after_create_is_stored",
-        "repeated_create_conflicts",
-        "delete_bucket_removed_it",
-    ),
-}
+RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
 # How long an unanswered create may still take effect on the server.
 DEFAULT_SETTLE_SECONDS = 300
@@ -75,10 +55,6 @@ class RunConflict(RuntimeError):
 
 class InvalidRunId(ValueError):
     """The run ID is not a safe directory name."""
-
-
-class AssertionMismatch(Exception):
-    """An observed value did not match the scenario contract."""
 
 
 class RunCancelled(Exception):
@@ -124,7 +100,7 @@ class RunEngine:
         """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
-        if target not in SIMULATED_TARGETS | {REAL_TARGET} or scenario_id not in REQUIRED_ASSERTIONS:
+        if target not in SIMULATED_TARGETS | {REAL_TARGET} or scenario_id not in RUNNABLE:
             raise ValueError("unknown target or scenario")
         if target != "FAKE_ADAPTER":
             limits = profile["environment"]["limits"]
@@ -138,6 +114,7 @@ class RunEngine:
         self.adapter = adapter
         self.known_secrets = known_secrets
         self.scenario_id = scenario_id
+        self.scenario = SCENARIOS[scenario_id]
         self.real_cluster = real_cluster
         self.probe_run = None if probe_run is None else validate_run_id(probe_run, known_secrets)
         self.cluster = profile["environment"]["clusters"][0]
@@ -212,8 +189,10 @@ class RunEngine:
             raise RunConflict(str(exc)) from exc
 
     def run(self) -> dict[str, Any]:
-        if self.adapter.execution_target == REAL_TARGET and self.scenario_id not in REAL_SCENARIOS:
-            raise RunConflict(f"only {', '.join(sorted(REAL_SCENARIOS))} may run against a real cluster")
+        if self.adapter.execution_target == REAL_TARGET and not self.scenario.on_real_cluster:
+            raise RunConflict("this scenario may not run against a real cluster yet")
+        if self.adapter.execution_target == "FAKE_ADAPTER" and not self.scenario.in_fake:
+            raise RunConflict("the simulated cluster does not support this scenario")
         if self._needs_probe() and self.probe_run is None:
             raise RunConflict(f"name a passing {PROBE_ID} run with --probe-run first")
         with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
@@ -243,7 +222,7 @@ class RunEngine:
             "aistor_version": None,
             "server_count": None,
             "permission_preflight": "NOT_RUN",
-            "required_permissions": sorted(self.adapter.REQUIRED_PERMISSIONS),
+            "required_permissions": sorted(self.adapter.REQUIRED_PERMISSIONS | self.scenario.permissions),
             "test_identity_alias": self.profile["test_identity_alias"],
             "documented_support_status": SUPPORT_STATUS,
             "observed_test_outcome": "INCONCLUSIVE",
@@ -293,7 +272,7 @@ class RunEngine:
                 reason="insufficient_test_permissions",
                 missing_permissions=sorted(missing),
             )
-        if len(PAYLOAD) > self.limits["max_object_size_bytes"]:
+        if self.scenario.largest_object > self.limits["max_object_size_bytes"]:
             return self._finish(
                 run_status="COMPLETED", observed_test_outcome="SKIPPED", reason="payload_exceeds_max_object_size"
             )
@@ -344,7 +323,7 @@ class RunEngine:
                 and is_clean_pass({**run, **scenario})
                 and run["run_id"] == self.probe_run
                 and scenario["scenario_id"] == PROBE_ID
-                and [a["name"] for a in scenario["assertions"]] == list(REQUIRED_ASSERTIONS[PROBE_ID])
+                and [a["name"] for a in scenario["assertions"]] == [check.name for check in SCENARIOS[PROBE_ID].checks]
                 and run["execution_target"] == REAL_TARGET
                 and cluster["observed_identity"] == self.adapter.cluster_identity
                 and cluster["aistor_version"] == self.adapter.aistor_version
@@ -356,7 +335,8 @@ class RunEngine:
 
     def _execute_scenario(self) -> tuple[str, str]:
         try:
-            self._bucket_probe() if self.scenario_id == PROBE_ID else self._crud_scenario()
+            self._record_policy("user", "test user", "ReadUserPolicy", lambda: self.adapter.read_own_policy())
+            self.scenario.steps(self)
         except AssertionMismatch as exc:
             # The first says "our ownership rule does not work here", not "the product is wrong".
             return "FAIL", "ownership_rule_not_supported" if str(exc) in OWNERSHIP_RULE else "assertion_failed"
@@ -368,74 +348,12 @@ class RunEngine:
             self._evidence("ScenarioError", self.scenario_id, "ERROR", error_type=type(exc).__name__, category=category)
             return outcome, reason
         assertions = self.state["assertions"]
-        if [a["name"] for a in assertions] != list(REQUIRED_ASSERTIONS[self.scenario_id]) or not all(a["passed"] for a in assertions):
+        if [a["name"] for a in assertions] != [check.name for check in self.scenario.checks]:
             return "ERROR", "required_assertions_incomplete"
+        if not all(a["passed"] is True for a in assertions):  # some checks do not stop the scenario
+            return "FAIL", "assertion_failed"
         simulated = self.adapter.execution_target in SIMULATED_TARGETS
         return "PASS", "scenario_assertions_passed" + ("_in_simulation_only" if simulated else "")
-
-    def _bucket_probe(self) -> None:
-        """Is a bucket ours if its create was confirmed and it then carries our tag?"""
-        marker = self.registry.marker
-        bucket = f"{self.registry.prefix}probe"
-
-        bucket_id = self._create_bucket(bucket)
-        stored = self._inspect("bucket", bucket)["ownership_marker"]
-        # Even without the tag, the decision needs the answer to the repeated create.
-        tag_stored = self._assert("tag_set_after_create_is_stored", bucket, marker, stored, stop=False)
-
-        self._checkpoint()
-        try:  # creates nothing new, so it needs no record of its own
-            self._call("CreateBucket", bucket, lambda: self.adapter.create_bucket(bucket), mutation=True)
-            repeated = "success"
-        except ResourceAlreadyExists:
-            repeated = "conflict"
-        self._assert("repeated_create_conflicts", bucket, "conflict", repeated)
-        if not tag_stored:
-            raise AssertionMismatch("tag_set_after_create_is_stored")
-
-        self._checkpoint()
-        self._delete_owned("bucket", bucket, self._inspect("bucket", bucket), lambda: self.adapter.delete_bucket(bucket))
-        self._assert("delete_bucket_removed_it", bucket, "absent", self._presence("bucket", bucket))
-        self.registry.set_state(bucket_id, "DELETE_CONFIRMED")
-
-    def _crud_scenario(self) -> None:
-        prefix = self.registry.prefix
-        marker = self.registry.marker
-        bucket = f"{prefix}crud"
-        key = f"{prefix}payload.txt"
-        object_name = f"{bucket}/{key}"
-        metadata = {"test-run-id": self.run_id, "avf-ownership-marker": marker}
-
-        self._create_bucket(bucket)
-        object_id = self._create(
-            "object",
-            object_name,
-            "PutObject",
-            lambda: self.adapter.put_object(bucket, key, PAYLOAD, metadata),
-            content_length=len(PAYLOAD),
-        )
-
-        body = self._call("GetObject", object_name, lambda: self.adapter.get_object(bucket, key))
-        self._assert(
-            "get_object_payload_matches",
-            object_name,
-            hashlib.sha256(PAYLOAD).hexdigest(),
-            hashlib.sha256(body).hexdigest(),
-        )
-        head = self._call("HeadObject", object_name, lambda: self.adapter.head_object(bucket, key))
-        self._assert("head_content_length_matches", object_name, len(PAYLOAD), head["content_length"])
-        self._assert("head_metadata_matches", object_name, self.run_id, head["metadata"].get("test-run-id"))
-        self._assert(
-            "head_ownership_marker_matches", object_name, marker, head["metadata"].get("avf-ownership-marker")
-        )
-
-        self._checkpoint()
-        self._delete_owned("object", object_name, self._inspect("object", object_name),
-                           lambda: self.adapter.delete_object(bucket, key))
-        self._assert(
-            "delete_object_removed_payload", object_name, "absent", self._presence("object", object_name)
-        )
-        self.registry.set_state(object_id, "DELETE_CONFIRMED")
 
     def _create(
         self, resource_type: str, name: str, operation: str, action: Callable[[], Any], **fields: Any
@@ -478,7 +396,35 @@ class RunEngine:
         resource_id = self._create("bucket", name, "CreateBucket", lambda: self.adapter.create_bucket(name))
         marker = self.registry.marker
         self._call("PutBucketTagging", name, lambda: self.adapter.tag_bucket(name, marker), mutation=True)
+        self._record_policy("bucket", name, "GetBucketPolicy", lambda: self.adapter.read_bucket_policy(name))
         return resource_id
+
+    def _change(self, resource_type: str, name: str, operation: str, action: Callable[[], Any]) -> None:
+        """Change something this run has created. Its marker must survive, or cleanup will not touch it."""
+        self._checkpoint()
+        record = self.registry.assert_owned(
+            cluster_alias=self.cluster["alias"],
+            cluster_identity=self.adapter.cluster_identity,
+            resource_type=resource_type,
+            name=name,
+        )
+        if record["state"] != "CREATE_CONFIRMED":
+            raise OwnershipViolation("only a confirmed resource of this run may be changed")
+        self._call(operation, name, action, mutation=True)
+
+    def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
+        """For the report only: whatever happens here, it does not change the outcome."""
+        if self.adapter.execution_target == "FAKE_ADAPTER":
+            return
+        entry = {"attached_to": kind, "name": name, "status": "NOT_READABLE", "detail": None, "document": None}
+        try:
+            document = self._call(operation, name, read)
+            entry.update(status="NONE" if document is None else "ATTACHED", document=document)
+        except RunCancelled:
+            raise
+        except Exception as exc:
+            entry["detail"] = str(getattr(exc, "code", type(exc).__name__))
+        self._persist_state(policies=[*self.state.get("policies", []), entry])
 
     def _refused_and_absent(self, resource_type: str, name: str) -> bool:
         """A refusal alone proves nothing: the create may have worked before a later step was refused."""

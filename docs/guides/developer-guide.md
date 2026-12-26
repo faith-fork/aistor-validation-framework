@@ -8,7 +8,8 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 |---|---|
 | `cli.py` | Commands, exit codes, safe error output |
 | `config.py` | Profile validation and attestation digest |
-| `engine.py` | Run lifecycle, scenario, cleanup, recovery |
+| `engine.py` | Run lifecycle, cleanup, recovery, gate for real clusters |
+| `scenarios.py` | Each test: what it is about, its checks and steps |
 | `registry.py` | Ownership records and their integrity |
 | `credentials.py` | Reads the test credential from its private file |
 | `fake_s3.py` | Simulated cluster, fault injection, on-disk variant |
@@ -78,10 +79,10 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Versioned buckets.** Scenarios that store objects stop with `bucket_is_versioned` when an answer carries a version ID or delete marker, and leave the object for an administrator. The credential cannot delete versions. Support this properly before adding a versioning scenario.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence. A create that takes effect later leaves an empty bucket recorded as `NOT_CREATED`.
-- **The engine contains its scenarios.** There are two kinds. Extract a scenario interface when adding a third.
+- **One scenario per run.** Several scenarios in one run, with one report, are not built yet. The in-process fake supports only the first scenarios; the others need the S3 stand-in in `tests/`.
 - **The probe requirement is not tamper-proof** either: someone who can write to the output directory can fake a passing probe run.
 - **The AIStor release is read once,** at the start of a run. A change during the run is not noticed.
-- **The report does not show the policy in force,** only the permissions a scenario needs. It also omits the read-only identity and credential checks at the start of a run.
+- **Reading the test user's own policy is unconfirmed on AIStor.** If the answer is not understood, the report says so, and the outcome does not change. The report omits options of a request, such as a byte range, and the read-only identity and credential checks at the start of a run.
 - **Bucket quotas.** A refusal because of a quota is reported as `FAIL / product_error`. AIStor's error code for it is not confirmed.
 - **The registry digest is not tamper-proof.** It detects damage and casual edits. Someone who can rewrite the file can recompute it, so protect the run directory.
 - **Redaction recognizes shapes and known values.** A random secret passed as an ordinary label or path cannot be detected, and is printed as given.
