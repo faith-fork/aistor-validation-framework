@@ -111,3 +111,21 @@ A fourth review, at `d9e6453`, covered them. It found no wrong deletion, no leak
 | L8, L9 | Low | Format rule unclear; outdated documents | Corrected |
 
 These latest fixes were checked only by their author. The owner accepted ADR-0007 afterwards, on 2026-12-26.
+
+A fifth review, by a separate Claude agent at `dc52f2c`, covered the fixes in `00323bc`, the core S3 tests and the policy display. It found no wrong deletion, no leak and no way to run an unreviewed scenario on a real cluster, and requested **changes**.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | Medium | An unanswered overwrite that lands late brought back an object recorded as deleted | The change is recorded before it is sent; the object counts as deleted only once its bucket is gone |
+| M2 | Medium | Conditional reads were checked by status only | Content is compared too, and an ETag is required |
+| M3 | Medium | A field renamed in `00323bc` made some older runs unrecoverable | The old name is read |
+| M4 | Medium | A deeply nested policy stopped the run before cleanup | Depth is limited; the policy is made safe before it is kept |
+| L1 | Low | Parity was stated for incomplete runs | `UNKNOWN` |
+| L2 | Low | Listings: end marker and count unchecked; a split listing would fail | Pages are followed to the end; the count is checked |
+| L3 | Low | An error inside a 200 copy answer was recorded as status 500 | The status as sent is recorded; a refusal is a permission problem |
+| L4 | Low | A later connection error hid a failed check | The failed check decides |
+| L5, L6 | Low | Policy text; outdated documents; no steps to change the policy | Corrected and added |
+| L7 | Low | A test failed at times under load | Corrected |
+| - | - | 19 checks without a test | Tests added; one redundant check removed |
+
+These fixes were checked only by their author. The owner asked for the five tests to run on `cl1miniossl` once they were made.

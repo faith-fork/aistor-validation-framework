@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
@@ -545,6 +546,10 @@ class RecoveryTests(TemporaryDirectoryTestCase):
         self.assertEqual(len(run["reconciliations"]), 1)
 
 
+# A process being started briefly holds copies of every open lock, so do not recover at that moment.
+STARTING = threading.Lock()
+
+
 class ProcessKillTests(unittest.TestCase):
     def test_recovery_after_sigkill_before_every_file_write(self):
         self.kill_at_every_write("before")
@@ -554,10 +559,18 @@ class ProcessKillTests(unittest.TestCase):
 
     @staticmethod
     def execute(directory, number, moment):
-        return subprocess.run(
-            [sys.executable, "-B", "-m", "tests.crash_runner", directory, str(number), moment],
-            cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
-        )
+        with STARTING:
+            process = subprocess.Popen(
+                [sys.executable, "-B", "-m", "tests.crash_runner", directory, str(number), moment],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+        with process:
+            try:
+                output, errors = process.communicate(timeout=30)
+            except BaseException:
+                process.kill()
+                raise
+        return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
     def kill_at_every_write(self, moment):
         with tempfile.TemporaryDirectory() as directory:
@@ -577,7 +590,8 @@ class ProcessKillTests(unittest.TestCase):
             process = self.execute(directory, number, moment)
             try:
                 self.assertEqual(process.returncode, -signal.SIGKILL, process.stderr)
-                self.recover(Path(directory))
+                with STARTING:
+                    self.recover(Path(directory))
             except Exception as exc:
                 return f"write {number}: {exc!r}"
         return None

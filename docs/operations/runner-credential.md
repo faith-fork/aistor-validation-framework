@@ -62,6 +62,23 @@ mc -C "$DIR/$CLUSTER-mc" ls "avf-$CLUSTER/other-does-not-exist"                 
 mc -C "$DIR/$CLUSTER-mc" admin user list "avf-$CLUSTER"                                # "Access Denied"
 ```
 
+## Change the policy
+
+When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26.
+
+```sh
+( set -C; mc admin policy info "$CLUSTER" "$NAME" --json > "$DIR/$CLUSTER-policy.before.json" )   # a copy to go back to
+mc admin policy entities "$CLUSTER" --policy "$NAME"          # stop unless only avf-runner uses it
+diff "$DIR/$CLUSTER-policy.json" examples/runner-policy.json   # stop unless only the approved lines differ
+```
+
+Compare the saved copy with `$CLUSTER-policy.json` too, in case someone changed the cluster's policy by hand. Then replace it, and repeat [the checks above](#check-it):
+
+```sh
+mc admin policy create "$CLUSTER" "$NAME" examples/runner-policy.json &&
+cat examples/runner-policy.json > "$DIR/$CLUSTER-policy.json"
+```
+
 ## Remove it
 
 First reconcile any unfinished run and [export](../guides/operator-guide.md#export-the-evidence) the evidence you need. Both commands require the credential file.

@@ -27,5 +27,5 @@ Each scenario records a third independent field, `aws_parity`:
 ## Consequences
 
 - Parity is always "compared with AWS documentation", and reports must say so. AWS documentation omits details such as some error bodies and header casing; those stay `UNKNOWN`.
-- The report compares a scenario only if every check names an AWS page and it ran on a real cluster. All checks passed: `SAME`. A check failed: `DIFFERENT`, for review. Anything else: `UNKNOWN`. The known-differences register is **not implemented**.
+- The report compares a scenario only if every check names an AWS page, it ran to the end on a real cluster, and its evidence is complete. All checks passed: `SAME`. A check failed: `DIFFERENT`, for review. Anything else: `UNKNOWN`. The known-differences register is **not implemented**.
 - Adding a real AWS account later would add an evidence source without changing these values.

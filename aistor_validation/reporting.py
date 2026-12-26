@@ -168,7 +168,8 @@ def _parity(state: dict[str, Any]) -> dict[str, Any]:
         ("PASS", "scenario_assertions_passed"): "SAME",
         ("FAIL", "assertion_failed"): "DIFFERENT",
     }.get(outcome, "UNKNOWN")
-    if state["execution_target"] != REAL_TARGET or not url or parity == "UNKNOWN":
+    whole = state["run_status"] == "COMPLETED" and state["evidence_status"] == "COMPLETE"
+    if state["execution_target"] != REAL_TARGET or not whole or not url or parity == "UNKNOWN":
         return {"aws_parity": "UNKNOWN", "aws_parity_reference": None}
     reference = {"url": url, "accessed_on": SOURCES_READ_ON, "applies_to": "AWS S3 documentation; other pages per check"}
     return {"aws_parity": parity, "aws_parity_reference": reference}
@@ -272,7 +273,7 @@ def _steps(evidence: list[dict[str, Any]]) -> str:
 def _policies(policies: list[dict[str, Any]] | None) -> str:
     if policies is None:
         return "<p>This run did not read which policies were attached to the bucket or to the test user.</p>"
-    parts = ["<p>No test attaches or changes a policy yet. This is what the cluster reported during the run:</p>"]
+    parts = ["<p>No test attaches or changes a policy yet. This is what the cluster reported during the run. Values that look like secrets are replaced with [REDACTED].</p>"]
     for policy in policies:
         whose = "Test user" if policy["attached_to"] == "user" else f"Bucket {policy['name']}"
         text = {

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.6"
+CATALOGUE_REVISION = "2026-12-26.7"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -319,8 +319,7 @@ class RunEngine:
                 report = json.loads((directory / "run.json").read_text(encoding="utf-8"))
             run, scenario, cluster = report["run"], report["scenarios"][0], report["clusters"][0]
             passed = (
-                report["clean_pass"] is True
-                and is_clean_pass({**run, **scenario})
+                is_clean_pass({**run, **scenario})
                 and run["run_id"] == self.probe_run
                 and scenario["scenario_id"] == PROBE_ID
                 and [a["name"] for a in scenario["assertions"]] == [check.name for check in SCENARIOS[PROBE_ID].checks]
@@ -344,9 +343,11 @@ class RunEngine:
             return "INCONCLUSIVE", "run_cancelled"
         except Exception as exc:  # interruptions are BaseException and deliberately escape
             category = getattr(exc, "category", "framework")
+            wrong = any(not a["passed"] and a["name"] not in OWNERSHIP_RULE for a in self.state["assertions"])
             outcome, reason = OUTCOME_BY_CATEGORY.get(category, ("ERROR", "framework_or_adapter_error"))
             self._evidence("ScenarioError", self.scenario_id, "ERROR", error_type=type(exc).__name__, category=category)
-            return outcome, reason
+            # A wrong answer seen earlier stays a wrong answer, whatever went wrong afterwards.
+            return ("FAIL", "assertion_failed") if wrong else (outcome, reason)
         assertions = self.state["assertions"]
         if [a["name"] for a in assertions] != [check.name for check in self.scenario.checks]:
             return "ERROR", "required_assertions_incomplete"
@@ -410,7 +411,10 @@ class RunEngine:
         )
         if record["state"] != "CREATE_CONFIRMED":
             raise OwnershipViolation("only a confirmed resource of this run may be changed")
+        # Without an answer it may still take effect, even after our delete. See _deleted.
+        self.registry.set_state(record["resource_id"], "CREATE_CONFIRMED", unanswered_change_utc=utc_now())
         self._call(operation, name, action, mutation=True)
+        self.registry.set_state(record["resource_id"], "CREATE_CONFIRMED", unanswered_change_utc=None)
 
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
@@ -419,6 +423,7 @@ class RunEngine:
         entry = {"attached_to": kind, "name": name, "status": "NOT_READABLE", "detail": None, "document": None}
         try:
             document = self._call(operation, name, read)
+            document = sanitize(document, self.known_secrets)  # here, so that nothing odd can fail a later save
             entry.update(status="NONE" if document is None else "ATTACHED", document=document)
         except RunCancelled:
             raise
@@ -489,7 +494,7 @@ class RunEngine:
             elif owned["state"] in {"CREATE_CONFIRMED", "MISSING"}:
                 self.registry.set_state(resource_id, "MISSING")
             else:
-                self.registry.set_state(resource_id, "DELETE_CONFIRMED")
+                self._deleted(owned)
             return
         if observed["ownership_marker"] != self.registry.marker:
             if uncertain:
@@ -508,7 +513,12 @@ class RunEngine:
         except Exception:
             self.registry.set_state(resource_id, "CLEANUP_FAILED")
             raise
-        self.registry.set_state(resource_id, "DELETE_CONFIRMED")
+        self._deleted(owned)
+
+    def _deleted(self, record: dict[str, Any]) -> None:
+        """An unanswered change could still bring an object back. That is ruled out once its bucket is gone."""
+        final = "unanswered_change_utc" not in record
+        self.registry.set_state(record["resource_id"], "DELETE_CONFIRMED" if final else "DELETE_INTENT")
 
     def _delete_owned(
         self, resource_type: str, name: str, observed: dict[str, Any], action: Callable[[], Any], **fields: Any
@@ -535,8 +545,9 @@ class RunEngine:
         records = self.registry.ordered_records()
         deleted = {r["name"] for r in records if r["resource_type"] == "bucket" and r["state"] == "DELETE_CONFIRMED"}
         for record in records:
-            if record["state"] == "STATE_UNKNOWN" and record["name"].partition("/")[0] in deleted:
-                self.registry.set_state(record["resource_id"], "MISSING" if "seen_at_utc" in record else "NOT_CREATED")
+            gone = {"STATE_UNKNOWN": "NOT_CREATED", "DELETE_INTENT": "DELETE_CONFIRMED"}.get(record["state"])
+            if gone and record["name"].partition("/")[0] in deleted:
+                self.registry.set_state(record["resource_id"], "MISSING" if "seen_at_utc" in record else gone)
 
     def reconcile_and_cleanup(self, settle_seconds: float = DEFAULT_SETTLE_SECONDS) -> tuple[str, list[str]]:
         """Resume safe cleanup after an interrupted or incompletely cleaned run."""

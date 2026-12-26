@@ -177,43 +177,43 @@ def _listing(run: RunEngine) -> None:
         """Without the run's own prefix, so that the report stays readable."""
         return ", ".join(name.removeprefix(prefix) for name in names) or "none"
 
-    def page(operation: str, **options: Any) -> dict[str, Any]:
-        version = 1 if operation == "ListObjects" else 2
-        return run._call(operation, bucket, lambda: run.adapter.list_objects(bucket, version=version, **options))
-
-    def all_pages(operation: str) -> tuple[list[str], int, bool]:
-        """Two keys at a time. More pages than keys means that the listing does not advance."""
-        names: list[str] = []
-        largest, position = 0, None
-        for _ in short:
-            answer = page(operation, max_keys=2, **({"position": position} if position else {}))
-            names += answer["keys"]
-            largest = max(largest, len(answer["keys"]))
-            if not answer["truncated"]:
-                return names, largest, True
+    def collect(operation: str, **options: Any) -> tuple[dict[str, Any], str]:
+        """Follow the pages to the end: a server may split any listing. Also returns a note if that never ends."""
+        found: dict[str, Any] = {"keys": [], "prefixes": [], "largest": 0, "counts": True}
+        version, position = 1 if operation == "ListObjects" else 2, None
+        for _ in range(2 * len(short)):
+            answer = run._call(operation, bucket, lambda: run.adapter.list_objects(
+                bucket, version=version, position=position, **options))
+            found["keys"] += answer["keys"]
+            found["prefixes"] += answer["prefixes"]
+            found["largest"] = max(found["largest"], len(answer["keys"]))
+            found["counts"] = found["counts"] and answer["count"] == len(answer["keys"])
             position = answer["next"]
+            if not answer["truncated"]:
+                return found, ""
             if not position:
                 break
-        return names, largest, False
+        return found, " (did not finish)"
 
     run._create_bucket(bucket)
     for name in reversed(short):  # stored in another order than the expected one
         _put(run, bucket, prefix + name, name.encode(), _labels(run))
 
     everything = ", ".join(short)
-    run._assert("list_v2_is_complete_and_ordered", bucket, everything, shown(page("ListObjectsV2")["keys"]), stop=False)
-    observed = shown(page("ListObjectsV2", prefix=f"{prefix}b/")["keys"])
-    run._assert("list_v2_prefix_limits_result", bucket, "b/1.txt, b/2.txt", observed, stop=False)
-    grouped = page("ListObjectsV2", prefix=prefix, delimiter="/")
-    observed = f"{shown(grouped['keys'])}; groups: {shown(grouped['prefixes'])}"
+    found, note = collect("ListObjectsV2")
+    run._assert("list_v2_is_complete_and_ordered", bucket, everything, shown(found["keys"]) + note, stop=False)
+    run._assert("list_v2_reports_the_count", bucket, True, found["counts"], stop=False)
+    found, note = collect("ListObjectsV2", prefix=f"{prefix}b/")
+    run._assert("list_v2_prefix_limits_result", bucket, "b/1.txt, b/2.txt", shown(found["keys"]) + note, stop=False)
+    found, note = collect("ListObjectsV2", prefix=prefix, delimiter="/")
+    observed = f"{shown(found['keys'])}; groups: {shown(found['prefixes'])}{note}"
     run._assert("list_v2_delimiter_groups_keys", bucket, "a.txt, c.txt, d.txt; groups: b/", observed, stop=False)
-    observed = shown(page("ListObjectsV2", start_after=f"{prefix}b/2.txt")["keys"])
-    run._assert("list_v2_start_after_skips", bucket, "c.txt, d.txt", observed, stop=False)
+    found, note = collect("ListObjectsV2", start_after=f"{prefix}b/2.txt")
+    run._assert("list_v2_start_after_skips", bucket, "c.txt, d.txt", shown(found["keys"]) + note, stop=False)
     for operation, label in (("ListObjectsV2", "v2"), ("ListObjects", "v1")):
-        names, largest, finished = all_pages(operation)
-        observed = shown(names) + ("" if finished else " (did not finish)")
-        run._assert(f"list_{label}_pages_are_complete", bucket, everything, observed, stop=False)
-        run._assert(f"list_{label}_respects_page_size", bucket, True, largest <= 2, stop=False)
+        found, note = collect(operation, max_keys=2)
+        run._assert(f"list_{label}_pages_are_complete", bucket, everything, shown(found["keys"]) + note, stop=False)
+        run._assert(f"list_{label}_respects_page_size", bucket, True, found["largest"] <= 2, stop=False)
 
 
 def _copy(run: RunEngine) -> None:
@@ -268,13 +268,16 @@ def _partial_reads(run: RunEngine) -> None:
     observed = f"{part['status']}, {part['content_range']}"
     run._assert("range_is_reported", name, f"206, bytes 5-14/{len(PAYLOAD)}", observed, stop=False)
     etag, other = read()["etag"], '"00000000000000000000000000000000"'
+    whole = f"200, {_sha256(PAYLOAD)}"
     for check, conditions, expected in (
-        ("if_match_same_returns_object", {"if_match": etag}, 200),
-        ("if_match_other_is_refused", {"if_match": other}, 412),
-        ("if_none_match_same_is_not_modified", {"if_none_match": etag}, 304),
-        ("if_none_match_other_returns_object", {"if_none_match": other}, 200),
+        ("if_match_same_returns_object", {"if_match": etag}, whole),
+        ("if_match_other_is_refused", {"if_match": other}, "412"),
+        ("if_none_match_same_is_not_modified", {"if_none_match": etag}, "304"),
+        ("if_none_match_other_returns_object", {"if_none_match": other}, whole),
     ):
-        run._assert(check, name, expected, read(**conditions)["status"], stop=False)
+        answer = read(**conditions)
+        observed = f"{answer['status']}, {_sha256(answer['body'])}" if answer["status"] == 200 else str(answer["status"])
+        run._assert(check, name, expected, observed, stop=False)
 
 
 def _object_tags(run: RunEngine) -> None:
@@ -350,10 +353,11 @@ SCENARIOS = {
         "Can an application find its files? The test stores five small files, two of them in a \"folder\", and lists them "
         "in every common way: all, by prefix, grouped by folder, after a given name, and page by page. It uses the "
         "current listing request (V2) and the old one (V1).",
-        "It does not cover large buckets, unusual names, versions or listing during changes.",
+        "It does not cover large buckets, unusual names, folder groups across several pages, versions or listing during changes.",
         ("S3-OBJECT-LIST",), (*_BUCKET, "PutObject", "ListObjectsV2", "ListObjects", *_CLEANUP),
         (
             Check("list_v2_is_complete_and_ordered", "V2 lists every file, in alphabetical order", f"{_API}ListObjectsV2.html"),
+            Check("list_v2_reports_the_count", "V2 says how many files each page holds", f"{_API}ListObjectsV2.html"),
             Check("list_v2_prefix_limits_result", "V2 lists only names with the given prefix", f"{_API}ListObjectsV2.html"),
             Check("list_v2_delimiter_groups_keys", "V2 shows the folder as one group", f"{_API}ListObjectsV2.html"),
             Check("list_v2_start_after_skips", "V2 starts after the given name", f"{_API}ListObjectsV2.html"),
@@ -390,10 +394,10 @@ SCENARIOS = {
         (
             Check("range_returns_only_those_bytes", "Only the requested bytes are returned", f"{_API}GetObject.html"),
             Check("range_is_reported", "The answer says which part it is (206)", f"{_API}GetObject.html"),
-            Check("if_match_same_returns_object", "If-Match with the right ETag returns the file", f"{_API}GetObject.html"),
+            Check("if_match_same_returns_object", "If-Match with the right ETag returns the file (status and SHA-256)", f"{_API}GetObject.html"),
             Check("if_match_other_is_refused", "If-Match with another ETag is refused (412)", f"{_API}GetObject.html"),
             Check("if_none_match_same_is_not_modified", "If-None-Match with the right ETag says \"not modified\" (304)", f"{_API}GetObject.html"),
-            Check("if_none_match_other_returns_object", "If-None-Match with another ETag returns the file", f"{_API}GetObject.html"),
+            Check("if_none_match_other_returns_object", "If-None-Match with another ETag returns the file (status and SHA-256)", f"{_API}GetObject.html"),
         ),
         _partial_reads,
     ),
@@ -401,7 +405,7 @@ SCENARIOS = {
         "Object tags",
         "Can an application label a file with tags, change them and remove them? The test sets two tags, replaces them "
         "with one, and removes it.",
-        "It does not cover tag limits, versions, or policies that depend on tags.",
+        "It does not cover tag limits, versions, or policies that depend on tags. AWS does not document how a file without tags is reported, so both ways are accepted.",
         ("S3-OBJECT-TAGGING",),
         (*_BUCKET, "PutObject", "PutObjectTagging", "GetObjectTagging", "DeleteObjectTagging", *_CLEANUP),
         (

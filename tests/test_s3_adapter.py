@@ -28,7 +28,7 @@ from aistor_validation.errors import (
 from aistor_validation.evidence import sanitize
 from aistor_validation.s3_adapter import Credentials, S3Adapter, ServiceBusy, UnexpectedAnswer
 from aistor_validation.scenarios import SCENARIOS
-from tests.s3_stub import Stub, send
+from tests.s3_stub import Stub, error, send
 
 
 BUCKET = "avf-test-bucket"
@@ -100,6 +100,65 @@ class OperationTests(AdapterTestCase):
             self.fails(kind, self.adapter.read_object, BUCKET, KEY)
         self.stub.answers["GetObject"] = (412, "PreconditionFailed", {"x-amz-request-id": None})  # not from S3
         self.fails(UnexpectedAnswer, self.adapter.read_object, BUCKET, KEY)
+
+    def test_new_changes_stay_within_the_frameworks_names(self):
+        adapter = self.adapter
+        for call in (
+            lambda: adapter.copy_object(BUCKET, "other", KEY, None),
+            lambda: adapter.copy_object(BUCKET, KEY, "other", None),
+            lambda: adapter.copy_object("other", KEY, KEY, None),
+            lambda: adapter.put_object_tags(BUCKET, "other", {}),
+            lambda: adapter.put_object_tags("other", KEY, {}),
+            lambda: adapter.delete_object_tags(BUCKET, "other"),
+            lambda: adapter.delete_object_tags("other", KEY),
+        ):
+            with self.assertRaises(AdapterError) as caught:
+                call()
+            self.assertFalse(caught.exception.sent)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_new_changes_refuse_versions_and_unconfirmed_copies(self):
+        with patch.object(self.adapter, "_send", return_value={"VersionId": "v", "CopyObjectResult": {"ETag": "x"}}):
+            self.fails(BucketVersioned, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+            self.fails(BucketVersioned, self.adapter.put_object_tags, BUCKET, KEY, {}, applied=True)
+            self.fails(BucketVersioned, self.adapter.delete_object_tags, BUCKET, KEY, applied=True)
+        with patch.object(self.adapter, "_send", return_value={}):
+            self.fails(UnexpectedAnswer, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+
+    def test_error_inside_a_successful_copy_answer(self):
+        def answer(code):
+            def reply(handler):
+                send(handler, 200, error(code))
+                return "handled"
+            return reply
+
+        for code, kind in (("AccessDenied", PermissionDenied), ("InternalError", ProductError)):
+            self.stub.answers["CopyObject"] = answer(code)
+            self.fails(kind, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+            self.assertEqual(self.adapter.last_answer["http_status"], 200)
+        self.stub.answers["CopyObject"] = (500, "AccessDenied", None)  # a real server fault
+        self.fails(ProductError, self.adapter.copy_object, BUCKET, KEY, KEY, None, applied=True)
+        self.assertEqual(self.adapter.last_answer["http_status"], 500)
+
+    def test_listing_answers(self):
+        with patch.object(self.adapter, "_send", return_value={"NextMarker": "n", "Contents": [{"Key": "a"}]}):
+            self.assertEqual(self.adapter.list_objects(BUCKET, version=1)["next"], "n")
+        for answer in ({"Contents": [{}]}, {"Contents": [1]}, {"CommonPrefixes": [{}]}):
+            with patch.object(self.adapter, "_send", return_value=answer):
+                self.fails(UnexpectedAnswer, self.adapter.list_objects, BUCKET)
+
+    def test_read_needs_an_etag_and_respects_the_size_limit(self):
+        def reply(body, headers):
+            def answer(handler):
+                send(handler, 200, body, headers)
+                return "handled"
+            return answer
+
+        self.stub.answers["GetObject"] = reply(b"x", {})
+        self.fails(UnexpectedAnswer, self.adapter.read_object, BUCKET, KEY)
+        self.stub.answers["GetObject"] = reply(b"x" * (self.adapter.max_object_size_bytes + 1), {"ETag": '"x"'})
+        with self.assertRaises(AdapterError):
+            self.adapter.read_object(BUCKET, KEY)
 
     def test_delete_marker_alone_means_versioned(self):
         with patch.object(self.adapter, "_send", return_value={"DeleteMarker": True}):

@@ -1,17 +1,21 @@
 """The core S3 scenarios against the local stand-in. Nothing here is evidence about AIStor."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from aistor_validation.atomicio import content_sha256
 from aistor_validation.engine import RunConflict
 from aistor_validation.errors import PermissionDenied, ResponseLost, StorageFull
 from aistor_validation.fake_s3 import SimulatedInterruption
+from aistor_validation.package import PackageError, _load
 from aistor_validation.registry import OwnershipViolation
-from aistor_validation.reporting import _parity, render_html
+from aistor_validation.reporting import _command, _parity, _policies, render_html
 from aistor_validation.scenarios import OBJECT_ID, SCENARIOS
 from tests.s3_stub import error, send
 from tests.test_fake_execution import RUN_ID, new_engine
+from tests.test_s3_adapter import drop
 from tests.test_s3_engine import EngineTests
 
 
@@ -131,7 +135,8 @@ class ScenarioTests(CoreTestCase):
     def test_parity_needs_a_real_cluster_and_a_source(self):
         def parity(**changes):
             state = {"scenario_id": "S3-OBJ-002", "execution_target": "AISTOR", "observed_test_outcome": "PASS",
-                     "reason": "scenario_assertions_passed", **changes}
+                     "reason": "scenario_assertions_passed", "run_status": "COMPLETED",
+                     "evidence_status": "COMPLETE", **changes}
             return _parity(state)["aws_parity"]
 
         self.assertEqual(parity(), "SAME")
@@ -140,6 +145,56 @@ class ScenarioTests(CoreTestCase):
         self.assertEqual(parity(observed_test_outcome="INCONCLUSIVE", reason="storage_full"), "UNKNOWN")
         self.assertEqual(parity(execution_target="LOCAL_STAND_IN"), "UNKNOWN")
         self.assertEqual(parity(scenario_id=OBJECT_ID), "UNKNOWN")
+        self.assertEqual(parity(evidence_status="INCOMPLETE"), "UNKNOWN")
+        self.assertEqual(parity(run_status="INTERRUPTED"), "UNKNOWN")
+
+    def failed_checks(self, scenario, answers):
+        self.stub.answers = answers
+        _, result = self.core(scenario)
+        self.check_files()
+        return result, {a["name"] for a in result["assertions"] if not a["passed"]}
+
+    def test_conditional_read_with_wrong_content_fails(self):
+        def wrong(handler):
+            if any(handler.headers.get(header) for header in ("If-Match", "If-None-Match")):
+                send(handler, 200, b"WRONG", {"ETag": '"x"'})
+                return "handled"
+
+        _, failed = self.failed_checks("S3-OBJ-008", {"GetObject": wrong})
+        self.assertLessEqual({"if_match_same_returns_object", "if_none_match_other_returns_object"}, failed)
+
+    def test_listing_that_is_split_or_miscounted(self):
+        original = self.stub.listing
+
+        def split(handler, bucket, after, version):  # allowed: a page may hold fewer keys than asked
+            handler.query["max-keys"] = "1"
+            original(handler, bucket, after, version)
+
+        self.stub.listing = split
+        self.assertEqual(self.failed_checks("S3-OBJ-006", {})[1], set())
+        self.in_new_directory()
+
+        def miscount(handler):
+            keys = "".join(f"<Contents><Key>{key}</Key></Contents>" for _, key in sorted(self.stub.objects))
+            send(handler, 200, f"<ListBucketResult><KeyCount>9</KeyCount>{keys}</ListBucketResult>".encode())
+            return "handled"
+
+        failed = self.failed_checks("S3-OBJ-006", {"ListObjectsV2": miscount})[1]
+        self.assertIn("list_v2_reports_the_count", failed)
+        self.assertNotIn("list_v2_is_complete_and_ordered", failed)
+
+    def test_failed_check_is_not_hidden_by_a_later_error(self):
+        def wrong(handler):
+            send(handler, 200, b"WRONG", {"ETag": '"x"'})
+            return "handled"
+
+        def busy(handler):
+            if self.stub.operations().count("HeadObject") == 1:
+                send(handler, 503, error("SlowDown"))
+                return "handled"
+
+        result, _ = self.failed_checks("S3-OBJ-002", {"GetObject": wrong, "HeadObject": busy})
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "assertion_failed"))
 
 
 class ChangeTests(CoreTestCase):
@@ -149,6 +204,103 @@ class ChangeTests(CoreTestCase):
         for target in (name, "avf-other-bucket/avf-object"):
             with self.subTest(target), self.assertRaises(OwnershipViolation):
                 engine._change("object", target, "PutObject", lambda: self.fail("the request was sent"))
+
+
+    def test_unanswered_overwrite_that_lands_late_is_still_removed(self):
+        late = []
+
+        def lose(handler):
+            if self.stub.operations().count("PutObject") == 2:
+                late.append(tuple(handler.path.partition("?")[0].strip("/").split("/", 1)))
+                return drop(handler)
+
+        def land(handler):
+            if late:
+                self.stub.objects[late.pop()] = (b"late", {"x-amz-meta-avf-ownership-marker": engine.registry.marker})
+
+        self.stub.answers = {"PutObject": lose, "DeleteBucket": land}
+        engine = self.engine(scenario_id="S3-OBJ-002")
+        result = engine.run()
+        self.assertEqual((result["cleanup_outcome"], result["cleanup_errors"]), ("FAILED", ["BucketNotEmpty"]))
+        states = {r["resource_type"]: r["state"] for r in self.check_files()["resource_registry"]}
+        self.assertEqual(states["object"], "DELETE_INTENT")  # not called deleted
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertEqual((self.stub.buckets, self.stub.objects), ({}, {}))
+        states = {r["state"] for r in self.check_files()["resource_registry"]}
+        self.assertEqual(states, {"DELETE_CONFIRMED"})
+
+    def test_registry_of_an_earlier_version_is_read(self):
+        engine, _ = self.core("S3-OBJ-002")
+        path = self.dir / RUN_ID / "registry.json"
+        document = json.loads(path.read_text())
+        document.pop("content_sha256")
+        document["resources"][1]["seen_unmarked_at_utc"] = "2026-12-26T00:00:00Z"  # renamed since
+        path.write_text(json.dumps({**document, "content_sha256": content_sha256(document)}))
+        engine.registry.load(engine.registry.marker)
+        record = engine.registry.ordered_records()[1]
+        self.assertEqual(record["seen_at_utc"], "2026-12-26T00:00:00Z")
+        self.assertNotIn("seen_unmarked_at_utc", record)
+
+    def test_nested_package_file_is_refused(self):
+        path = self.dir / "manifest.json"
+        path.write_text("[" * 200_000)
+        with self.assertRaises(PackageError):
+            _load(path, "manifest")
+
+    def test_deleted_object_stays_open_while_its_bucket_is_unclear(self):
+        def lose(handler):
+            if self.stub.operations().count("PutObject") == 2:
+                return drop(handler)
+
+        def vanish(handler):
+            if "DeleteObject" in self.stub.operations():
+                self.stub.buckets.clear()
+
+        self.stub.answers = {"PutObject": lose, "HeadBucket": vanish}
+        _, result = self.core("S3-OBJ-002")
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+
+    def test_cancelled_run_changes_nothing_more(self):
+        engine = self.engine(scenario_id="S3-OBJ-002")
+        original = engine._create
+
+        def create(*arguments, **fields):
+            created = original(*arguments, **fields)
+            if arguments[0] == "object":
+                engine.request_cancel()
+            return created
+
+        engine._create = create
+        self.assertEqual(engine.run()["run_status"], "CANCELLED")
+        self.assertEqual(self.stub.operations().count("PutObject"), 1)
+
+    def test_cancel_during_a_policy_read(self):
+        def cancel(handler):
+            engine.request_cancel()
+
+        for operation in ("ServerInfo", "PutBucketTagging"):  # just before each of the two reads
+            with self.subTest(operation):
+                self.in_new_directory()
+                self.stub.answers = {operation: cancel}
+                engine = self.engine(scenario_id="S3-OBJ-002")
+                result = engine.run()
+                self.assertEqual((result["run_status"], result.get("policies", [])[1:]), ("CANCELLED", []))
+
+    def test_object_hidden_during_cleanup_is_remembered(self):
+        def hide(handler):
+            if "DeleteObject" not in self.stub.operations():
+                return None  # the delete itself does not say that it only hid the object
+            send(handler, 404, error("NoSuchKey"), {"x-amz-delete-marker": "true"})
+            return "handled"
+
+        self.stub.answers = {"HeadObject": hide}
+        _, result = self.core("S3-OBJ-008")
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.stub.answers = {}
+        self.stub.objects.clear()
+        self.engine().reconcile_and_cleanup(0)
+        objects = {r["state"] for r in self.check_files()["resource_registry"] if r["resource_type"] == "object"}
+        self.assertEqual(objects, {"MISSING"})
 
 
 class FaultTests(CoreTestCase):
@@ -244,6 +396,12 @@ class PolicyTests(CoreTestCase):
         self.assertIn("avf-&lt;b&gt;*", page)
         self.assertNotIn("<b>", page)
 
+    def test_report_escapes_names(self):
+        report = {"attached_to": "bucket", "name": "<i>", "status": "NONE", "detail": None, "document": None}
+        self.assertIn("&lt;i&gt;", _policies([report]))
+        command = _command({"operation": "GetObject", "resource_reference": "b/x; y"})
+        self.assertIn("'x; y'", command)
+
     def test_no_bucket_policy(self):
         _, bucket, page = self.policies()
         self.assertEqual((bucket["status"], bucket["document"]), ("NONE", None))
@@ -263,12 +421,13 @@ class PolicyTests(CoreTestCase):
                 self.assertIn("could not be read", page)
 
     def test_nonsense_policies_are_not_recorded(self):
-        for policy in ("text", [1], "[" * 100_000, {"Sid": "x" * 30_000}, None):
+        deep = json.loads("[" * 30 + "]" * 30)
+        for policy in ("text", [1], "[" * 100_000, {"Sid": "x" * 30_000}, {"a": deep}, {"a": float("nan")}, None):
             with self.subTest(str(policy)[:10]):
                 self.in_new_directory()
-                self.stub.user_policy = policy
-                user, _, _ = self.policies()
-                self.assertEqual((user["status"], user["document"]), ("NOT_READABLE", None))
+                self.stub.user_policy = self.stub.bucket_policy = policy or "null"
+                for read in self.policies()[:2]:
+                    self.assertEqual((read["status"], read["document"]), ("NOT_READABLE", None))
 
 
 del EngineTests, CoreTestCase

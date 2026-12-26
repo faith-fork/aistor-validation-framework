@@ -48,6 +48,7 @@ MARKER_TAG = "avf-ownership-marker"
 STAND_IN_HEADER = "x-avf-test-stand-in"
 ACCOUNT_INFO_PATH = "/minio/admin/v4/accountinfo"  # what mc calls AccountInfo; not yet seen to work on a cluster
 MAX_POLICY_BYTES = 20 * 1024  # the AWS limit for a bucket policy
+MAX_POLICY_DEPTH = 20
 SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"
 MAX_SERVER_INFO_BYTES = 8 * 1024 * 1024
 AUTHORIZATION_CODES = {
@@ -121,6 +122,7 @@ class S3Adapter:
         if ca_bundle:
             open(ca_bundle, "rb").close()  # otherwise a missing file looks like a failed connection
         self.last_answer: dict[str, Any] = {}
+        self._sent_status: int | None = None
         self.secret_values = credentials.secret_values
         # Known only after check_target has asked the cluster itself.
         self.cluster_identity: str | None = None
@@ -170,6 +172,8 @@ class S3Adapter:
         events = self._client.meta.events
         events.register_first("needs-retry.s3", _never_retry)
         events.register_first("before-call.s3", _never_redirect)
+        # Wildcards run before "before-parse.s3.*", where boto3 rewrites the status.
+        events.register_first("before-parse.*.*", self._note_status)
 
     def missing_permissions(self) -> None:
         """S3 cannot list its own permissions; None means unknown."""
@@ -285,6 +289,8 @@ class S3Adapter:
             if status in (304, 412) and "request_id" in self.last_answer:
                 return {"status": status, "body": b"", "etag": None, "content_range": None}
             raise
+        if not answer.get("ETag"):  # without one, a condition on it could not be tested
+            raise UnexpectedAnswer("the object was returned without an ETag")
         return {
             "status": self.last_answer["http_status"],
             "body": self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes),
@@ -346,7 +352,8 @@ class S3Adapter:
             following = answer.get("NextContinuationToken")
         else:  # AWS sends NextMarker only with a delimiter; otherwise the last key continues the listing
             following = answer.get("NextMarker") or (keys[-1] if keys else None)
-        return {"keys": keys, "prefixes": prefixes, "truncated": answer.get("IsTruncated") is True, "next": following}
+        return {"keys": keys, "prefixes": prefixes, "truncated": answer.get("IsTruncated") is True, "next": following,
+                "count": answer.get("KeyCount")}
 
     def read_bucket_policy(self, bucket: str) -> dict[str, Any] | None:
         try:
@@ -426,18 +433,29 @@ class S3Adapter:
 
     def _send(self, operation: str, accept: set[int] | None = None, /, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
-        self.last_answer = {}
+        self.last_answer, self._sent_status = {}, None
         with _transport_errors():
             try:
                 answer = getattr(self._client, operation)(**parameters)
             except sdk.ClientError as exc:
-                self._remember(exc.response.get("ResponseMetadata", {}))
-                raise _service_error(operation, exc.response) from None
+                metadata = exc.response.get("ResponseMetadata", {})
+                error = _service_error(operation, exc.response)
+                if self._sent_status == 200:
+                    metadata = {**metadata, "HTTPStatusCode": 200}
+                    if exc.response.get("Error", {}).get("Code") in AUTHORIZATION_CODES:
+                        error = PermissionDenied("the service refused the credential or permission")
+                        error.may_have_applied = True  # it had already begun to answer with a success
+                self._remember(metadata)
+                raise error from None
         metadata = answer["ResponseMetadata"]
         self._remember(metadata)
         if not _from_s3(metadata) or metadata["HTTPStatusCode"] not in (accept or SUCCESS_STATUS.get(operation, {200})):
             raise UnexpectedAnswer("the answer is not a normal S3 success")
         return answer
+
+    def _note_status(self, response_dict: dict[str, Any], **_: Any) -> None:
+        """The status as sent. S3 can answer 200 with an error in the body, and boto3 then reports 500."""
+        self._sent_status = response_dict["status_code"]
 
     def _remember(self, metadata: dict[str, Any]) -> None:
         """Facts about the last answer, for evidence. The server controls the ID, so check its form."""
@@ -506,10 +524,16 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     return error
 
 
+def _depth(value: Any) -> int:
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return 1 + max(map(_depth, children), default=0)
+
+
 def _policy_document(value: Any) -> dict[str, Any]:
     try:
         document = json.loads(value) if isinstance(value, str) else value
-        if isinstance(document, dict) and len(json.dumps(document)) <= MAX_POLICY_BYTES:
+        text = json.dumps(document, allow_nan=False)
+        if isinstance(document, dict) and len(text) <= MAX_POLICY_BYTES and _depth(document) <= MAX_POLICY_DEPTH:
             return document
     except (ValueError, RecursionError):
         pass

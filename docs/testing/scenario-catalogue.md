@@ -170,3 +170,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-26 (`2026-12-26.4`): Replaced `S3-BKT-PROBE-001` with `S3-BKT-PROBE-002`, because AIStor did not store a tag sent with the create. Three required assertions. `S3-OBJ-CRUD-FAKE-001` also tags after the create.
 - 2026-12-26 (`2026-12-26.5`): Added `S3-OBJ-CRUD-001`. On a real cluster it needs a passing `S3-BKT-PROBE-002` run on the same cluster and release.
 - 2026-12-26 (`2026-12-26.6`): Built `S3-OBJ-002`, `S3-OBJ-004`, `S3-OBJ-006`, `S3-OBJ-008` and `S3-OBJ-010`, tested only against the local stand-in and not yet allowed on a real cluster. `S3-OBJ-008` has no date conditions yet, and `S3-OBJ-004` no choice of tags.
+- 2026-12-26 (`2026-12-26.7`): After review, `S3-OBJ-008` compares content as well as status, and `S3-OBJ-006` follows pages to the end and checks the reported count.

@@ -48,7 +48,7 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 |---|---|
 | `PASS` | Every required assertion was true |
 | `FAIL` | The service answered incorrectly. With the reason `ownership_rule_not_supported` it only means that the framework's ownership rule does not work there. `product_error` means that a request was refused |
-| `INCONCLUSIVE` | Identity, permission, connectivity, name conflict, full storage or a versioned bucket; says nothing about the product |
+| `INCONCLUSIVE` | Identity, permission, connectivity, name conflict, full storage or a versioned bucket, and no check had failed before that; says nothing about the product |
 | `SKIPPED` | A prerequisite was missing |
 | `ERROR` | The framework or adapter misbehaved |
 

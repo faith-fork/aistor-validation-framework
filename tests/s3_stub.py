@@ -132,6 +132,8 @@ class Stub:
         )
         if more and version == 2:
             xml += f"<NextContinuationToken>{page[-1][0]}</NextContinuationToken>"
+        if version == 2:
+            xml += f"<KeyCount>{len(page)}</KeyCount>"
         xml = f"<EncodingType>url</EncodingType><IsTruncated>{str(more).lower()}</IsTruncated>{xml}"
         send(handler, 200, f"<ListBucketResult>{xml}</ListBucketResult>".encode())
 

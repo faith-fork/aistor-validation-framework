@@ -25,7 +25,8 @@ RECORD_FIELDS = {
     "state",
     "created_at_utc",
 }
-OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc"}
+OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc", "unanswered_change_utc"}
+OLD_SEEN_FIELD = "seen_unmarked_at_utc"  # its name before 00323bc
 
 
 class OwnershipViolation(RuntimeError):
@@ -109,6 +110,8 @@ class ResourceRegistry:
         self.marker = expected_marker
         records: dict[str, dict[str, Any]] = {}
         for record in document["resources"]:
+            if isinstance(record, dict) and OLD_SEEN_FIELD in record:
+                record.setdefault("seen_at_utc", record.pop(OLD_SEEN_FIELD))
             self._validate_record(record)
             if record["resource_id"] in records:
                 raise OwnershipViolation("resource registry contains duplicate records")
@@ -143,12 +146,14 @@ class ResourceRegistry:
         self._persist({**self.records, record["resource_id"]: record})
         return dict(record)
 
-    def set_state(self, resource_id: str, state: str, **fields: str) -> None:
+    def set_state(self, resource_id: str, state: str, **fields: str | None) -> None:
+        """A field set to None is removed."""
         if state not in self.STATES or not set(fields) <= OPTIONAL_FIELDS:
             raise ValueError("invalid resource state update")
         if resource_id not in self.records:
             raise OwnershipViolation("resource is not registered")
         updated = {**self.records[resource_id], "state": state, **fields}
+        updated = {key: value for key, value in updated.items() if value is not None}
         self._persist({**self.records, resource_id: updated})
 
     def assert_owned(

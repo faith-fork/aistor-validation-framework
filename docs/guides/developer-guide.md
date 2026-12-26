@@ -47,7 +47,7 @@ Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives 
 
 ## The S3 adapter
 
-`s3_adapter.py` uses `boto3`. Runs against `tests/s3_stub.py`, a test server on this machine, are tagged `LOCAL_STAND_IN`. **A profile with an `https` endpoint reaches a real cluster (`AISTOR`).** The engine refuses that unless every condition in the [gate](../design/execution-and-dependencies.md#implementation-status) is met, and it allows only the scenarios in `REAL_SCENARIOS`.
+`s3_adapter.py` uses `boto3`. Runs against `tests/s3_stub.py`, a test server on this machine, are tagged `LOCAL_STAND_IN`. **A profile with an `https` endpoint reaches a real cluster (`AISTOR`).** The engine refuses that unless every condition in the [gate](../design/execution-and-dependencies.md#implementation-status) is met, and it allows only scenarios with `on_real_cluster` set in `scenarios.py`.
 
 - A stand-in uses plain `http` on a loopback address. A local port could be a tunnel to a real cluster, so the server must also identify itself with a header before anything is written.
 - The engine refuses the adapter if its credentials are not registered for redaction, or its limits differ from the profile's.

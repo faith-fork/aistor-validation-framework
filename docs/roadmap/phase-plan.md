@@ -42,7 +42,7 @@ The result model must preserve independent facts:
 |---|---|---|
 | `documented_support_status` | `DOCUMENTED_SUPPORTED` | Versioned vendor documentation claim |
 | `observed_test_outcome` | `FAIL` | Outcome of this scenario execution |
-| `aws_parity` | `DIFFERENT` | Observed behavior compared with AWS documentation; [always `UNKNOWN`](../decisions/ADR-0005-aws-parity-model.md) until the comparison is built |
+| `aws_parity` | `DIFFERENT` | Observed behavior compared with AWS documentation; [only for complete runs on a real cluster](../decisions/ADR-0005-aws-parity-model.md) |
 | `cleanup_outcome` | `FAILED` | Whether owned resources reached their required cleanup state |
 
 A documented-supported capability may fail a test. A scenario may pass while cleanup fails. Neither fact overwrites the other. Run records also need exact AIStor version/build, verified cluster identity, environment profile revision, test identity alias, configuration, scenario/catalogue revision, and evidence references.
