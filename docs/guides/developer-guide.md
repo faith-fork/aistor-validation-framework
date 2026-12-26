@@ -1,0 +1,56 @@
+# Developer guide
+
+Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| `cli.py` | Commands, exit codes, safe error output |
+| `config.py` | Profile validation and attestation digest |
+| `engine.py` | Run lifecycle, scenario, cleanup, recovery |
+| `registry.py` | Ownership records and their integrity |
+| `fake_s3.py` | Simulated cluster, fault injection, on-disk variant |
+| `errors.py` | Adapter error categories |
+| `evidence.py` | Redaction and evidence storage |
+| `reporting.py` | JSON and HTML reports |
+| `atomicio.py` | The only way run files are written |
+
+## How a mutation works
+
+1. The registry saves `CREATE_INTENT`.
+2. Evidence records `STARTED`.
+3. The adapter sends the request with this run's ownership marker.
+4. The registry saves what is known:
+
+| Result | State | Cleanup |
+|---|---|---|
+| Success | `CREATE_CONFIRMED` | Delete if the marker matches |
+| Already exists | `NOT_OWNED` | Never touch |
+| Certainly not applied | `NOT_CREATED` | Nothing to do |
+| Anything else | `STATE_UNKNOWN` | Inspect; delete only if the marker matches |
+
+A delete is `DELETE_CONFIRMED` only after a separate read shows the resource is gone.
+
+## Adapter errors
+
+Raise a subclass from `errors.py`. `category` sets the outcome: `product` gives `FAIL`; `authorization`, `connectivity` and `conflict` give `INCONCLUSIVE`; anything else gives `ERROR`. Leave `may_have_applied` as `True` unless the request certainly had no effect.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests
+python3 -m unittest tests.test_fake_execution.OwnershipTests   # one group
+```
+
+`FakeFaults` injects failures by operation name. `ProcessKillTests` kills a real process with `SIGKILL` before and after every file write, then recovers it. When you add a safety check, remove it temporarily and confirm that a test fails.
+
+## Known limits before a real adapter
+
+- **Ownership marker on buckets.** The fake stores a marker atomically with the bucket. Phase 1B must establish how AIStor can do this. Without it, an unanswered bucket create must stop for operator review.
+- **Existence checks.** The fake's `inspect_resource` returns existence and marker together. A real adapter must map this to S3 reads and tell "not found" from "access denied".
+- **Timeouts are simulated.** The fake compares configured latency with the limit; nothing is really interrupted.
+- **The settle period is an assumption.** Five minutes is not based on AIStor evidence.
+- **The engine contains its only scenario.** Extract a scenario interface when adding the second.
+- **`flock` on network filesystems** is untested. Keep run directories on local disk.
+- **Power loss is untested.** Files are fsynced, but only process death is exercised.

@@ -55,10 +55,13 @@ environment:
     attested_by: operator-alias
     attested_at_utc: "2026-12-26T12:00:00Z"
     profile_revision: qualification-profile-v2
+    profile_content_sha256: <output of the profile-digest command>
     no_customer_data_or_preservation_workloads: true
 ```
 
-The example is illustrative and is not an attestation for the current clusters.
+The example is illustrative and is not an attestation for the current clusters. The digest covers the whole profile except the attestation, so any later edit invalidates it. The time must be UTC and not in the future.
+
+The Phase 1A validator accepts JSON only. It refuses unknown fields, duplicate fields and any credential reference that is not a plain `fake://` or `secretref://` path.
 
 Every high-risk or critical scenario also requires a separate per-run confirmation tied to the selected environment profile, cluster identities, scenario/risk set, and run ID. The confirmation is evidence of operator approval; it does not grant the framework permission to destroy a cluster. No scenario may infer approval from the `DISPOSABLE` label alone.
 

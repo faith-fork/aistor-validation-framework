@@ -1,0 +1,50 @@
+# Project instructions
+
+These rules apply to every coding agent and contributor. Keep them short; details belong in `docs/`.
+
+## What this is
+
+A framework that tests MinIO AIStor's S3 API and platform features on two lab clusters, compares the behavior with AWS documentation, and is rerun for each AIStor release before production is upgraded. Direction: `docs/testing/qualification-plan.md`. Current state: `docs/handoff/engineering-handoff.md`.
+
+**Today it only runs against a simulated cluster.** No result is evidence about AIStor.
+
+## Commands
+
+```sh
+python3 -m unittest discover -s tests
+python3 -m aistor_validation run --profile examples/fake-environment.json --output-dir .local/runs
+```
+
+Linux, Python 3.9+, standard library only. Ask before adding a dependency.
+
+## Never, without the owner's explicit request in the current task
+
+- Contact `cl1miniossl` or `cl2miniossl`, including read-only `mc` commands and `tools/readonly_*` probes.
+- Read `.local/`, credential files, `mc` configuration or environment variables that may hold secrets.
+- Push, merge, or open a pull request.
+- Record a phase as approved. Authors cannot approve their own work.
+
+## Safety rules for code
+
+1. Save ownership intent before every create.
+2. Delete only registered resources that carry this run's ownership marker. If unsure, do not delete.
+3. Never report success that was not verified. Unknown is a valid result.
+4. Keep documented support, test outcome, AWS parity and cleanup outcome separate.
+5. Sanitize everything before writing it. Never persist or print raw exception text.
+6. Write run files only through `atomicio.py`, and read them only under the run lock.
+7. Safety checks fail closed, and each has a test that fails when the check is removed.
+
+## Claims
+
+- Cite the AIStor release and source for every support claim. AWS documentation says nothing about AIStor.
+- Do not mark something unsupported because one request failed.
+- Update the affected docs in the same change, and `docs/README.md` when adding a file.
+
+## Skills
+
+Procedures are in `.claude/skills/<name>/SKILL.md`. Tools without skill support can read them as checklists.
+
+- `add-scenario`: add or change a test scenario
+- `safety-review`: check a change against the rules above
+- `recover-run`: diagnose and reconcile an unclean run
+- `phase-gate`: check a phase's exit criteria

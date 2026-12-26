@@ -4,7 +4,7 @@
 
 - Repository: `faith-fork/aistor-validation-framework`
 - Product: MinIO AIStor validation framework
-- Current workstream: `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
+- Current workstream: `phase-1a-review-fixes`, correcting the review of `phase-1a-fake-adapter-vertical-slice` (based on Phase 0D commit `b94afcc2a036a5f1bb6d5aa957110dd2c173c905` on `phase-0d-execution-contracts`)
 - Phase 0C branch `phase-0c-builtin-iam-design` is a focused built-in IAM design and read-only probe tooling workstream, not a replacement for the complete Phase 0C capability/scenario design.
 - Framework execution engine: initial fake-adapter vertical slice implemented; the two `mc` probe scripts remain separate read-only reconnaissance tools, not framework scenarios.
 - Live cluster writes: not authorized by this handoff and remain gated by verified identity, credential scope, approved profile, and explicit task authorization.
@@ -43,9 +43,9 @@ This workstream makes these contracts explicit before framework implementation:
 
 ### Phase 1A — fake-adapter vertical slice
 
-The branch contains profile validation, an in-memory S3-shaped adapter, durable resource registry, Put/Get/Head/Delete execution, sanitized evidence, cleanup recovery, and JSON/HTML reports. The outcome is tagged `execution_target: FAKE_ADAPTER`; fake results do not establish AIStor support or compatibility. No live cluster mutations are part of this milestone.
+The branch contains profile validation, in-memory and on-disk fakes, a resource registry with ownership markers, Put/Get/Head/Delete execution, sanitized outputs, a `reconcile` command, and JSON/HTML reports. Review findings and fixes are in the [Phase 1A record](../reviews/phase-1a-independent-review.md); **approval is pending**. The outcome is tagged `execution_target: FAKE_ADAPTER`; fake results do not establish AIStor support or compatibility. No live cluster mutations are part of this milestone.
 
-Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. Acceptance also requires deterministic checks for two-cluster profile validation, ownership-before-mutation, serial bounded execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, CRUD postconditions, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+Required negative cases include wrong identity, insufficient permission, request/network failure, runner interruption, interrupted cleanup, unregistered deletion, secret-bearing evidence, and test pass with cleanup failure. Acceptance also requires deterministic checks for two-cluster profile validation, ownership-before-mutation, serial execution with size and simulated timeout limits, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, CRUD postconditions, and independent scenario/cleanup reporting. Excluded are live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
 
 ## Disposable clusters and teardown
 
@@ -62,11 +62,12 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 - AWS IAM metadata and AIStor behavior/evidence remain separate.
 - Support documentation status and runtime outcomes are never merged into one status.
 - API, capability, scenario, execution, assertion, and feature-combination coverage are reported separately.
+- AWS behavior comes from AWS documentation and is recorded as a separate parity result ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 - Object Lock compliance retention, replication, fault injection, and performance are high-risk profiles and cannot run by default.
 
 ## Immediate implementation order
 
-1. Independently review the Phase 0D contracts and Phase 1A fake-adapter code/tests; record findings against exact commits.
+1. Have someone other than the author review the Phase 1A fixes and the Phase 0D contracts; record the decision against exact commits.
 2. Keep the final Phase 0B independent approval explicitly pending until a reviewer records the decision.
 3. Complete Phase 0C scenario/capability traceability and resolve environment identity/credential-role prerequisites.
 4. Do not connect a real adapter or mutate either cluster until target identity, credential scope, environment attestation, safety profile, and explicit run authorization are established.
@@ -76,10 +77,11 @@ Framework cleanup handles ordinary registered resources. Compliance-retained or 
 - Expected human-readable identity for each cluster and an authoritative matching source.
 - Independently verified scope of discovery and future setup credentials.
 - AIStor edition/license and applicable release-specific feature evidence.
-- Whether both clusters contain only disposable qualification workloads; this requires explicit operator attestation.
+- Disposable attestation for each cluster. The owner says both are lab clusters, which is not yet a recorded attestation.
+- Keycloak realm layout for customer ADs ([ADR-0006](../decisions/ADR-0006-tenancy-and-identity.md), proposed).
 - Evidence storage/export destination and retention policy outside the clusters.
 - Exact versioned environment-profile schema and secret-reference resolver.
-- Recovery behavior when a process dies between remote mutation and local registry persistence.
+- How a real adapter can mark bucket ownership atomically. The fake's recovery relies on this.
 - Policy for resources intentionally retained by compliance retention.
 
 ## Handoff rule

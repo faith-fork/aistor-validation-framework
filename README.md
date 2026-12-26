@@ -5,13 +5,15 @@ A documentation-first engineering project for validating MinIO AIStor S3 API beh
 ## Project status
 
 **Current milestone:** Phase 1A fake-adapter vertical slice; Phase 0B/0C/0D review gates remain open
-**Implementation status:** Initial fake-adapter path implemented; no real AIStor adapter exists
+**Implementation status:** Fake-adapter prototype corrected after review; Phase 1A approval is pending; no real AIStor adapter exists
 **Target platform:** MinIO AIStor on Linux bare metal
 **Observed topology:** The owner confirms the reported counts as expected: `cl1miniossl` has 9 servers and 46 drives; `cl2miniossl` has 4 servers and 96 drives. This supersedes the initial 4-node × 4-drive-per-node planning assumption. Admin-info deployment fingerprints differ, while expected human-readable cluster identities remain to be matched.
 
 Phase 0B AWS IAM metadata normalization, mapping and classification corrections are committed in the branch ancestry, but the final independent approval decision is not recorded in this repository. AWS metadata does not establish AIStor behavior. Read-only S3 and `mc admin info` checks succeeded through `cl1miniossl` and `cl2miniossl` when run locally. The admin-info report shows different deployment-ID fingerprints and matching version/build fields; the owner confirms the reported topology counts are expected. Expected identities, AIStor edition, credential roles and feature configurations remain unverified. The Phase 1A fake-adapter slice exercises orchestration only; live cluster mutations remain separately gated.
 
 ## Initial objectives
+
+The agreed test stages and the rule for blocking an AIStor upgrade are in the [qualification plan](docs/testing/qualification-plan.md).
 
 - Establish an evidence-based inventory of AWS S3 operations and MinIO AIStor's documented S3 API surface.
 - Validate supported behavior with positive, negative, and state-verification scenarios.
@@ -34,7 +36,7 @@ Phase 0B AWS IAM metadata normalization, mapping and classification corrections 
 
 ## Run the fake-adapter slice
 
-This command validates the example two-cluster profile, then runs one PutObject → GetObject → HeadObject → DeleteObject scenario against an in-memory fake adapter. It does not contact AIStor or prove product compatibility.
+This command validates the example two-cluster profile, then runs one PutObject → GetObject → HeadObject → DeleteObject scenario against an simulated cluster stored in a local file. It does not contact AIStor or prove product compatibility.
 
 ```sh
 python3 -m aistor_validation run \
@@ -42,7 +44,7 @@ python3 -m aistor_validation run \
   --output-dir .local/runs
 ```
 
-The run writes `run.json`, `report.html`, `registry.json`, `evidence.json`, and `run-state.json` under `.local/runs/<run-id>/`. The profile contains fake credential references only. The sample targets are fake deployment identities and must not be replaced with live cluster endpoints for this milestone.
+The run writes `run.json`, `report.html`, `registry.json`, `evidence.json`, and `run-state.json` under `.local/runs/<run-id>/`. Finish an interrupted run with the `reconcile` command. See the [operator guide](docs/guides/operator-guide.md) for results, exit codes and recovery, and the [developer guide](docs/guides/developer-guide.md) to change the code. The profile contains fake credential references only. The sample targets are fake deployment identities and must not be replaced with live cluster endpoints for this milestone.
 
 Run all repository tests with:
 

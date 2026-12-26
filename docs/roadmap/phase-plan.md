@@ -19,6 +19,8 @@ Each phase has explicit acceptance criteria and a review gate. Repository and fa
 
 Phase gates require review of acceptance criteria, negative tests, and explicit exclusions. No live-cluster mutation is implied by a design or fake-adapter milestone.
 
+Phases 2–4 follow the stage order in the [qualification plan](../testing/qualification-plan.md): KMS after the unencrypted tests, Keycloak after built-in users, and site replication last. Phase 1B also delivers the [AWS parity field](../decisions/ADR-0005-aws-parity-model.md).
+
 ## Phase 0B status
 
 - The AWS S3 snapshot, provenance, normalized inventory, operation mapping, classification corrections, reproducibility tooling, and automated tests are committed in the branch ancestry.
@@ -66,11 +68,11 @@ Phase 1A is a fake-adapter vertical slice, not a live-cluster test. It must vali
 
 Required negative tests include wrong identity, insufficient permissions, request/network failure, runner interruption, interrupted cleanup, deletion of an unregistered resource, secret-bearing evidence, and a passing scenario with failed cleanup. The last case must preserve `observed_test_outcome: PASS` and `cleanup_outcome: FAILED` independently.
 
-Phase 1A acceptance requires deterministic fake-adapter tests proving two-cluster profile validation, identity/permission preflight refusal, ownership-before-mutation, bounded serial execution, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, Put/Get/Head/Delete postconditions, and independent scenario/cleanup reporting. It excludes live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
+Phase 1A acceptance requires deterministic fake-adapter tests proving two-cluster profile validation, identity/permission preflight refusal, ownership-before-mutation, serial execution with an enforced object-size limit and simulated request timeout, redaction before persistence, restart reconciliation, cleanup refusal for unregistered resources, Put/Get/Head/Delete postconditions, and independent scenario/cleanup reporting. It excludes live AIStor calls, administrative provisioning, real IAM/STS, Keycloak/OIDC, KMS, replication, Object Lock, load/fault testing, and cluster teardown.
 
 ## Phase 1A progress
 
-The `phase-1a-fake-adapter-vertical-slice` branch contains a first standard-library implementation: JSON profile validation, an in-memory S3-shaped adapter, durable run-scoped ownership registry, crash-state reconciliation for cleanup, evidence redaction, and JSON/HTML reporting. Its result is tagged `execution_target: FAKE_ADAPTER` and `documented_support_status: UNKNOWN`; a fake pass is not AIStor compatibility evidence. The branch exit gate remains independent review of the implementation and its negative tests.
+The `phase-1a-fake-adapter-vertical-slice` branch contains a first standard-library implementation. Review of `64457b0` requested changes; branch `phase-1a-review-fixes` addresses them ([record](../reviews/phase-1a-independent-review.md)). Recovery is tested by killing the process at every file write, against a fake stored on disk. Host power loss, real timeouts and real S3 behavior are untested; see the [known limits](../guides/developer-guide.md#known-limits-before-a-real-adapter). Its result is tagged `execution_target: FAKE_ADAPTER` and `documented_support_status: UNKNOWN`; a fake pass is not AIStor compatibility evidence. **Phase 1A is not approved.** Its exit gate is a review of the fixes by someone who did not write them.
 
 ## Current environment evidence
 

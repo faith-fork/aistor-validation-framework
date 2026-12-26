@@ -40,7 +40,7 @@ Preflight evaluates documented support, runtime prerequisites, permission eviden
 
 Before issuing a create or mutation request, persist an ownership intent containing run ID, verified cluster identity, scenario ID, resource type, deterministic run-scoped name, and intended cleanup action. After the response, persist the returned identifiers and observed lifecycle state. Cleanup is allowed only for registry entries whose cluster identity and ownership state match the active run. Unknown or unregistered resources are never deleted.
 
-Registry lifecycle states must distinguish at least `CREATE_INTENT`, `CREATE_CONFIRMED`, `DELETE_INTENT`, `DELETE_CONFIRMED`, `RETAINED_INTENTIONALLY`, `CLEANUP_FAILED`, and `STATE_UNKNOWN`. On restart, reconcile remote state against the registry before resuming. Do not blindly repeat a non-idempotent create or delete when the prior request may have succeeded. Persist the scenario outcome and cleanup outcome separately.
+Registry lifecycle states must distinguish at least `CREATE_INTENT`, `CREATE_CONFIRMED`, `DELETE_INTENT`, `DELETE_CONFIRMED`, `RETAINED_INTENTIONALLY`, `CLEANUP_FAILED`, and `STATE_UNKNOWN`. Phase 1A adds `NOT_CREATED`, `NOT_OWNED` (the name belongs to someone else) and `MISSING` (removed by something else). A name alone does not prove ownership: a delete also requires the run's ownership marker on the remote resource. On restart, reconcile remote state against the registry before resuming. Do not blindly repeat a non-idempotent create or delete when the prior request may have succeeded. Persist the scenario outcome and cleanup outcome separately.
 
 ## Environment disposition and high-risk gates
 

@@ -33,7 +33,7 @@ A baseline is immutable. Never overwrite results from the prior release. Store e
 
 ## 5. Release gates
 
-Suggested release gates:
+The owner-agreed blockers are defined in the [qualification plan](../testing/qualification-plan.md#release-gate). Additional suggested gates:
 - no unresolved critical security/tenant-isolation regression;
 - no unexplained P0 functional regression;
 - all failures triaged as product, environment, or framework;

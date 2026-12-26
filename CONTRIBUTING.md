@@ -2,7 +2,9 @@
 
 ## Current phase
 
-This repository is in a documentation-first architecture and capability-baseline phase. Do not add implementation code until the Phase 0 design gate is approved.
+Phase 1A allows framework code that runs only against fakes ([ADR-0001](docs/decisions/ADR-0001-documentation-first.md)). Real S3 or admin adapters remain blocked until their gates in the [roadmap](docs/roadmap/phase-plan.md) are met.
+
+Follow [AGENTS.md](AGENTS.md) for safety rules and the [developer guide](docs/guides/developer-guide.md) for code and tests. Run the full test suite before every commit.
 
 ## Documentation contributions
 
@@ -20,7 +22,7 @@ Every proposed test must identify the capability, preconditions, actions, assert
 
 ## Pull requests
 
-- One coherent documentation/design workstream per PR.
+- One coherent workstream per PR.
 - Explain scope, sources, assumptions, and unresolved questions.
 - Identify whether the change affects test expectations or coverage metrics.
 - Do not include secrets or sensitive environment information.

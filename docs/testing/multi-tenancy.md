@@ -4,7 +4,7 @@
 
 The initial deployment uses logical tenants within a shared AIStor cluster. Tenant boundaries are enforced through IAM/PBAC policies that scope users and groups to dedicated buckets or prefixes. The framework must not assume that a tenant is a separate AIStor deployment.
 
-Tenant count and per-tenant resource counts are configurable.
+Tenant count and per-tenant resource counts are configurable. The agreed production model gives each tenant separate buckets; shared-bucket prefixes are tested as a feature. See [ADR-0006](../decisions/ADR-0006-tenancy-and-identity.md).
 
 ## 2. Initial built-in IAM lab fixture
 

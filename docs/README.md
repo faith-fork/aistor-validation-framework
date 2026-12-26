@@ -2,6 +2,11 @@
 
 This directory is the project’s design and handoff authority. Runtime implementation is tracked separately under `aistor_validation/` and remains subject to the phase review gates.
 
+## Guides
+- [Operator guide](guides/operator-guide.md)
+- [Developer guide](guides/developer-guide.md)
+- [Project rules for agents and contributors](../AGENTS.md)
+
 ## Product and scope
 - [Product requirements](product/requirements.md)
 - [Scope and non-goals](product/scope-and-non-goals.md)
@@ -16,6 +21,8 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [ADR-0002 Separate S3 and admin planes](decisions/ADR-0002-separate-s3-and-admin-planes.md)
 - [ADR-0003 Safe resource ownership](decisions/ADR-0003-safe-resource-ownership.md)
 - [ADR-0004 Separate support and outcome status](decisions/ADR-0004-capability-status-model.md)
+- [ADR-0005 AWS parity as its own result](decisions/ADR-0005-aws-parity-model.md)
+- [ADR-0006 Tenancy and identity](decisions/ADR-0006-tenancy-and-identity.md)
 
 ## Design specifications
 - [Capability catalogue](design/capability-catalogue.md)
@@ -34,6 +41,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Generated AWS S3 IAM inventory and API operation mapping](../generated/iam/s3-api-operation-iam-mapping.csv)
 
 ## Test strategies
+- [Qualification plan: stages and release gate](testing/qualification-plan.md)
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)
@@ -47,6 +55,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Roadmap](roadmap/phase-plan.md)
 - [Engineering handoff](handoff/engineering-handoff.md)
 - [Hostile independent review brief for built-in IAM foundation](reviews/phase-0c-builtin-iam-hostile-review.md)
+- [Phase 1A review and fixes](reviews/phase-1a-independent-review.md)
 
 ## Tooling
 - [Fake-adapter CLI](../aistor_validation/cli.py)
