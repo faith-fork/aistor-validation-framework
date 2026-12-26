@@ -181,7 +181,7 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Dedicated runner credential | Created on the first lab cluster; read-only checks passed on 2026-12-26. Not created on the second. The code can read it; no run has used it | First cluster write |
 | Terminal redaction of resolved credentials | Implemented. The credential is read from its private file and registered before anything is printed. Tested with synthetic values | Review before the first cluster write |
 | Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; the real-cluster path added since then is not reviewed | Review before the first cluster write |
-| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, probe scenario only | Review before the first cluster write |
+| Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only the probe or, after it passes there, the small object test | Review before the first cluster write |
 | Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
 | High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

@@ -63,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (run, reconcile, check):
         command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
     run.add_argument("--scenario", choices=sorted(REQUIRED_ASSERTIONS), default=SCENARIO_ID)
+    run.add_argument("--probe-run", metavar="RUN_ID", help="passing ownership probe on this cluster; needed for other real scenarios")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(
         "--simulated-identity",
@@ -223,6 +224,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         known_secrets=output.known_secrets,
         scenario_id=getattr(args, "scenario", SCENARIO_ID),
         real_cluster=getattr(args, "real_cluster", None),
+        probe_run=getattr(args, "probe_run", None),
     )
     if args.command == "check-target":
         facts = engine.check_target()

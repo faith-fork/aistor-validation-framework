@@ -15,13 +15,13 @@ from unittest.mock import patch
 from aistor_validation import atomicio, cli, credentials, runner
 from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
-from aistor_validation.engine import PROBE_ID, RunConflict
+from aistor_validation.engine import OBJECT_ID, PROBE_ID, RunConflict
 from aistor_validation.errors import PermissionDenied, RequestTimeout
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.s3_adapter import CredentialNotLimited, S3Adapter, ServiceBusy, UnexpectedAnswer
 from tests.s3_stub import Stub, send
 from tests.schema_check import errors
-from tests.test_fake_execution import PROFILE, ROOT, RUN_V2, new_engine, read_json
+from tests.test_fake_execution import PROFILE, ROOT, RUN_V2, fake, new_engine, read_json
 
 
 SECRET = "synthetic-secret-0123456789"
@@ -96,12 +96,12 @@ class RealTargetTestCase(unittest.TestCase):
             }
         return profile
 
-    def cli(self, command, *extra, real=ALIAS):
+    def cli(self, command, *extra, real=ALIAS, run_id="r1"):
         path = self.dir / "profile.json"
         path.write_text(json.dumps(self.profile))
         arguments = [command, "--profile", path, *extra]
         if command != "check-target":
-            arguments += ["--output-dir", self.output, "--run-id", "r1"]
+            arguments += ["--output-dir", self.output, "--run-id", run_id]
         if command == "run" and "--scenario" not in extra:
             arguments += ["--scenario", PROBE_ID]
         if real:
@@ -112,8 +112,8 @@ class RealTargetTestCase(unittest.TestCase):
         self.assertNotIn(SECRET, out.getvalue() + err.getvalue())
         return code, json.loads(out.getvalue())
 
-    def report(self):
-        directory = self.output / "r1"
+    def report(self, run_id="r1"):
+        directory = self.output / run_id
         for path in directory.iterdir():
             self.assertNotIn(SECRET, path.read_text(), path.name)
         for name in ("run-state", "registry", "evidence"):
@@ -222,6 +222,86 @@ class ProbeTests(RealTargetTestCase):
         self.stub.buckets.clear()  # removed by hand
         self.assertEqual(self.cli("reconcile")[1]["cleanup_outcome"], "UNKNOWN")
         self.assertEqual(self.report()["scenarios"][0]["title"], "Bucket ownership probe")
+
+
+class ObjectTests(RealTargetTestCase):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.cli("run", run_id="probe")[0], 0)
+        self.stub.requests.clear()
+
+    def objects(self, *extra, probe="probe", run_id="r1"):
+        return self.cli("run", "--scenario", OBJECT_ID, *(("--probe-run", probe) if probe else ()), *extra, run_id=run_id)
+
+    def test_small_object_end_to_end(self):
+        code, output = self.objects()
+        self.assertEqual((code, output["execution_target"], output["observed_test_outcome"]), (0, "AISTOR", "PASS"))
+        self.assertEqual((self.stub.buckets, self.stub.objects), ({}, {}))
+        report = self.report()
+        self.assertTrue(report["clean_pass"])
+        self.assertEqual({r["state"] for r in report["resource_registry"]}, {"DELETE_CONFIRMED"})
+        self.assertEqual(sorted(r["resource_type"] for r in report["resource_registry"]), ["bucket", "object"])
+
+    def test_probe_run_must_be_named(self):
+        self.assertEqual(self.objects(probe=None)[0], 2)
+        self.assertEqual(self.objects(probe="../probe")[0], 2)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_probe_must_have_passed_here(self):
+        def damaged():
+            path = self.output / "probe/evidence.json"
+            path.write_bytes(path.read_bytes() + b" ")
+
+        self.stub.store_tags = False
+        self.cli("run", run_id="failed")
+        self.stub.store_tags = True
+        self.stub.buckets.clear()
+        self.assertEqual(self.objects(run_id="object")[0], 0)
+        self.stub.requests.clear()
+        simulated = fake()  # same identity and release, but not a real cluster
+        simulated.aistor_version = "test-version"
+        new_engine(self.output, simulated, run_id="fake", scenario_id=PROBE_ID).run()
+        (self.output / "link").symlink_to(self.output / "probe")
+        cases = [(name, name, lambda: None) for name in ("missing", "failed", "object", "fake", "link")] + [
+            ("another release", "probe", lambda: setattr(self.stub, "versions", ["newer"])),
+            ("mixed releases", "probe", lambda: setattr(self.stub, "versions", ["test-version", "newer"])),
+            ("damaged", "probe", damaged),
+        ]
+        for number, (name, probe, change) in enumerate(cases):
+            with self.subTest(name):
+                self.stub.versions = ["test-version"]
+                change()
+                code, output = self.objects(probe=probe, run_id=f"case-{number}")
+                self.assertEqual((code, output["run_status"], output["reason"]), (1, "ABORTED", "ownership_probe_not_passed_here"))
+                self.report(f"case-{number}")
+        self.assert_nothing_written()
+
+    def test_probe_of_another_cluster_does_not_count(self):
+        self.stub.deployment_id = "another-cluster"
+        self.profile = self.make_profile(cluster={"expected_identity": "another-cluster"})
+        self.assertEqual(self.objects()[1]["reason"], "ownership_probe_not_passed_here")
+        self.assert_nothing_written()
+
+    def test_probe_with_mixed_releases_never_counts(self):
+        self.stub.versions = ["one", "two"]
+        self.assertEqual(self.cli("run", run_id="mixed")[0], 0)
+        self.stub.requests.clear()
+        self.assertEqual(self.objects(probe="mixed")[1]["reason"], "ownership_probe_not_passed_here")
+        self.assert_nothing_written()
+
+    def test_lost_put_reply_is_cleaned_by_marker(self):
+        def store_then_drop(handler):
+            bucket, _, key = handler.path.partition("?")[0].strip("/").partition("/")
+            metadata = {k.lower(): v for k, v in handler.headers.items() if k.lower().startswith("x-amz-meta-")}
+            self.stub.objects[(bucket, key)] = (b"", metadata)
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            handler.close_connection = True
+            return "handled"
+
+        self.stub.answers["PutObject"] = store_then_drop
+        _, output = self.objects()
+        self.assertEqual((output["observed_test_outcome"], output["cleanup_outcome"]), ("INCONCLUSIVE", "SUCCEEDED"))
+        self.assertEqual((self.stub.buckets, self.stub.objects), ({}, {}))
 
 
 class RefusalTests(RealTargetTestCase):

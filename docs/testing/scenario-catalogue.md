@@ -12,6 +12,7 @@ This catalogue turns the operation and feature inventories into behavioral tests
 |---|---|---|---|---|
 | S3-OBJ-CRUD-FAKE-001 | Framework object CRUD vertical slice | Simulated PutObject → GetObject → HeadObject → DeleteObject, registered bucket cleanup and evidence/report validation | developer | low |
 | S3-BKT-PROBE-002 | Bucket ownership probe | Create, tag, read the tag back, repeat the create, delete by tag, verify removal | developer | low |
+| S3-OBJ-CRUD-001 | Small object put, get, head and delete | The same steps as `S3-OBJ-CRUD-FAKE-001`, allowed on a real cluster after a passing ownership probe there | developer | low |
 
 This scenario validates framework orchestration only. Its result is tagged `execution_target: FAKE_ADAPTER`, has `documented_support_status: UNKNOWN`, and is excluded from AIStor compatibility and API coverage counts.
 
@@ -167,3 +168,4 @@ The current revision is `2026-12-26.1`; reports record it as `catalogue_revision
 - 2026-12-26 (`2026-12-26.1`): Added framework-only `S3-OBJ-CRUD-FAKE-001`, with four required assertions and verified deletion.
 - 2026-12-26 (`2026-12-26.3`): Added `S3-BKT-PROBE-001`, the only scenario allowed on a real cluster, with five required assertions.
 - 2026-12-26 (`2026-12-26.4`): Replaced `S3-BKT-PROBE-001` with `S3-BKT-PROBE-002`, because AIStor did not store a tag sent with the create. Three required assertions. `S3-OBJ-CRUD-FAKE-001` also tags after the create.
+- 2026-12-26 (`2026-12-26.5`): Added `S3-OBJ-CRUD-001`. On a real cluster it needs a passing `S3-BKT-PROBE-002` run on the same cluster and release.

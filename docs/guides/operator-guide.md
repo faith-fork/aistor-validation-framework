@@ -119,7 +119,7 @@ Any later profile change invalidates both attestations. An attestation never ena
 
 ## Run the probe on a real cluster
 
-Only `S3-BKT-PROBE-002` is allowed. It creates one empty `avf-` bucket, tags it, checks the tag, and deletes it. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
+Two scenarios are allowed. `S3-BKT-PROBE-002` creates one empty `avf-` bucket, tags it, checks the tag, and deletes it. `S3-OBJ-CRUD-001` also stores, reads and deletes one small object. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
 
 1. Create the [limited credential](../operations/runner-credential.md).
 2. Write a profile **outside the repository**, as described in [profiles for a real cluster](../operations/configuration-and-environments.md#profile-for-a-real-cluster).
@@ -137,5 +137,7 @@ Only `S3-BKT-PROBE-002` is allowed. It creates one empty `avf-` bucket, tags it,
    .venv/bin/python -m aistor_validation run --scenario S3-BKT-PROBE-002 \
      --profile <profile> --real-cluster <alias> --output-dir .local/runs --run-id <run-id>
    ```
+
+5. For the object test, use `--scenario S3-OBJ-CRUD-001 --probe-run <run-id of the probe>` and a new run ID. The probe must have passed on the same cluster and AIStor release, and its run directory must be in the same `--output-dir`, unchanged. Otherwise the run stops before writing, with `ownership_probe_not_passed_here`.
 
 `--real-cluster` must repeat the alias in the profile, so a real run cannot start by accident. `reconcile` needs it too. If the tag is not stored, or the run stops between create and tag, one empty bucket is left, because the framework never deletes without proof. The report names it.

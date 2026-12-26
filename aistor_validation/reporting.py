@@ -31,6 +31,11 @@ SCENARIO_FACTS = {
         "capability_ids": ["S3-OBJECT-CRUD"],
         "operations": ["CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
     },
+    "S3-OBJ-CRUD-001": {
+        "title": "Small object put, get, head and delete",
+        "capability_ids": ["S3-OBJECT-CRUD"],
+        "operations": ["CreateBucket", "PutBucketTagging", "PutObject", "GetObject", "HeadObject", "DeleteObject", "DeleteBucket"],
+    },
     "S3-BKT-PROBE-002": {
         "title": "Bucket ownership probe, tag after create",
         "capability_ids": ["S3-BUCKET-LIFECYCLE"],

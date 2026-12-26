@@ -14,7 +14,7 @@ The framework deletes only what it can prove it created ([ADR-0003](ADR-0003-saf
 3. Delete only a bucket that is registered and carries this run's tag, read just before.
 4. If the create was not confirmed, or the tag was not set, list the bucket and leave it for the operator.
 
-This relies on a repeated create being refused, so that a success answer means "this run created it". `S3-BKT-PROBE-002` checks that and the stored tag. Run it on each cluster and each new AIStor release before any other scenario there. If it does not pass, stop.
+This relies on a repeated create being refused, so that a success answer means "this run created it". `S3-BKT-PROBE-002` checks that and the stored tag. Run it on each cluster and each new AIStor release before any other scenario there. If it does not pass, stop. The engine enforces this: other real scenarios need `--probe-run`, naming a passing, undamaged probe run on the same cluster and release.
 
 ## Consequences
 

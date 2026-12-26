@@ -32,18 +32,21 @@ if TYPE_CHECKING:
 
 SCENARIO_ID = "S3-OBJ-CRUD-FAKE-001"
 PROBE_ID = "S3-BKT-PROBE-002"
-REAL_SCENARIOS = {PROBE_ID}  # all that may run against a real cluster
-CATALOGUE_REVISION = "2026-12-26.4"
+OBJECT_ID = "S3-OBJ-CRUD-001"
+REAL_SCENARIOS = {PROBE_ID, OBJECT_ID}  # all that may run against a real cluster
+CATALOGUE_REVISION = "2026-12-26.5"
 SUPPORT_STATUS = "UNKNOWN"
-PAYLOAD = b"fake adapter CRUD validation payload\n"
+PAYLOAD = b"aistor-validation CRUD payload\n"
+CRUD_ASSERTIONS = (
+    "get_object_payload_matches",
+    "head_content_length_matches",
+    "head_metadata_matches",
+    "head_ownership_marker_matches",
+    "delete_object_removed_payload",
+)
 REQUIRED_ASSERTIONS = {
-    SCENARIO_ID: (
-        "get_object_payload_matches",
-        "head_content_length_matches",
-        "head_metadata_matches",
-        "head_ownership_marker_matches",
-        "delete_object_removed_payload",
-    ),
+    SCENARIO_ID: CRUD_ASSERTIONS,
+    OBJECT_ID: CRUD_ASSERTIONS,
     PROBE_ID: (
         "tag_set_after_create_is_stored",
         "repeated_create_conflicts",
@@ -110,8 +113,12 @@ class RunEngine:
         known_secrets: tuple[str, ...] = (),
         scenario_id: str = SCENARIO_ID,
         real_cluster: str | None = None,
+        probe_run: str | None = None,
     ):
-        """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias."""
+        """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias.
+
+        ``probe_run`` names an earlier probe run in the same output directory (ADR-0007).
+        """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
         if target not in SIMULATED_TARGETS | {REAL_TARGET} or scenario_id not in REQUIRED_ASSERTIONS:
@@ -129,6 +136,7 @@ class RunEngine:
         self.known_secrets = known_secrets
         self.scenario_id = scenario_id
         self.real_cluster = real_cluster
+        self.probe_run = None if probe_run is None else validate_run_id(probe_run, known_secrets)
         self.cluster = profile["environment"]["clusters"][0]
         self.limits = profile["environment"]["limits"]
         self.adapter.request_timeout_seconds = self.limits["request_timeout_seconds"]
@@ -203,6 +211,8 @@ class RunEngine:
     def run(self) -> dict[str, Any]:
         if self.adapter.execution_target == REAL_TARGET and self.scenario_id not in REAL_SCENARIOS:
             raise RunConflict(f"only {', '.join(sorted(REAL_SCENARIOS))} may run against a real cluster")
+        if self._needs_probe() and self.probe_run is None:
+            raise RunConflict(f"name a passing {PROBE_ID} run with --probe-run first")
         with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
             return self._run_locked()
 
@@ -267,6 +277,8 @@ class RunEngine:
         )
         if not identity_matches:
             return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
+        if self._needs_probe() and not self._probe_passed():
+            return self._finish(run_status="ABORTED", reason="ownership_probe_not_passed_here")
         if missing:
             return self._finish(
                 run_status="COMPLETED",
@@ -302,6 +314,28 @@ class RunEngine:
         self._persist_state(observed_test_outcome=outcome, reason=reason, stage="CLEANUP_PENDING")
         cleanup_outcome, errors = self._cleanup(DEFAULT_SETTLE_SECONDS)
         return self._finish(run_status=run_status, cleanup_outcome=cleanup_outcome, cleanup_errors=errors)
+
+    def _needs_probe(self) -> bool:
+        return self.adapter.execution_target == REAL_TARGET and self.scenario_id != PROBE_ID
+
+    def _probe_passed(self) -> bool:
+        """Did the named run prove bucket ownership on this very cluster and release? Any doubt is a no."""
+        directory = self.output_dir.parent / str(self.probe_run)
+        try:
+            with self._exclusive_run_lock(create=False, directory=directory):
+                verify_package(directory, file_sha256(directory / MANIFEST))
+                report = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+            cluster = report["clusters"][0]
+            return (
+                report["clean_pass"] is True
+                and report["scenarios"][0]["scenario_id"] == PROBE_ID
+                and report["run"]["execution_target"] == REAL_TARGET
+                and cluster["observed_identity"] == self.adapter.cluster_identity
+                and cluster["aistor_version"] == self.adapter.aistor_version
+                and self.adapter.aistor_version not in (None, "MIXED")
+            )
+        except (RunConflict, PackageError, OSError, ValueError, KeyError, IndexError, TypeError):
+            return False
 
     def _execute_scenario(self) -> tuple[str, str]:
         try:
@@ -735,7 +769,8 @@ class RunEngine:
         atomic_write_json(self.state_path, {**document, "content_sha256": content_sha256(document)})
 
     @contextmanager
-    def _exclusive_run_lock(self, *, create: bool) -> Iterator[None]:
+    def _exclusive_run_lock(self, *, create: bool, directory: Path | None = None) -> Iterator[None]:
+        directory = directory or self.output_dir
         if create:
             self.output_dir.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -743,9 +778,9 @@ class RunEngine:
             except FileExistsError as exc:
                 raise RunConflict("run ID was already used; reconcile it or choose a new ID") from exc
             fsync_directory(self.output_dir.parent)  # or a power loss could lose the ownership records
-        elif self.output_dir.is_symlink() or not self.output_dir.is_dir():
+        elif directory.is_symlink() or not directory.is_dir():
             raise RunConflict("run ID does not exist")
-        with open(self.output_dir / LOCK_FILE, "a", opener=_open_private) as lock_file:
+        with open(directory / LOCK_FILE, "a", opener=_open_private) as lock_file:
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
