@@ -4,6 +4,7 @@
 whether a mutation could have taken effect although the caller saw an error; when
 unsure an adapter must leave it True. ``refused`` is True only if the service clearly said no, so that
 the refusal itself is an observation. ``sent`` is False only if the request never left this host.
+``sent_by`` names the tenant user whose request it was; None means the runner's own user.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ class AdapterError(RuntimeError):
     may_have_applied = True
     refused = False
     sent = True
+    sent_by: str | None = None
 
     @property
     def had_no_effect(self) -> bool:

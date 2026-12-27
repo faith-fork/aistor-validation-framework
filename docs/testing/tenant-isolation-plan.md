@@ -1,6 +1,6 @@
 # Tenant isolation plan
 
-**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. They may not run on a cluster before an independent review and the owner's approval. **The users do not exist on any cluster yet.** It details the first part of the [tenancy strategy](multi-tenancy.md).
+**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. They may not run on a cluster before the owner's approval. **The users do not exist on any cluster yet.** It details the first part of the [tenancy strategy](multi-tenancy.md).
 
 ## Question
 
@@ -28,6 +28,7 @@ Four new users on `cl1miniossl`, each with its own secret and one policy of the 
 
 - **No tenant may create, delete or configure a bucket.** The existing user `avf-runner` creates the buckets, marks them as ours, watches from outside and cleans up. Its policy already covers these names, so it does not change.
 - **No tenant may do anything outside `avf-tenant-…`**, so a mistake cannot reach other data.
+- **File names:** the object rules cover only names that start with `avf-`. Because `*` also matches `/`, they cover names with `/avf-` further on as well. A tenant can still overwrite files, also the keeper, who may not delete.
 - **Passwords:** MinIO [documents](https://docs.min.io/aistor/administration/iam/identity/built-in-identity/) that users can change their own password whatever their policy says. Each secret therefore stays only on the runner host, in a private file.
 
 ### Lessons for production policies
@@ -43,9 +44,9 @@ Every test makes two buckets, one per tenant, with small files in them.
 |---|---|---|
 | `IAM-TEN-002` | Tenant A lists, reads, writes, tags, copies, uploads in parts and deletes in its own bucket | All work |
 | `IAM-TEN-003` | Tenant B tries the same on A's bucket; see [the attempts](#what-tenant-b-tries) | All refused, nothing changed |
-| `IAM-TEN-004` | Names that could confuse the check: `../` in three spellings, a file in B's bucket below a folder named like A's bucket, and the bucket of a tenant named `ab` | Refused. `../` may also give another error, but never a file |
+| `IAM-TEN-004` | Names that could confuse the check: `../`, its percent codes as plain text in a name, a file in B's bucket below a folder named like A's bucket, and the bucket of a tenant named `ab` | Refused. `../` may also give another error, but never a file |
 | `IAM-TEN-005` | The reader tries to write and delete. The keeper stores a file and tries to delete it, alone and in a multi-delete | Refused, although an `Allow` exists for the keeper |
-| `IAM-TEN-009` | Tenants try to read and change a bucket's policy and tags, create and delete buckets, and read server information | All refused |
+| `IAM-TEN-009` | Tenants try to read, set and remove a bucket's policy, read and set its tags, create and delete buckets, and read server information | All refused |
 
 ### What tenant B tries
 
@@ -56,10 +57,10 @@ Every test makes two buckets, one per tenant, with small files in them.
 
 ## What makes a result trustworthy
 
-1. **Refused means refused.** Only HTTP 403 counts, with the error `AccessDenied` where the answer has a body. A timeout, a server fault or "not found" is not a refusal.
-2. **Each attempt is known to work.** Tenant A first makes the same kind of request in its own bucket. Otherwise a mistake in our request would look like protection. Where no tenant may do it at all, the report says that this check is missing.
-3. **Tenant B's credential works.** B uses its own bucket before and after the attempts. Otherwise a broken credential would look like perfect isolation.
-4. **Nothing changed.** `avf-runner` compares content, metadata, tags, file list and unfinished uploads before and after. A refusal with a side effect is a failure.
+1. **Refused means refused.** Only HTTP 403 counts, with the error `AccessDenied` in the answer; only the answer to a HEAD request has no body. A timeout, a server fault or "not found" is not a refusal, and neither is a refusal of one of the framework's own requests around the attempt.
+2. **Each attempt is known to work.** Tenant A first makes the same kind of request in its own buckets, with copies from one bucket to another. Otherwise a mistake in our request would look like protection. Where no tenant may do it at all, the report says that this check is missing.
+3. **The credentials work.** Each user does what it may do before and after the attempts. Otherwise a broken credential would look like perfect isolation.
+4. **Nothing changed.** `avf-runner` compares content, metadata, tags, file list and unfinished uploads before and after. After each refused attempt that would create something, it also checks that nothing appeared. A refusal with a side effect is a failure.
 5. **"Not found" is not a refusal.** It would tell B whether a file of A exists. It is reported as a failure.
 
 ## If isolation is broken
@@ -78,7 +79,7 @@ An attempt that wrongly succeeds must do no harm and must not stop cleanup:
 | Several named credentials in one profile | The optional field [`tenant_users`](../operations/configuration-and-environments.md#profile-for-a-real-cluster). This changes the profile, so it needs a new attestation by the owner |
 | Each request records which user sent it | The report has a column "Sent as" |
 | All secrets are removed from every output | Each tenant's secret must be known before anything is written |
-| Before the first write, each tenant's credential is checked: it works, belongs to the right tenant, and is refused outside `avf-` names | A wrong or much too broad credential must stop the run. Whether it reaches another tenant is what the tests find out |
+| Before the first write, each tenant's credential is checked: it has the expected user name, works, and is refused outside `avf-` names | A wrong or much too broad credential must stop the run. Whether it reaches another tenant is what the tests find out |
 | Bucket names of the form `avf-tenant-a-<run>-…` | Policies need a fixed start; the run's own mark stays in the name and is still checked before every delete |
 | A new class of failure, *isolation failure*, that blocks a release comparison without a baseline and can never be a [known difference](../operations/upgrade-regression.md#known-differences) | The release gate demands it |
 | The stand-in enforces policies per user | So that each test can be shown to notice a broken isolation |
@@ -87,7 +88,9 @@ Without `tenant_users` in the profile, these tests are skipped.
 
 Local tests open each of 42 holes in the stand-in, one at a time, such as "tenant B may delete". Each is noticed by the right check, and nothing is left behind.
 
-An independent review comes before the first run on a cluster. **To confirm there:** that AIStor answers these refusals with `AccessDenied`, and what it answers to `../`.
+`reconcile` and `export` do not need the tenants' credentials.
+
+**To confirm on a cluster:** that AIStor answers these refusals with `AccessDenied`, and what it answers to `../`. If it checks a request before the permission, and answers "not found" or "invalid", the test reports an isolation failure that has to be looked at.
 
 ## Set up the users
 
@@ -139,6 +142,6 @@ Groups, access keys, temporary credentials, withdrawn permissions, user administ
 ## Order of work
 
 1. *Done.* The owner approves the users and policies.
-2. *Built; the review is open.* Build and test everything against the stand-in, then an independent review and fixes.
+2. *Done; the fixes after the review were checked only by their author.* Build and test everything against the stand-in, then an independent review and fixes.
 3. The users are created, and the owner attests the changed profile.
 4. All tests run on `cl1miniossl`, with the owner's approval.

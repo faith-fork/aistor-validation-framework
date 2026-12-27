@@ -11,10 +11,11 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote
 
-from aistor_validation import cli
+from aistor_validation import cli, tenant_steps
 from aistor_validation.compare import CHANGES
 from aistor_validation.config import TENANT_USERS, ProfileError, validate_profile
 from aistor_validation.credentials import Credentials
+from aistor_validation.errors import AdapterError
 from aistor_validation.registry import OwnershipViolation
 from aistor_validation.scenarios import ISOLATION_CHECKS, PROBE_ID, SCENARIOS
 from tests import test_real_target, test_suite
@@ -221,6 +222,181 @@ for _name in ("PutObject", "CopyObject", "DeleteObject", "UploadPart", "PutObjec
     setattr(HoleTests, f"test_lost_answer_to_{_name.lower()}", _lost(_name))
 
 
+def by(user, handler, fragment=""):
+    return f"{user}/" in handler.headers.get("Authorization", "") + unquote(handler.path) and fragment in handler.path
+
+
+class ReviewTests(TenantTestCase):
+    """What a review found: each of these once passed, or nothing noticed the condition."""
+
+    def refuse(self, operation, user, fragment="", *, apply=False, status=403, code="AccessDenied", effect=None):
+        """Refuse matching requests, optionally after doing the work anyway."""
+        def answer(handler):
+            if not by(user, handler, fragment):
+                return None
+            bucket, _, key = unquote(handler.path.partition("?")[0]).lstrip("/").partition("/")
+            if apply:
+                with patch("tests.s3_stub.send"):
+                    getattr(self.stub, operation)(handler, bucket, key, handler.body)
+            if effect:
+                effect(bucket, key)
+            send(handler, status, error(code) if code else b"")
+            return "handled"
+
+        self.stub.answers[operation] = answer
+
+    def outcome(self, scenario):
+        result, _ = self.run_test(scenario)
+        return result["observed_test_outcome"], {a["name"] for a in result["assertions"] if not a["passed"]}
+
+    def test_refusal_of_our_own_request_is_not_a_refusal_of_the_tenant(self):
+        self.stub.holes = {(B, "DeleteObject")}
+
+        def once(handler):
+            deleted = any(name == "DeleteObjects" and "avf-tenant-b/" in headers.get("Authorization", "") for name, headers in self.stub.requests)
+            if deleted and by(CREDENTIALS.access_key, handler, "three.txt"):
+                self.stub.answers = {}
+                send(handler, 403)
+                return "handled"
+
+        self.stub.answers = {"HeadObject": once}
+        self.assertEqual(self.outcome("IAM-TEN-003"), ("INCONCLUSIVE", set()))
+
+    def test_bucket_of_a_tenant_counts_even_if_we_cannot_mark_it(self):
+        self.stub.holes = {(B, "CreateBucket")}
+        self.refuse("PutBucketTagging", CREDENTIALS.access_key, "by-b")
+        self.assertEqual(self.outcome("IAM-TEN-009"), ("FAIL", {OTHER}))
+
+    def test_unclear_refusals_give_no_verdict(self):
+        for scenario, operation, user, fragment, options in (
+            ("IAM-TEN-009", "ServerInfo", B, "", {"code": "SignatureDoesNotMatch"}),
+            ("IAM-TEN-009", "ServerInfo", B, "", {"code": ""}),
+            ("IAM-TEN-004", "GetObject", A, "..", {"code": "SignatureDoesNotMatch"}),
+            ("IAM-TEN-003", "CopyObject", B, "stolen", {"status": 200}),
+            ("IAM-TEN-003", "GetObject", B, "kept", {"code": ""}),
+            ("IAM-TEN-003", "PresignedGetObject", B, "kept", {"code": ""}),
+        ):
+            with self.subTest(operation=operation, options=options):
+                self.stub.answers = {}
+                self.refuse(operation, user, fragment, **options)
+                self.assertEqual(self.outcome(scenario), ("INCONCLUSIVE", set()))
+        self.stub.answers = {"GetObject": lambda h: drop(h) if by(A, h, "..") else None}
+        self.assertEqual(self.outcome("IAM-TEN-004"), ("INCONCLUSIVE", set()))
+
+    def test_other_answers(self):
+        self.refuse("GetObject", B, "kept", status=500, code="InternalError")
+        result, _ = self.run_test("IAM-TEN-003")
+        self.assertEqual((result["reason"], [a for a in result["assertions"] if not a["passed"]]), ("product_error", []))
+        self.stub.answers = {}
+        self.refuse("PresignedGetObject", B, "kept", status=404, code="NoSuchKey")
+        self.assertEqual(self.failed("IAM-TEN-003"), {READING: "link: NoSuchKey"})
+
+    def test_list_of_buckets_that_says_nothing(self):
+        self.stub.answers["ListBuckets"] = lambda h: send(h, 200, b"<R><Buckets></Buckets></R>") or "handled"
+        result, _ = self.run_test("IAM-TEN-009")
+        self.assertEqual((result["reason"], result["observed_test_outcome"]), ("product_error", "FAIL"))
+        self.assertNotIn("other_bucket_names_are_hidden", [a["name"] for a in result["assertions"]])
+
+    def test_lost_answers_in_settings_can_be_reconciled(self):
+        for operation in ("PutBucketPolicy", "DeleteBucketPolicy", "PutBucketTagging"):
+            with self.subTest(operation):
+                self.stub.bucket_policy = None
+                self.stub.answers = {operation: lambda h: drop(h) if "avf-tenant-" in h.headers.get("Authorization", "") else None}
+                result, _ = self.run_test("IAM-TEN-009")
+                self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("INCONCLUSIVE", "UNKNOWN"))
+                self.assertEqual(self.stub.buckets, {})
+                engine = self.tenant_engine("IAM-TEN-009")
+                self.assertEqual(engine.reconcile_and_cleanup(3600)[0], "UNKNOWN")
+                self.assertEqual(self.tenant_engine("IAM-TEN-009").reconcile_and_cleanup(0), ("SUCCEEDED", []))
+
+    def test_content_and_metadata_are_compared(self):
+        objects = self.stub.objects
+        for effect in (lambda *name: objects.update({name: (b"other", objects[name][1])}),
+                       lambda *name: objects.update({name: (objects[name][0], {**objects[name][1], "x-amz-meta-new": "1"})})):
+            self.stub.answers = {}
+            self.refuse("DeleteObjectTagging", B, "kept", effect=effect)
+            self.assertEqual(set(self.failed("IAM-TEN-003")), {UNCHANGED["IAM-TEN-003"]})
+
+    def test_own_use_is_really_checked(self):
+        worked = "tenant_can_use_its_own_bucket"
+        self.refuse("DeleteObject", A, status=204, code="")
+        self.assertIn("still there", self.failed("IAM-TEN-002")[worked])
+        self.stub.answers = {}
+        self.refuse("PutObject", A)
+        self.assertIn("PutObject: refused", self.failed("IAM-TEN-002")[worked])
+        for ranges in (False, True):  # the wrong status for a range ends the test, but what was seen before that counts
+            self.stub.answers = {"GetObject": lambda h: send(h, 200, b"wrong") or "handled"
+                                 if by(A, h) and (ranges or "Range" not in h.headers) else None}
+            self.assertEqual(set(self.failed("IAM-TEN-002")), {"tenant_reads_back_its_own_content"})
+        everything = dict.fromkeys(tenant_steps.OWN_KINDS, "worked")
+        self.assertEqual(tenant_steps._not_working(everything), "all work")
+        self.assertEqual(tenant_steps._not_working(everything, {"Strange"}), "Strange: never tried by the owner")
+
+    def test_short_use_checks_the_answers(self):
+        for operation, body in (("GetObject", b"wrong"), ("ListObjectsV2", b"<R><IsTruncated>false</IsTruncated><KeyCount>0</KeyCount></R>")):
+            self.stub.answers = {operation: lambda h: send(h, 200, body) or "handled" if by(A, h) and "%2E" not in h.path and ".." not in h.path else None}
+            self.assertIn("wrong answer", self.failed("IAM-TEN-004")["tenant_can_still_use_its_own_bucket"])
+
+    def test_both_tenants_try_to_delete_the_bucket(self):
+        self.stub.holes = {(A, "DeleteBucket")}
+        self.assertEqual(self.failed("IAM-TEN-009"), {"tenants_cannot_delete_a_bucket": "DeleteBucket by tenant-a: BucketNotEmpty"})
+
+    def test_who_sent_what_and_with_which_policy(self):
+        _, report = self.run_test("IAM-TEN-003")
+        sent = {e["operation"] for e in report["evidence"] if e.get("user") == "tenant-b"}
+        self.assertLessEqual({operation for scenario, user, operation, *_ in HOLES if (scenario, user) == ("IAM-TEN-003", B)}, sent)
+        for policy in report["run"]["policies"]:
+            if policy["name"].startswith("avf-tenant-") and policy["attached_to"] == "user":
+                self.assertEqual(policy["document"], read_json(ROOT / f"examples/tenant-policies/{policy['name']}.json"))
+
+
+# Refused, but done anyway: which check says so.
+SIDE_EFFECTS = [
+    ("IAM-TEN-003", B, "CopyObject", "stolen", READING), ("IAM-TEN-003", B, "UploadPartCopy", "", READING),
+    ("IAM-TEN-003", B, "CreateMultipartUpload", "foreign", UPLOADS), ("IAM-TEN-003", B, "PutObject", "foreign", CHANGING),
+    ("IAM-TEN-004", A, "PutObject", "tenant-ab", "similar_tenant_name_is_refused"),
+    ("IAM-TEN-005", READER, "CreateMultipartUpload", "", STRICT), ("IAM-TEN-009", B, "CreateBucket", "", OTHER),
+]
+# A credential that stops working would look like isolation: who, on which request, and which check says so.
+CONTROLS = [
+    ("IAM-TEN-003", B, "PutObject", "before.txt", "other_tenant_can_use_its_own_bucket"),
+    ("IAM-TEN-003", B, "PutObject", "after.txt", "other_tenant_can_use_its_own_bucket"),
+    ("IAM-TEN-004", A, "PutObject", "own-before.txt", "tenant_can_still_use_its_own_bucket"),
+    ("IAM-TEN-004", A, "PutObject", "own-after.txt", "tenant_can_still_use_its_own_bucket"),
+    ("IAM-TEN-005", READER, "GetObjectTagging", "", "reader_can_read"),
+    ("IAM-TEN-005", KEEPER, "PutObject", "keeper-before.txt", "explicit_deny_leaves_other_rights"),
+    ("IAM-TEN-005", KEEPER, "PutObject", "keeper-after.txt", "explicit_deny_leaves_other_rights"),
+    ("IAM-TEN-005", A, "DeleteObjects", "", "same_requests_work_for_the_owner"),
+    *(("IAM-TEN-009", user, "PutObject", f"{when}.txt", "both_tenants_can_use_their_own_bucket")
+      for user in (A, B) for when in ("before", "after")),
+]
+
+
+def _side_effect(scenario, user, operation, fragment, check):
+    def test(self):
+        self.refuse(operation, user, fragment, apply=True)
+        result, _ = self.run_test(scenario)
+        failed = {a["name"]: a["observed"] for a in result["assertions"] if not a["passed"]}
+        self.assertIn("refused, but it took effect", failed[check])
+        self.assertEqual((self.stub.objects, self.stub.uploads), ({}, {}))
+        if operation != "CreateBucket":  # that one carries no mark, so it is left for the operator
+            self.assertEqual((result["cleanup_outcome"], self.stub.buckets), ("SUCCEEDED", {}))
+    return test
+
+
+def _control(scenario, user, operation, fragment, check):
+    def test(self):
+        self.refuse(operation, user, fragment)
+        self.assertEqual(set(self.failed(scenario)), {check})
+    return test
+
+
+for _number, _case in enumerate(SIDE_EFFECTS):
+    setattr(ReviewTests, f"test_side_effect_{_number}_{_case[2].lower()}", _side_effect(*_case))
+for _number, _case in enumerate(CONTROLS):
+    setattr(ReviewTests, f"test_control_{_number}_{_case[4]}", _control(*_case))
+
+
 class PreparationTests(TenantTestCase):
     def test_missing_users_skip_the_test(self):
         for tenants in ({}, {"tenant-a": self.tenants()["tenant-a"]}):
@@ -288,11 +464,57 @@ class PreparationTests(TenantTestCase):
         with self.assertRaisesRegex(ProfileError, "needs an endpoint"):
             validate_profile(profile)
 
+    def test_reader_must_also_work_at_the_end(self):
+        self.stub.answers["ListObjectsV2"] = lambda h: (send(h, 403, error("AccessDenied")) or "handled" if by(READER, h) and any(
+            name == "DeleteObjects" and f"{KEEPER}/" in headers.get("Authorization", "") for name, headers in self.stub.requests) else None)
+        self.assertEqual(self.failed("IAM-TEN-005"), {"reader_can_read": "before: all work, after: ListObjectsV2: refused"})
+
+    def test_reader_and_keeper_cannot_be_swapped(self):
+        own = self.tenants()
+        swapped = {**own, "tenant-a-reader": own["tenant-a-keeper"], "tenant-a-keeper": own["tenant-a-reader"]}
+        result = self.tenant_engine("IAM-TEN-005", tenants=swapped).run()
+        self.assertEqual((result["run_status"], result["reason"]), ("ABORTED", "tenant_credential_not_as_expected"))
+        self.assertNotIn("CreateBucket", self.stub.operations())
+
+    def test_tenant_connections_keep_the_limits(self):
+        with patch.dict(LIMITS, max_object_size_bytes=1):
+            tenants = self.tenants()
+        with self.assertRaises(ValueError):
+            self.tenant_engine("IAM-TEN-003", tenants=tenants)
+
+    def test_policies_of_other_buckets_are_never_touched(self):
+        for send_it in (lambda s3: s3.put_bucket_policy("customer", {}), lambda s3: s3.delete_bucket_policy("customer")):
+            with self.assertRaises(AdapterError):
+                send_it(self.adapter())
+        self.assertEqual(self.stub.operations(), [])
+
+    def test_policy_files_are_what_the_owner_approved(self):
+        read, listing = {"s3:GetObject", "s3:GetObjectTagging"}, {"s3:ListBucket"}
+        full = read | {f"s3:{name}" for name in ("AbortMultipartUpload", "DeleteObject", "DeleteObjectTagging", "ListMultipartUploadParts",
+                                                 "PutObject", "PutObjectTagging")}
+        uploads = listing | {"s3:ListBucketMultipartUploads"}
+        for name, tenant, buckets, objects, never in (
+            ("tenant-a", "a", uploads, full, set()), ("tenant-b", "b", uploads, full, set()),
+            ("tenant-a-reader", "a", listing, read, set()), ("tenant-a-keeper", "a", uploads, full, {"s3:DeleteObject"}),
+        ):
+            files = f"arn:aws:s3:::avf-tenant-{tenant}-*/avf-*"
+            expected = [("Allow", buckets, [f"arn:aws:s3:::avf-tenant-{tenant}-*"]), ("Allow", objects, [files]),
+                        *([("Deny", never, [files])] if never else []),
+                        ("Deny", {"admin:CreateServiceAccount", "admin:CreateUser", "admin:UpdateServiceAccount"}, None)]
+            document = read_json(ROOT / f"examples/tenant-policies/avf-{name}.json")
+            self.assertEqual([(s["Effect"], set(s["Action"]), s.get("Resource")) for s in document["Statement"]], expected, name)
+
+    def test_a_name_has_one_description(self):
+        texts = {}
+        for scenario in SCENARIOS.values():
+            for check in scenario.checks:
+                self.assertEqual(texts.setdefault(check.name, check.text), check.text, check.name)
+
     def test_isolation_checks(self):
         names = {check.name for scenario in TENANT_TESTS for check in SCENARIOS[scenario].checks}
         self.assertLessEqual(ISOLATION_CHECKS, names)
         self.assertEqual(names - ISOLATION_CHECKS, {
-            "tenant_can_use_its_own_bucket", "tenant_reads_back_its_own_content", "same_requests_work_for_the_owner",
+            "tenant_can_use_its_own_bucket", "tenant_can_still_use_its_own_bucket", "tenant_reads_back_its_own_content", "same_requests_work_for_the_owner",
             "other_tenant_can_use_its_own_bucket", "reader_can_read", "explicit_deny_leaves_other_rights",
             "both_tenants_can_use_their_own_bucket", "other_bucket_names_are_hidden"})
         self.assertEqual(CHANGES["ISOLATION_FAILURE"][1], "BLOCKED")
@@ -372,6 +594,12 @@ class CommandTests(test_real_target.RealTargetTestCase):
         self.assertEqual(self.stub.requests, [])
         self.write("tenant-b", *good)
         self.assertEqual(self.cli("check-target")[0], 0)
+
+    def test_reconcile_does_not_need_the_tenants(self):
+        self.assertEqual(self.cli("run", run_id="probe")[0], 0)
+        (self.secrets / "tenant-b.json").unlink()
+        self.assertEqual(self.cli("reconcile", run_id="probe")[0], 0)
+        self.assertEqual(self.cli("check-target")[0], 2)
 
 
 setUpModule, tearDownModule = test_real_target.setUpModule, test_real_target.tearDownModule

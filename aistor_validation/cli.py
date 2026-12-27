@@ -11,7 +11,7 @@ import json
 import signal
 import sys
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, NoReturn, Sequence
@@ -106,8 +106,15 @@ def _resolve_credentials(profile: dict[str, Any]) -> Credentials | None:
     return load_credentials(cluster["credentials"]["tenant"]) if "endpoint" in cluster else None
 
 
-def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None) -> dict[str, Credentials]:
+def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None, needed: bool) -> dict[str, Credentials]:
+    """``needed`` is False for reconcile and export: they send nothing as a tenant, and cleanup must not wait for these files."""
     users = profile["environment"]["clusters"][0].get("tenant_users", {})
+    if not needed:
+        found = {}
+        for name, reference in users.items():
+            with suppress(CredentialError):  # what can be read still helps to redact
+                found[name] = load_credentials(reference)
+        return found
     tenants = {name: load_credentials(reference) for name, reference in users.items()}
     everyone = [runner, *tenants.values()] if tenants else []
     if len({c.access_key for c in everyone}) != len(everyone) or len({c.secret_key for c in everyone}) != len(everyone):
@@ -259,7 +266,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
               "real cluster": getattr(args, "real_cluster", None)}
     profile, profile_sha256 = load_profile(args.profile)
     credentials = _resolve_credentials(profile)
-    tenants = _resolve_tenants(profile, credentials)
+    tenants = _resolve_tenants(profile, credentials, needed=args.command in ("run", "run-all", "check-target"))
     output.known_secrets = _resolve_known_secrets(credentials, tenants)  # before anything else is printed
     if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id, output.known_secrets)

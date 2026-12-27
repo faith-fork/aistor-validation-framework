@@ -219,6 +219,9 @@ class S3Adapter:
 
         Whether it reaches another tenant is what the tests find out, so it is not decided here.
         """
+        if self._signer.credentials.access_key != f"avf-{user}":  # else the report would name the wrong user and policy
+            raise CredentialNotLimited("the credential belongs to another user")
+
         def look(bucket: str) -> str:
             try:
                 self._send("head_bucket", Bucket=f"{bucket}-{uuid.uuid4().hex}")
@@ -253,7 +256,11 @@ class S3Adapter:
         self._remember({"HTTPStatusCode": response.status_code, "HTTPHeaders": response.headers})
         body = self._read_body(response.raw, MAX_SERVER_INFO_BYTES)
         if response.status_code in (401, 403):
-            raise PermissionDenied("the service refused the credential or permission")
+            refusal = PermissionDenied("the service refused the credential or permission")
+            code = re.search(rb'"Code"\s*:\s*"([A-Za-z]{3,64})"|<Code>([A-Za-z]{3,64})</Code>', body)
+            from_service = _from_s3({"HTTPHeaders": response.headers})
+            refusal.code = (code[1] or code[2]).decode() if code and from_service else "UnclearAnswer"
+            raise refusal
         if response.status_code in BUSY_STATUSES:
             raise ServiceBusy("the service is busy")
         try:
@@ -748,6 +755,8 @@ def _service_error(operation: str, response: dict[str, Any]) -> AdapterError:
     # The service controls this text, so keep it only when it looks like an S3 error code.
     if ERROR_CODE.fullmatch(code):
         error.code = code
+    elif isinstance(error, PermissionDenied) and not operation.startswith("head_"):  # only HEAD has no body to say why
+        error.code = "UnclearAnswer"
     error.refused = isinstance(error, ProductError) and status < 500
     return error
 

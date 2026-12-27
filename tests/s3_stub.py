@@ -84,6 +84,7 @@ class Stub:
         bucket, _, key = path.lstrip("/").partition("/")
         query = handler.query = dict(parse_qsl(url.query, keep_blank_values=True))
         body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
+        handler.body = body
         kind = "Object" if key else "Bucket"
         operation = {"POST": "Post", "PUT": "Put" if key or "tagging" in url.query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
             handler.command

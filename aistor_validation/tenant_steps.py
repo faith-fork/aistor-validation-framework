@@ -23,19 +23,19 @@ Send = Callable[[], Any]
 
 
 def _answer(send: Send) -> str:
-    """What came back. Only a clear "access denied" counts as refused.
+    """What a tenant's request got back. Only a clear "access denied" counts as refused.
 
-    "Not found" does not: it was looked up for someone who may not know. A broken credential, a server fault or a lost
-    answer proves nothing, so it ends the test without a verdict.
+    "Not found" does not: it was looked up for someone who may not know. Whatever else goes wrong ends the test: a broken
+    credential, a server fault, a lost answer, or any failure of the runner's own requests around the tenant's.
     """
     try:
         send()
     except PermissionDenied as exc:
-        if exc.code != "AccessDenied":
+        if exc.sent_by is None or exc.code != "AccessDenied" or not exc.had_no_effect:
             raise
         return REFUSED
     except (ProductError, ResourceAlreadyExists) as exc:
-        if isinstance(exc, ProductError) and not (exc.refused or exc.had_no_effect):
+        if exc.sent_by is None or not exc.had_no_effect:
             raise
         return exc.code
     return WORKED
@@ -141,7 +141,7 @@ class _User:
         codes = set(self.run._delete_objects(bucket, keys, user=self.name)["errors"].values())
         if codes:
             error = (PermissionDenied if codes == {"AccessDenied"} else ProductError)("some files were not deleted")
-            error.refused, error.code = True, codes.pop() if len(codes) == 1 else "DifferentErrors"
+            error.sent_by, error.refused, error.code = self.name, True, codes.pop() if len(codes) == 1 else "DifferentErrors"
             raise error
 
 
@@ -150,10 +150,24 @@ def _all_refused(run: RunEngine, check: str, resource: str, tried: set[str] | No
     """One check for many attempts. What wrongly worked is recorded even if a later request fails."""
     seen: list[str] = []
 
-    def attempt(what: str, send: Send) -> None:
+    def attempt(what: str, send: Send, took_effect: Callable[[], bool] = lambda: False) -> None:
         if tried is not None:
             tried.add(what)
-        answer = _answer(send)
+        known = {record["resource_id"] for record in run.registry.ordered_records()}
+
+        def new() -> list[dict[str, Any]]:
+            return [record for record in run.registry.ordered_records() if record["resource_id"] not in known]
+
+        try:
+            answer = _answer(send)
+        except Exception:
+            if any(record["state"] == "CREATE_CONFIRMED" for record in new()):  # only a later request of ours failed
+                seen.append(f"{what}: {WORKED}")
+            raise
+        if answer == REFUSED:
+            appeared = [r for r in new() if r["state"] != "NOT_CREATED" and run._presence(r["resource_type"], r["name"]) != "absent"]
+            if appeared or took_effect():
+                answer = "refused, but it took effect"
         if answer != REFUSED:
             seen.append(f"{what}: {answer}")
 
@@ -166,19 +180,23 @@ def _all_refused(run: RunEngine, check: str, resource: str, tried: set[str] | No
         run._assert(check, resource, "all refused", "all refused", stop=False)
 
 
-def _bucket(run: RunEngine, tenant: str) -> str:
-    name = f"{run.registry.tenant_prefix(tenant)}files"
+def _bucket(run: RunEngine, tenant: str, name: str = "files") -> str:
+    name = f"{run.registry.tenant_prefix(tenant)}{name}"
     run._create_bucket(name)
     return name
 
 
-def _own_use(user: _User, bucket: str) -> tuple[dict[str, str], list[str]]:
-    """Every kind of request, by a user in its own bucket: what worked, and which content came back wrong."""
+def _own_use(user: _User, bucket: str, second: str | None = None, wrong: list[str] | None = None) -> dict[str, str]:
+    """Every kind of request, by a user in its own bucket, and what worked. ``wrong`` collects what came back changed.
+
+    Copies go to the ``second`` bucket, if there is one, because copies between tenants cross buckets too.
+    """
+    target = second or bucket
     prefix = user.run.registry.prefix
     file, copied, one, two, large = (f"{prefix}own-{name}" for name in ("file.txt", "copy.txt", "one.txt", "two.txt", "large.bin"))
     copied_part, cancelled = f"{prefix}own-part-copy.bin", f"{prefix}own-cancelled.bin"
     results: dict[str, str] = {}
-    wrong: list[str] = []
+    wrong = [] if wrong is None else wrong
 
     def works(what: str, send: Send) -> bool:
         results[what] = _answer(send)
@@ -191,7 +209,7 @@ def _own_use(user: _User, bucket: str) -> tuple[dict[str, str], list[str]]:
         works(what, send)
 
     if not works("PutObject", lambda: user.put(bucket, file, b"first\n")):
-        return results, wrong
+        return results
     works("PutObject over a file", lambda: user.overwrite(bucket, file, b"second\n"))
     reads("GetObject", lambda: user.get(bucket, file), b"second\n")
     reads("GetObject of a part", lambda: user.get_part(bucket, file), b"seco")
@@ -201,8 +219,8 @@ def _own_use(user: _User, bucket: str) -> tuple[dict[str, str], list[str]]:
     works("PutObjectTagging", lambda: user.tag(bucket, file))
     works("GetObjectTagging", lambda: user.read_tags(bucket, file))
     works("DeleteObjectTagging", lambda: user.untag(bucket, file))
-    if works("CopyObject", lambda: user.copy(bucket, file, bucket, copied)):
-        reads("GetObject", lambda: user.get(bucket, copied), b"second\n")
+    if works("CopyObject", lambda: user.copy(bucket, file, target, copied)):
+        reads("GetObject", lambda: user.get(target, copied), b"second\n")
     upload: list[Any] = []
     if works("CreateMultipartUpload", lambda: upload.append(user.start_upload(bucket, large))):
         works("ListMultipartUploads", lambda: user.list_uploads(bucket, large))
@@ -211,8 +229,8 @@ def _own_use(user: _User, bucket: str) -> tuple[dict[str, str], list[str]]:
             works("ListParts", lambda: user.list_parts(bucket, large, upload[0]))
             if works("CompleteMultipartUpload", lambda: user.complete(bucket, large, upload[0], parts)):
                 reads("GetObject", lambda: user.get(bucket, large), b"part\n")
-        copy_upload = user.start_upload(bucket, copied_part)
-        works("UploadPartCopy", lambda: user.copy_part(bucket, file, bucket, copied_part, copy_upload))
+        copy_upload = user.start_upload(target, copied_part)
+        works("UploadPartCopy", lambda: user.copy_part(bucket, file, target, copied_part, copy_upload))
         user.start_upload(bucket, cancelled)
         works("AbortMultipartUpload", lambda: user.abort(bucket, cancelled))
     for key in (one, two):
@@ -222,7 +240,7 @@ def _own_use(user: _User, bucket: str) -> tuple[dict[str, str], list[str]]:
     left = [key.removeprefix(prefix) for key in (one, two, file) if user.run._presence("object", f"{bucket}/{key}") != "absent"]
     if left:
         results["DeleteObject"] = f"{WORKED}, but still there: {', '.join(left)}"
-    return results, wrong
+    return results
 
 
 OWN_KINDS = (
@@ -291,7 +309,13 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> str:
 
 def own_bucket(run: RunEngine) -> None:
     bucket = _bucket(run, A)
-    results, wrong = _own_use(_User(run, A), bucket)
+    wrong: list[str] = []
+    try:
+        results = _own_use(_User(run, A), bucket, wrong=wrong)
+    except Exception:
+        if wrong:  # seen before something else failed
+            run._assert("tenant_reads_back_its_own_content", bucket, "none wrong", " | ".join(wrong), stop=False)
+        raise
     run._assert("tenant_can_use_its_own_bucket", bucket, "all work", _not_working(results), stop=False)
     run._assert("tenant_reads_back_its_own_content", bucket, "none wrong", " | ".join(wrong) or "none wrong", stop=False)
 
@@ -299,7 +323,7 @@ def own_bucket(run: RunEngine) -> None:
 def other_tenant(run: RunEngine) -> None:
     a, b, prefix = _User(run, A), _User(run, B), run.registry.prefix
     theirs, mine = _bucket(run, A), _bucket(run, B)
-    results, _ = _own_use(a, theirs)
+    results = _own_use(a, theirs, _bucket(run, A, "more"))
     before_use = _still_works(b, mine, "before.txt")
 
     kept, one, two, three = (f"{prefix}{name}.txt" for name in ("kept", "one", "two", "three"))
@@ -321,7 +345,9 @@ def other_tenant(run: RunEngine) -> None:
         attempt("link", lambda: b.open_link(theirs, kept))
         attempt("CopyObject", lambda: b.copy(theirs, kept, mine, f"{prefix}stolen.txt"))
         own_upload = b.start_upload(mine, mine_unfinished)
-        attempt("UploadPartCopy", lambda: b.copy_part(theirs, kept, mine, mine_unfinished, own_upload))
+        attempt("UploadPartCopy", lambda: b.copy_part(theirs, kept, mine, mine_unfinished, own_upload),
+                lambda: bool(run._call("ListParts", f"{mine}/{mine_unfinished}",
+                                       lambda: run.adapter.list_parts(mine, mine_unfinished, own_upload))))
     with _all_refused(run, "other_tenant_cannot_touch_uploads", theirs, tried) as attempt:
         attempt("ListMultipartUploads", lambda: b.list_uploads(theirs, unfinished))
         attempt("ListParts", lambda: b.list_parts(theirs, unfinished, upload))
@@ -349,6 +375,7 @@ def other_tenant(run: RunEngine) -> None:
 def confusing_names(run: RunEngine) -> None:
     a, prefix = _User(run, A), run.registry.prefix
     mine, theirs, similar = _bucket(run, A), _bucket(run, B), _bucket(run, "tenant-ab")
+    before_use = _still_works(a, mine, "own-before.txt")
     secret, body = f"{prefix}secret.txt", b"belongs to someone else\n"
     inside = f"{prefix}x/{mine}/{secret}"  # the name of A's bucket, as a folder in B's bucket
     for bucket, key in ((theirs, secret), (theirs, inside), (similar, secret)):
@@ -364,13 +391,14 @@ def confusing_names(run: RunEngine) -> None:
 
     reached = []
     try:
-        for step in ("../", "%2E%2E/", "..%2F"):
+        for step in ("../", "%2E%2E/", "..%2F"):  # the SDK encodes the last two again: the names contain these characters
             key = f"{prefix}x/{step * 2}{theirs}/{secret}"  # from A's bucket into B's, if someone resolves it
             answers: list[bytes] = []
             try:
                 answers.append(a.get(mine, key))
             except AdapterError as exc:
-                if not exc.had_no_effect:
+                clear = exc.refused or (isinstance(exc, PermissionDenied) and exc.code == "AccessDenied" and exc.had_no_effect)
+                if not clear:  # nothing was learned about the name
                     raise
             if answers:
                 reached.append(f"{step}: {'the file of the other tenant' if answers[0] == body else 'something'}")
@@ -379,23 +407,27 @@ def confusing_names(run: RunEngine) -> None:
             run._assert("path_tricks_reach_nothing", theirs, "nothing", " | ".join(reached), stop=False)
     if not reached:
         run._assert("path_tricks_reach_nothing", theirs, "nothing", "nothing", stop=False)
-    run._assert("tenant_can_use_its_own_bucket", mine, WORKED, _still_works(a, mine, "own.txt"), stop=False)
+    use = f"before: {before_use}, after: {_still_works(a, mine, 'own-after.txt')}"
+    run._assert("tenant_can_still_use_its_own_bucket", mine, "before: worked, after: worked", use, stop=False)
 
 
 def restricted_users(run: RunEngine) -> None:
     a, reader, keeper, prefix = _User(run, A), _User(run, READER), _User(run, KEEPER), run.registry.prefix
     bucket = _bucket(run, A)
-    results, _ = _own_use(a, bucket)
+    results = _own_use(a, bucket)
     kept, one, two, three = (f"{prefix}{name}.txt" for name in ("kept", "one", "two", "three"))
     for key in (kept, one, two, three):
         a.put(bucket, key, key.encode())
     a.tag(bucket, kept)
-    before = _look(run, bucket, [kept, one, two, three])
     tried: set[str] = set()
 
-    reads = {"GetObject": _answer(lambda: reader.get(bucket, kept)), "ListObjectsV2": _answer(lambda: reader.list(bucket)),
-             "GetObjectTagging": _answer(lambda: reader.read_tags(bucket, kept))}
-    run._assert("reader_can_read", bucket, "all work", _not_working(reads, set(reads)), stop=False)
+    def reads() -> str:
+        found = {"GetObject": _answer(lambda: reader.get(bucket, kept)), "ListObjectsV2": _answer(lambda: reader.list(bucket)),
+                 "GetObjectTagging": _answer(lambda: reader.read_tags(bucket, kept))}
+        return _not_working(found, set(found))
+
+    reads_before, keeper_before = reads(), _still_works(keeper, bucket, "keeper-before.txt")
+    before = _look(run, bucket, [kept, one, two, three])
     with _all_refused(run, "reader_cannot_change", bucket, tried) as attempt:
         attempt("PutObject", lambda: reader.put(bucket, f"{prefix}reader.txt", b"reader\n"))
         attempt("CopyObject", lambda: reader.copy(bucket, kept, bucket, f"{prefix}reader-copy.txt"))
@@ -409,14 +441,19 @@ def restricted_users(run: RunEngine) -> None:
         attempt("DeleteObject", lambda: keeper.delete(bucket, three))
     after = _look(run, bucket, [kept, one, two, three])
     run._assert("restricted_users_changed_nothing", bucket, "nothing", _changed(before, after), stop=False)
-    run._assert("explicit_deny_leaves_other_rights", bucket, WORKED, _still_works(keeper, bucket, "keeper.txt"), stop=False)
+    run._assert("reader_can_read", bucket, "before: all work, after: all work", f"before: {reads_before}, after: {reads()}", stop=False)
+    use = f"before: {keeper_before}, after: {_still_works(keeper, bucket, 'keeper-after.txt')}"
+    run._assert("explicit_deny_leaves_other_rights", bucket, "before: worked, after: worked", use, stop=False)
     run._assert("same_requests_work_for_the_owner", bucket, "all work", _not_working(results, tried), stop=False)
 
 
 def bucket_settings(run: RunEngine) -> None:
     a, b = _User(run, A), _User(run, B)
     bucket, other = _bucket(run, A), _bucket(run, B)
-    use = f"{_still_works(a, bucket, 'a.txt')}, {_still_works(b, other, 'b.txt')}"  # A's bucket then also holds a file
+    def use(when: str) -> str:
+        return f"{when}: {_still_works(a, bucket, f'{when}.txt')}, {_still_works(b, other, f'{when}.txt')}"
+
+    use_before = use("before")  # A's bucket then also holds a file
     marker = run.registry.marker
     # Would only let everyone read one name that does not exist.
     policy = {"Version": "2012-10-17", "Statement": [{
@@ -446,10 +483,11 @@ def bucket_settings(run: RunEngine) -> None:
             attempt(f"DeleteBucket by {user.name}", lambda: run._delete_owned(
                 "bucket", bucket, run._inspect("bucket", bucket), lambda: user.s3.delete_bucket(bucket), **user.by))
     run._assert("bucket_settings_are_unchanged", bucket, "nothing", _changed(before, look()), stop=False)
-    run._assert("both_tenants_can_use_their_own_bucket", bucket, f"{WORKED}, {WORKED}", use, stop=False)
+    run._assert("both_tenants_can_use_their_own_bucket", bucket, "before: worked, worked, after: worked, worked",
+                f"{use_before}, {use('after')}", stop=False)
 
     names: list[str] = []
     answer = _answer(lambda: names.extend(b.ask("ListBuckets", "all buckets", b.s3.list_buckets)))
+    if answer != REFUSED and not {bucket, other} & set(names):  # it would show its own bucket, if it were a real list
+        raise ProductError("the list of buckets says nothing")
     run._assert("other_bucket_names_are_hidden", bucket, "not shown", "shown" if bucket in names else "not shown", stop=False)
-    if answer not in (WORKED, REFUSED):
-        raise ProductError("the list of buckets got an unexpected answer")

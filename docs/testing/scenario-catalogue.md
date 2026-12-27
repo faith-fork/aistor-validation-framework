@@ -85,7 +85,7 @@ The first IAM profile uses AIStor built-in users. Keycloak/OIDC is deferred. `te
 | IAM-TEN-001 | Provision configured built-in IAM tenant set | At run time, create `tenant_count` tenants and each tenant's configured users, group, policy, and owned bucket/prefix namespace; require at least two tenants for cross-tenant assertions | full | high |
 | IAM-TEN-002 | Tenant A permitted own-bucket access | Allowed list/read/write within A namespace | smoke, full | low |
 | IAM-TEN-003 | Tenant A denied access to B | Direct list/read/write/head/delete/copy attempts | smoke, full | medium |
-| IAM-TEN-004 | Names that could confuse the tenant boundary | A similar tenant name, the own bucket's name as a folder elsewhere, and dot segments in three spellings | full | medium |
+| IAM-TEN-004 | Names that could confuse the tenant boundary | A similar tenant name, the own bucket's name as a folder elsewhere, and dot segments, plain and as percent codes in the name | full | medium |
 | IAM-TEN-005 | Explicit deny overrides allow | Policy composition and no-side-effect verification | full | medium |
 | IAM-TEN-006 | Group and service-account inheritance | Group membership, child credentials and additional restrictions | full | medium |
 | IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | medium |
@@ -180,3 +180,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-26 (`2026-12-26.12`): After review, wrong content in `S3-OBJ-007`, `S3-OBJ-008` and `S3-OBJ-009` is recorded even if a later request fails. `S3-OBJ-011` no longer checks the error code. `S3-OBJ-012` reads the file itself if the link does not open, and its reading link names the headers that the write attempt sends.
 - 2026-12-27: Batch C [ran](core-s3-plan.md#result-of-the-third-combined-run) once on `cl1miniossl`. `S3-OBJ-007` and `S3-MPU-006` failed, the other five passed.
 - 2026-12-27 (`2026-12-27.1`): Built `IAM-TEN-002`, `IAM-TEN-003`, `IAM-TEN-004`, `IAM-TEN-005` and `IAM-TEN-009` with fixed users, tested only against the local stand-in and not yet allowed on a real cluster ([plan](tenant-isolation-plan.md)).
+- 2026-12-27 (`2026-12-27.2`): After a review, these five no longer count a refusal of the framework's own requests, notice a refusal that took effect anyway, and check every credential before and after.

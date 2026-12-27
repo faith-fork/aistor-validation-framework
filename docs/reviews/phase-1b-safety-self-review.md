@@ -195,3 +195,24 @@ A ninth review, by a separate Claude agent, covered `929419a..987a1a8`: the fixe
 | L6 | Low | Two more removed conditions that no test noticed | Test added for one; the other, a cancel check, was redundant and is removed. A test now covers cancelling there |
 
 `cl1-all-4` is not affected: both tests failed there exactly as listed. These fixes, and the tenant isolation tests, were checked only by their author.
+
+A tenth review, by a separate Claude agent, covered `ef1e765..2dc4d84`: the tenant isolation tests and the fixes above. It **approved the fixes**, and the tenant tests **after fixes**. It found no unsafe delete, no leaked secret and no way past the gate for real clusters.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | High | If one of the framework's own requests around an attempt was refused, that counted as "tenant refused", also when the attempt was never sent | Only the tenant's own request counts; anything else ends the test without a verdict, and what already worked is recorded |
+| H2 | High | A server that refuses but does the work anyway was not noticed in six cases | After each refused attempt that would create something, the framework checks that nothing appeared |
+| M1 | Medium | After a lost answer to a change of bucket settings, `reconcile` could never finish | It can after the settle period, once the bucket is gone |
+| M2 | Medium | Unclear refusals counted as "access denied": server information, `../`, a refusal inside a success, and an answer without a reason | They give no verdict |
+| M3 | Medium | Some credentials were checked only before or only after the attempts | Before and after |
+| M4 | Medium | Two texts claimed more than is tested | Corrected |
+| L1 | Low | Swapped credentials of the reader and keeper were not noticed | The user name is checked |
+| L2 | Low | One check had two descriptions | Renamed |
+| L3 | Low | `reconcile` needed the tenants' credential files | It does not any more |
+| L4 | Low | An empty list of buckets counted as "hidden" | It gives no answer |
+| L5 | Low | The owner's copies stayed in one bucket | They cross two |
+| L6 | Low | One comment was wrong | Corrected |
+| L7 | Low | The plan did not say which file names the policies cover | Added |
+| | | Many removed conditions that no test noticed | Tests added, also for the policy files |
+
+While testing these fixes, the author found that wrong content read by a tenant was not recorded if a later request failed. That is fixed too. All of these fixes were checked only by their author.

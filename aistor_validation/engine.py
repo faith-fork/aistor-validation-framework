@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-27.1"
+CATALOGUE_REVISION = "2026-12-27.2"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -606,10 +606,11 @@ class RunEngine:
 
     def _deleted(self, record: dict[str, Any], settle_seconds: float) -> None:
         """An unanswered change could still take effect. For an object that is ruled out once its bucket is
-        gone. A bucket waits for its uploads instead, so for an upload the settle period decides.
+        gone. A bucket waits for its uploads instead, so for an upload the settle period decides. It also
+        decides for a bucket: a late change of its tags or policy cannot bring it back.
         """
         since = record.get("unanswered_change_utc")
-        final = since is None or (record["resource_type"] == "upload" and self._age_seconds(since) >= settle_seconds)
+        final = since is None or (record["resource_type"] != "object" and self._age_seconds(since) >= settle_seconds)
         self.registry.set_state(record["resource_id"], "DELETE_CONFIRMED" if final else "DELETE_INTENT")
 
     def _delete_owned(
@@ -813,6 +814,8 @@ class RunEngine:
             response = action()
         except Exception as exc:
             code = str(getattr(exc, "code", type(exc).__name__))
+            if isinstance(exc, AdapterError):
+                exc.sent_by = fields.get("user")
             self._evidence(operation, resource, "ERROR", elapsed_ms=elapsed(), error_code=code, **sender.last_answer, **fields)
             raise
         self._evidence(operation, resource, "SUCCESS", elapsed_ms=elapsed(), **sender.last_answer, **fields)
