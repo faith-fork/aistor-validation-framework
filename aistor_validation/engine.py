@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from . import __version__
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import validate_profile
-from .errors import AdapterError, AssertionMismatch, BucketVersioned, ProductError, ResourceAlreadyExists
+from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersioned, ProductError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-27.2"
+CATALOGUE_REVISION = "2026-12-27.3"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -478,6 +478,18 @@ class RunEngine:
             raise
         self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=None)
 
+    def _delete_version(self, name: str, version: str | None = None) -> Any:
+        """Permanently delete one version, or without an ID only hide the file. The last version is left to the cleanup."""
+        observed = self._inspect("versions", name)
+        if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
+            raise OwnershipViolation("remote resource does not carry this run's ownership marker")
+        bucket, _, key = name.partition("/")
+        if version is None:
+            return self._change("versions", name, "DeleteObject", lambda: self.adapter.hide_object(bucket, key))
+        if version not in observed["versions"] or len(observed["versions"]) < 2:
+            raise OwnershipViolation("only one of several listed versions may be deleted")
+        return self._change("versions", name, "DeleteObjectVersion", lambda: self.adapter.delete_versions(name, [version]))
+
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any], **fields: Any) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
         if self.adapter.execution_target == "FAKE_ADAPTER":
@@ -573,8 +585,12 @@ class RunEngine:
 
         if resource_type == "bucket" and self._has_open_uploads(name):
             return  # a bucket can be deleted with an unfinished upload in it, and then nobody could find that
+        if resource_type == "bucket" and self._versions_left(name):
+            raise BucketNotEmpty("the bucket still holds versions or delete markers")
         if resource_type == "upload":
             delete = lambda: self.adapter.abort_uploads(name, observed["upload_ids"])  # noqa: E731
+        elif resource_type == "versions":
+            delete = lambda: self.adapter.delete_versions(name, observed["versions"])  # noqa: E731
         else:
             delete = lambda: self.adapter.delete_resource(resource_type, name)  # noqa: E731
         try:
@@ -593,6 +609,13 @@ class RunEngine:
             for r in self.registry.ordered_records()
         )
 
+    def _versions_left(self, bucket: str) -> bool:
+        """Asked only if this run kept versions there. Do not rely on the service to refuse the delete of the bucket."""
+        if not any(r["resource_type"] == "versions" and r["name"].partition("/")[0] == bucket for r in self.registry.ordered_records()):
+            return False
+        listed = self._call("ListObjectVersions", bucket, lambda: self.adapter.list_versions(bucket))
+        return bool(listed["files"] or listed["markers"])
+
     def _conclude_completion(self, upload: dict[str, Any], settle_seconds: float) -> None:
         """The upload is not listed and its completion got no clear answer. Only the object proves that it is over."""
         completed = any(
@@ -605,12 +628,12 @@ class RunEngine:
             self.registry.set_state(upload["resource_id"], "MISSING")
 
     def _deleted(self, record: dict[str, Any], settle_seconds: float) -> None:
-        """An unanswered change could still take effect. For an object that is ruled out once its bucket is
+        """An unanswered change could still take effect. For an object or its versions that is ruled out once its bucket is
         gone. A bucket waits for its uploads instead, so for an upload the settle period decides. It also
         decides for a bucket: a late change of its tags or policy cannot bring it back.
         """
         since = record.get("unanswered_change_utc")
-        final = since is None or (record["resource_type"] != "object" and self._age_seconds(since) >= settle_seconds)
+        final = since is None or (record["resource_type"] not in ("object", "versions") and self._age_seconds(since) >= settle_seconds)
         self.registry.set_state(record["resource_id"], "DELETE_CONFIRMED" if final else "DELETE_INTENT")
 
     def _delete_owned(

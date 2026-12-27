@@ -13,7 +13,10 @@ from .evidence import sanitize
 
 
 # An "upload" is an unfinished multipart upload. It takes space but no object listing shows it.
-CLEANUP_ACTIONS = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload"}
+# "versions" are all versions and delete markers of one name, in a bucket that keeps versions.
+CLEANUP_ACTIONS = {
+    "bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload", "versions": "s3:DeleteObjectVersion",
+}
 TENANTS = ("tenant-a", "tenant-b", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
 RECORD_FIELDS = {
     "resource_id",

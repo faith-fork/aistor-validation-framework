@@ -11,7 +11,7 @@ from typing import Any
 from .atomicio import atomic_write_json, atomic_write_text
 from .evidence import sanitize
 from .runner import REAL_TARGET
-from .scenarios import LOST, SCENARIOS, SOURCES_READ_ON
+from .scenarios import LOST, SCENARIOS
 
 
 CLEAN_CLEANUP_OUTCOMES = {"SUCCEEDED", "NOT_REQUIRED"}
@@ -31,6 +31,7 @@ RUN_REASONS = {
 }
 _HEAD_BUCKET = "aws s3api head-bucket --bucket {bucket}"
 _LIST_UPLOADS = "aws s3api list-multipart-uploads --bucket {bucket} --prefix {key}"
+_LIST_VERSIONS = "aws s3api list-object-versions --bucket {bucket} --prefix {key}"
 _HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
 COMMANDS = {
     "CreateBucket": ("aws s3api create-bucket --bucket {bucket}",),
@@ -68,6 +69,13 @@ COMMANDS = {
     "HeadObject": (_HEAD_OBJECT,),
     "InspectObject": (_HEAD_OBJECT,),
     "DeleteObject": ("aws s3api delete-object --bucket {bucket} --key {key}",),
+    "PutBucketVersioning": ("aws s3api put-bucket-versioning --bucket {bucket} --versioning-configuration Status=Enabled",),
+    "GetBucketVersioning": ("aws s3api get-bucket-versioning --bucket {bucket}",),
+    "ListObjectVersions": (_LIST_VERSIONS,),
+    "GetObjectVersion": ("aws s3api get-object --bucket {bucket} --key {key} --version-id ID FILE",),
+    "HeadObjectVersion": (f"{_HEAD_OBJECT} --version-id ID",),
+    "DeleteObjectVersion": ("aws s3api delete-object --bucket {bucket} --key {key} --version-id ID",),
+    "InspectVersions": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}", _LIST_VERSIONS, f"{_HEAD_OBJECT} --version-id ID"),
 }
 CHECKS = {LOST.name: LOST, **{check.name: check for scenario in SCENARIOS.values() for check in scenario.checks}}
 PARITY = {"SAME": "same", "DIFFERENT": "different; needs review"}
@@ -182,7 +190,8 @@ def build_report(
 
 def _parity(state: dict[str, Any]) -> dict[str, Any]:
     """Compared with AWS documentation, and only from a real cluster (ADR-0005)."""
-    url = SCENARIOS[state["scenario_id"]].aws_reference
+    scenario = SCENARIOS[state["scenario_id"]]
+    url = scenario.aws_reference
     outcome = (state["observed_test_outcome"], state["reason"])
     parity = {
         ("PASS", "scenario_assertions_passed"): "SAME",
@@ -191,7 +200,7 @@ def _parity(state: dict[str, Any]) -> dict[str, Any]:
     whole = state["run_status"] == "COMPLETED" and state["evidence_status"] == "COMPLETE"
     if state["execution_target"] != REAL_TARGET or not whole or not url or parity == "UNKNOWN":
         return {"aws_parity": "UNKNOWN", "aws_parity_reference": None}
-    reference = {"url": url, "accessed_on": SOURCES_READ_ON, "applies_to": "AWS S3 documentation; other pages per check"}
+    reference = {"url": url, "accessed_on": scenario.sources_read_on, "applies_to": "AWS S3 documentation; other pages per check"}
     return {"aws_parity": parity, "aws_parity_reference": reference}
 
 

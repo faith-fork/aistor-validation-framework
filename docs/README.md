@@ -50,7 +50,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)
 - [Cross-cluster replication](testing/replication.md)
-- [Bucket replication plan (proposed)](testing/bucket-replication-plan.md)
+- [Bucket replication plan](testing/bucket-replication-plan.md)
 - [Resilience and performance qualification](testing/resilience-and-performance.md)
 
 ## Operations and delivery

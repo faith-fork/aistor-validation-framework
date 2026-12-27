@@ -295,7 +295,7 @@ class ObjectTests(RealTargetTestCase):
 
     def test_unreviewed_scenario_is_refused_even_with_a_passing_probe(self):
         self.stub.requests.clear()
-        for number, scenario in enumerate(("S3-OBJ-002", "IAM-TEN-003")):
+        for number, scenario in enumerate(("S3-OBJ-002", "S3-VSN-001", "IAM-TEN-003")):
             unreviewed = replace(SCENARIOS[scenario], on_real_cluster=False)
             with self.subTest(scenario), patch.dict(SCENARIOS, {scenario: unreviewed}):
                 code, _ = self.cli("run", "--scenario", scenario, "--probe-run", "probe", run_id=f"no-{number}")

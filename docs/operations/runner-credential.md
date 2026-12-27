@@ -64,7 +64,7 @@ mc -C "$DIR/$CLUSTER-mc" admin user list "avf-$CLUSTER"                         
 
 ## Change the policy
 
-When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26. The multipart upload permissions followed the same day.
+When a new framework version needs more permissions, the policy on the cluster must follow [the example](../../examples/runner-policy.json). This changes the cluster, so the owner must approve it first. On `cl1miniossl` the object tag and bucket policy permissions were added this way on 2026-12-26. The multipart upload permissions followed the same day. **Not yet added on any cluster:** the five permissions for versions (`s3:PutBucketVersioning`, `s3:GetBucketVersioning`, `s3:ListBucketVersions`, `s3:GetObjectVersion`, `s3:DeleteObjectVersion`), which only the `S3-VSN` tests need.
 
 First keep a copy, and look at it:
 

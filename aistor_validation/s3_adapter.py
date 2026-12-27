@@ -518,12 +518,75 @@ class S3Adapter:
     def head_object(self, bucket: str, key: str) -> dict[str, Any]:
         answer = self._send("head_object", Bucket=bucket, Key=key)
         _refuse_versions(answer)
-        # Header names have no case, so a server or proxy may return "Test-Run-Id" for "test-run-id".
-        received = answer.get("Metadata", {})
-        metadata = {name.lower(): value for name, value in received.items()}
-        if len(metadata) != len(received):
-            raise UnexpectedAnswer("two metadata names differ only in case")
-        return {"content_length": answer.get("ContentLength"), "metadata": metadata}
+        return {"content_length": answer.get("ContentLength"), "metadata": _metadata(answer)}
+
+    # Buckets that keep versions. The methods above refuse them, so that hiding a file never counts as deleting it.
+
+    def enable_versioning(self, name: str) -> None:
+        _owned(name)
+        self._send("put_bucket_versioning", Bucket=name, VersioningConfiguration={"Status": "Enabled"})
+
+    def versioning(self, name: str) -> str:
+        status = self._send("get_bucket_versioning", Bucket=name).get("Status", "never enabled")
+        if status not in ("Enabled", "Suspended", "never enabled"):
+            raise UnexpectedAnswer("the versioning status could not be understood")
+        return status
+
+    def put_version(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> str | None:
+        """The ID of the new version, or None if the service named none."""
+        _owned(bucket, key)
+        if len(body) > self.max_object_size_bytes:
+            raise RequestNotSent("object is larger than the configured limit")
+        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
+        if not answer.get("ETag"):
+            raise UnexpectedAnswer("the write was not confirmed with an ETag")
+        return answer.get("VersionId")
+
+    def list_versions(self, bucket: str, key: str | None = None) -> dict[str, Any]:
+        """Version IDs of one name, or of the whole bucket. An incomplete list must never look like "none"."""
+        answer = self._send("list_object_versions", Bucket=bucket, **({"Prefix": key} if key else {}))
+        try:
+            files, markers = (
+                [(entry["VersionId"], entry.get("IsLatest") is True) for entry in answer.get(kind, []) if key in (None, entry["Key"])]
+                for kind in ("Versions", "DeleteMarkers")
+            )
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the versions could not be understood") from None
+        if answer.get("IsTruncated") is not False:
+            raise UnexpectedAnswer("the list of versions may not be complete")
+        return {
+            "files": [version for version, _ in files], "markers": [version for version, _ in markers],
+            "newest": [version for version, newest in files + markers if newest],
+        }
+
+    def read_version(self, bucket: str, key: str, version: str | None = None) -> dict[str, Any]:
+        """One version, or the current one. "Not found" and "hidden by a delete marker" are answers here, not errors."""
+        try:
+            answer = self._send("get_object", Bucket=bucket, Key=key, **({"VersionId": version} if version else {}))
+        except (BucketVersioned, ProductError) as exc:
+            status = self.last_answer.get("http_status")
+            if status not in (404, 405):
+                raise
+            return {"status": status, "body": None, "hidden": isinstance(exc, BucketVersioned)}
+        return {"status": 200, "body": self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes), "hidden": False}
+
+    def version_metadata(self, bucket: str, key: str, version: str) -> dict[str, str]:
+        return _metadata(self._send("head_object", Bucket=bucket, Key=key, VersionId=version))
+
+    def hide_object(self, bucket: str, key: str) -> dict[str, Any]:
+        """A delete that names no version. In a bucket that keeps versions it only adds a delete marker."""
+        _owned(bucket, key)
+        answer = self._send("delete_object", Bucket=bucket, Key=key)
+        return {"marker": answer.get("DeleteMarker") is True, "version": answer.get("VersionId")}
+
+    def delete_versions(self, name: str, versions: list[str]) -> None:
+        """Permanent. The caller has just seen these IDs and proved ownership."""
+        bucket, _, key = name.partition("/")
+        _owned(bucket, key)
+        if not all(versions):  # without an ID, the request would only hide the file
+            raise RequestNotSent("a version to delete has no ID")
+        for version in versions:
+            self._send("delete_object", Bucket=bucket, Key=key, VersionId=version)
 
     def stored_checksum(self, bucket: str, key: str) -> str | None:
         """The SHA-256 checksum that the service keeps with the object, in base64."""
@@ -597,6 +660,18 @@ class S3Adapter:
             found = self.inspect_resource("bucket", bucket)
             upload_ids = self.list_uploads(bucket, key) if found["exists"] else []
             return {**(found if upload_ids else absent), "upload_ids": upload_ids}
+        elif resource_type == "versions":
+            # Every stored version must carry the marker. A delete marker cannot, so for it the marked bucket and our key decide.
+            bucket, _, key = name.partition("/")
+            found = self.inspect_resource("bucket", bucket)
+            listed = self.list_versions(bucket, key) if found["exists"] else {"files": [], "markers": []}
+            versions = listed["files"] + listed["markers"]
+            for version in listed["files"]:
+                marker = self.version_metadata(bucket, key, version).get(MARKER_TAG)
+                if marker != found["ownership_marker"]:
+                    found = {"exists": True, "ownership_marker": marker}
+                    break
+            return {**(found if versions else absent), "versions": versions}
         else:
             raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}
@@ -700,6 +775,15 @@ def _transport_errors() -> Iterator[None]:
         raise ResponseLost("the answer was not received completely") from None
     except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
         raise UnexpectedAnswer("the answer could not be understood") from None
+
+
+def _metadata(answer: dict[str, Any]) -> dict[str, str]:
+    """Header names have no case, so a server or proxy may return "Test-Run-Id" for "test-run-id"."""
+    received = answer.get("Metadata", {})
+    metadata = {name.lower(): value for name, value in received.items()}
+    if len(metadata) != len(received):
+        raise UnexpectedAnswer("two metadata names differ only in case")
+    return metadata
 
 
 def _from_s3(metadata: dict[str, Any]) -> bool:

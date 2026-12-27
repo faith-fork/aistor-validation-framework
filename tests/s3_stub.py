@@ -40,7 +40,8 @@ class Stub:
         self.answers = {}
         self.store_tags = True
         self.metadata_case = str.lower  # what a server does to the names it returns
-        self.versioned = False
+        self.versioned = False  # only the headers of a bucket that keeps versions; "history" really keeps them
+        self.history = {}  # bucket with versioning switched on: name: versions, the oldest first; no body: a delete marker
         self.delete_markers = set()
         self.repeat_create_succeeds = False
         stub = self
@@ -86,9 +87,11 @@ class Stub:
         body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
         handler.body = body
         kind = "Object" if key else "Bucket"
-        operation = {"POST": "Post", "PUT": "Put" if key or "tagging" in url.query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
+        operation = {"POST": "Post", "PUT": "Put" if key or "tagging" in url.query or "versioning" in query else "Create", "GET": "Get", "HEAD": "Head", "DELETE": "Delete"}[
             handler.command
         ] + kind + ("Tagging" if "tagging" in url.query else "")
+        if "versioning" in query:
+            operation += "Versioning"
         if url.path == "/minio/admin/v4/info":
             operation = "ServerInfo"
         elif operation == "HeadBucket" and not bucket.startswith("avf-"):
@@ -105,7 +108,7 @@ class Stub:
             operation = {"GET": "ListParts" if key else "ListMultipartUploads", "PUT": "UploadPartCopy" if handler.headers.get("x-amz-copy-source") else "UploadPart", "DELETE": "AbortMultipartUpload",
                          "POST": "CreateMultipartUpload" if "uploads" in query else "CompleteMultipartUpload"}[handler.command]
         elif operation == "GetBucket":
-            operation = "GetBucketPolicy" if "policy" in query else "ListObjectsV2" if "list-type" in query else "ListObjects"
+            operation = "GetBucketPolicy" if "policy" in query else "ListObjectVersions" if "versions" in query else "ListObjectsV2" if "list-type" in query else "ListObjects"
         elif operation == "PutObject" and handler.headers.get("x-amz-copy-source"):
             operation = "CopyObject"
         self.requests.append((operation, dict(handler.headers)))
@@ -336,6 +339,52 @@ class Stub:
         del self.uploads[handler.query["uploadId"]]
         send(handler, 200, b'<R><ETag>"stub-2"</ETag></R>', self.version())
 
+    def PutBucketVersioning(self, handler, bucket, key, body):
+        if b"<Status>Enabled</Status>" in body:
+            self.history.setdefault(bucket, {})
+        send(handler, 200)
+
+    def GetBucketVersioning(self, handler, bucket, key, body):
+        send(handler, 200, b"<R><Status>Enabled</Status></R>" if bucket in self.history else b"<R/>")
+
+    def add_version(self, bucket, key, body=None, metadata=None):
+        """Without a body, a delete marker."""
+        version = {"id": f"version-{len(self.requests)}", "body": body, "metadata": metadata}
+        self.history[bucket].setdefault(key, []).append(version)
+        self.show_current(bucket, key)
+        return version["id"]
+
+    def show_current(self, bucket, key):
+        """Requests that name no version see only the newest one."""
+        self.objects.pop((bucket, key), None)
+        self.delete_markers.discard((bucket, key))
+        versions = self.history[bucket].get(key)
+        if not versions:
+            self.history[bucket].pop(key, None)
+        elif versions[-1]["body"] is None:
+            self.delete_markers.add((bucket, key))
+        else:
+            self.objects[(bucket, key)] = (versions[-1]["body"], versions[-1]["metadata"])
+
+    def version_of(self, handler, bucket, key):
+        """The version that the request names. Answers itself if there is none or if it is a delete marker."""
+        wanted = handler.query["versionId"]
+        found = next((v for v in self.history.get(bucket, {}).get(key, []) if v["id"] == wanted), None)
+        if found is None:
+            send(handler, 404, error("NoSuchVersion"))
+        elif found["body"] is None:
+            send(handler, 405, error("MethodNotAllowed"), {"x-amz-delete-marker": "true"})
+            return None
+        return found
+
+    def ListObjectVersions(self, handler, bucket, key, body):
+        xml = ""
+        for name, versions in sorted(self.history.get(bucket, {}).items()):
+            for version in reversed(versions) if name.startswith(handler.query.get("prefix", "")) else ():
+                kind, newest = "Version" if version["body"] is not None else "DeleteMarker", str(version is versions[-1]).lower()
+                xml += f"<{kind}><Key>{name}</Key><VersionId>{version['id']}</VersionId><IsLatest>{newest}</IsLatest></{kind}>"
+        send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode())
+
     def ScopeCheck(self, handler, bucket, key, body):
         send(handler, 403)
 
@@ -367,10 +416,11 @@ class Stub:
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
         if any(name == bucket for name, _ in [
-            *self.objects, *(upload["name"] for upload in self.uploads.values() if self.uploads_block_delete)
+            *self.objects, *((bucket, name) for name in self.history.get(bucket, {})), *(upload["name"] for upload in self.uploads.values() if self.uploads_block_delete)
         ]):
             return send(handler, 409, error("BucketNotEmpty"))
         del self.buckets[bucket]
+        self.history.pop(bucket, None)
         send(handler, 204)
 
     def PutObject(self, handler, bucket, key, body):
@@ -383,6 +433,9 @@ class Stub:
         for given, actual in ((sent, sha256(body)), (handler.headers.get("Content-MD5"), md5(body))):
             if given and given != b64encode(actual.digest()).decode():
                 return send(handler, 400, error("BadDigest"))
+        if bucket in self.history:
+            version = self.add_version(bucket, key, body, sent_metadata(handler))
+            return send(handler, 200, headers={"ETag": '"stub"', "x-amz-version-id": version})
         self.objects[(bucket, key)] = (body, sent_metadata(handler))
         self.checksums[(bucket, key)] = sent
         self.tags.pop((bucket, key), None)
@@ -392,9 +445,14 @@ class Stub:
         return {"x-amz-version-id": "v1"} if self.versioned else {}
 
     def GetObject(self, handler, bucket, key, body):
+        if "versionId" in handler.query:
+            if version := self.version_of(handler, bucket, key):
+                send(handler, 200, version["body"], {**version["metadata"], "ETag": '"stub"', "x-amz-version-id": version["id"]})
+            return
         stored = self.objects.get((bucket, key))
         if stored is None:
-            return send(handler, 404, error("NoSuchKey"))
+            gone = {"x-amz-delete-marker": "true"} if bucket in self.history and (bucket, key) in self.delete_markers else None
+            return send(handler, 404, error("NoSuchKey"), gone)
         body, etag = stored[0], f'"{md5(stored[0]).hexdigest()}"'
         headers = {**stored[1], "ETag": etag}
         if handler.headers.get("If-Match", etag) != etag:
@@ -408,6 +466,10 @@ class Stub:
         send(handler, 200, body, headers)
 
     def HeadObject(self, handler, bucket, key, body):
+        if "versionId" in handler.query:
+            if version := self.version_of(handler, bucket, key):
+                send(handler, 200, version["body"], {**version["metadata"], "x-amz-version-id": version["id"]})
+            return
         stored = self.objects.get((bucket, key))
         if stored is None:
             gone = (bucket, key) in self.delete_markers
@@ -417,6 +479,15 @@ class Stub:
              | {"x-amz-checksum-sha256": checksum})
 
     def DeleteObject(self, handler, bucket, key, body):
+        if wanted := handler.query.get("versionId"):
+            versions = self.history.get(bucket, {}).get(key, [])
+            versions[:] = [version for version in versions if version["id"] != wanted]
+            if bucket in self.history:
+                self.show_current(bucket, key)
+            return send(handler, 204, headers={"x-amz-version-id": wanted})
+        if bucket in self.history:
+            version = self.add_version(bucket, key)
+            return send(handler, 204, headers={"x-amz-delete-marker": "true", "x-amz-version-id": version})
         self.objects.pop((bucket, key), None)
         if self.versioned:
             self.delete_markers.add((bucket, key))
