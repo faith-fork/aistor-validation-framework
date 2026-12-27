@@ -29,7 +29,7 @@ Linux, Python 3.11+. `boto3` is the only dependency, pinned in `pyproject.toml` 
 ## Safety rules for code
 
 1. Save ownership intent before every create.
-2. Delete only registered resources that carry this run's ownership marker. If unsure, do not delete.
+2. Delete only registered resources that carry this run's ownership marker. If unsure, do not delete. The one exception, accepted by the owner, is the [never-stored name](docs/testing/core-s3-plan.md#new-safety-work) in `S3-OBJ-005`.
 3. Never report success that was not verified. Unknown is a valid result.
 4. Keep documented support, test outcome, AWS parity and cleanup outcome separate.
 5. Sanitize everything before writing it. Never persist or print raw exception text.

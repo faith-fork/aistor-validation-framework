@@ -885,7 +885,7 @@ SCENARIOS = {
             Check("multi_delete_removes_the_files", "Both files are gone", f"{_API}DeleteObjects.html"),
             Check("multi_delete_keeps_other_files", "The third file is unchanged (SHA-256)", f"{_API}DeleteObjects.html"),
         ),
-        _delete_many,
+        _delete_many, on_real_cluster=True,
     ),
     "S3-OBJ-007": Scenario(
         "Unusual file names",
@@ -901,7 +901,7 @@ SCENARIOS = {
             Check("unusual_names_are_listed_unchanged", "The listing shows every name, unchanged and in order", f"{_API}ListObjectsV2.html"),
             Check("empty_file_is_kept", "An empty file is stored with size 0", f"{_API}PutObject.html"),
         ),
-        _names, largest_object=1024,
+        _names, largest_object=1024, on_real_cluster=True,
     ),
     "S3-OBJ-009": Scenario(
         "Write only under a condition",
@@ -918,7 +918,7 @@ SCENARIOS = {
             Check("write_with_current_etag_works", "A write for the current version works", _CONDITIONS),
             Check("conditional_writes_keep_the_right_content", "Refused writes changed nothing, accepted ones did", _CONDITIONS),
         ),
-        _conditional_writes, largest_object=64,
+        _conditional_writes, largest_object=64, on_real_cluster=True,
     ),
     "S3-OBJ-011": Scenario(
         "Checksums and damaged uploads",
@@ -934,7 +934,7 @@ SCENARIOS = {
             Check("damaged_upload_with_md5_is_refused", "Content that does not match its MD5 is refused", f"{_API}PutObject.html"),
             Check("damaged_uploads_change_nothing", "The stored file is unchanged (SHA-256)", _INTEGRITY),
         ),
-        _checksums,
+        _checksums, on_real_cluster=True,
     ),
     "S3-OBJ-012": Scenario(
         "Presigned links",
@@ -954,7 +954,7 @@ SCENARIOS = {
             Check("link_upload_stores_the_content", "A file uploaded with a link is stored correctly (SHA-256)", f"{_GUIDE}PresignedUrlUploadObject.html"),
             Check("expired_link_is_refused", "An expired link is refused (403)", f"{_GUIDE}using-presigned-url.html"),
         ),
-        _links,
+        _links, on_real_cluster=True,
     ),
     "S3-MPU-004": Scenario(
         "Copy a large file in parts",
@@ -968,7 +968,7 @@ SCENARIOS = {
             Check("part_copy_leaves_the_source", "The original is unchanged (SHA-256)", f"{_API}UploadPartCopy.html"),
             Check("part_copy_upload_is_finished", "The upload is no longer listed as unfinished", f"{_API}ListMultipartUploads.html"),
         ),
-        _multipart_copy, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART),
+        _multipart_copy, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, largest_object=PART_SIZE + len(SMALL_PART), on_real_cluster=True,
     ),
     "S3-MPU-006": Scenario(
         "List unfinished uploads",
@@ -983,6 +983,6 @@ SCENARIOS = {
             ("uploads_of_a_bucket_are_listed", "Without a name, both are listed"),
             ("uploads_are_listed_in_pages", "Pages of one together show both"),
         )),
-        _upload_listing, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS,
+        _upload_listing, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, on_real_cluster=True,
     ),
 }

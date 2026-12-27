@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from aistor_validation import cli
+from aistor_validation import cli, scenarios
 from aistor_validation.engine import RunEngine
 from aistor_validation.scenarios import CANCEL_ID, OBJECT_ID, PROBE_ID, SCENARIOS
 from aistor_validation.suite import _write, completeness, render_summary, scenarios_to_run
@@ -32,6 +32,9 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         # A shell ignores SIGINT for background jobs; do not depend on how the tests were started.
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         self.profile = self.make_profile(limits=LIMITS)
+        wait = patch.object(scenarios, "LINK_WAIT", 2.5)  # still longer than the link of one second lives
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def run_all(self, *extra, real="lab-a", summary_id="all"):
         path = self.dir / "profile.json"
@@ -229,7 +232,7 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         self.stub.answers["ListMultipartUploads"] = (403, "AccessDenied", None)
         self.assertEqual(self.run_all()[0], 1)
         summary = self.summary()
-        self.assertEqual({item["scenario_id"] for item in summary["not_run"]}, {"S3-MPU-001", "S3-MPU-003", "S3-MPU-005"})
+        self.assertEqual({item["scenario_id"] for item in summary["not_run"]}, {f"S3-MPU-00{number}" for number in (1, 3, 4, 5, 6)})
         self.assertEqual(self.stub.operations().count("CreateMultipartUpload"), 0)
         self.assertFalse(summary["complete"])
 

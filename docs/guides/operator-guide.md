@@ -123,7 +123,7 @@ Any later profile change invalidates both attestations. An attestation never ena
 
 ## Run the probe on a real cluster
 
-Only scenarios with `on_real_cluster` set in `scenarios.py` are allowed: the two below and the [everyday S3 and multipart tests](../testing/core-s3-plan.md). `S3-BKT-PROBE-002` creates one empty `avf-` bucket, tags it, checks the tag, and deletes it. `S3-OBJ-CRUD-001` also stores, reads and deletes one small object. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
+Only scenarios with `on_real_cluster` set in `scenarios.py` are allowed: the two below and the [everyday S3, multipart and edge-case tests](../testing/core-s3-plan.md). `S3-BKT-PROBE-002` creates one empty `avf-` bucket, tags it, checks the tag, and deletes it. `S3-OBJ-CRUD-001` also stores, reads and deletes one small object. The owner must authorize each run ([entry plan](../testing/phase-1b-entry-plan.md)).
 
 1. Create the [limited credential](../operations/runner-credential.md).
 2. Write a profile **outside the repository**, as described in [profiles for a real cluster](../operations/configuration-and-environments.md#profile-for-a-real-cluster).

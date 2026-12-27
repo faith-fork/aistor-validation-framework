@@ -68,6 +68,7 @@ class RealTargetTestCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.stub = Stub(CERTIFICATE)
+        self.stub.secret_key = SECRET
         self.addCleanup(self.stub.close)
         self.profile = self.make_profile()
 

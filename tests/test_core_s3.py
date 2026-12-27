@@ -525,7 +525,7 @@ class ScenarioTests(CoreTestCase):
         self.assertNotIn("DELETE_CONFIRMED", states)
 
     def test_only_reviewed_scenarios_may_use_a_real_cluster(self):
-        self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE, *MULTIPART})
+        self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE, *MULTIPART, *EDGE})
         with self.assertRaises(RunConflict):
             new_engine(self.dir, scenario_id="S3-OBJ-002").run()  # nor in the in-process fake
         self.assertEqual(list(self.dir.iterdir()), [])
