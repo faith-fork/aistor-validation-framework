@@ -14,6 +14,7 @@ from typing import Any, Callable
 from .atomicio import atomic_write_json, atomic_write_text, fsync_directory
 from .engine import RunConflict, RunEngine, validate_run_id
 from .evidence import sanitize
+from .known_differences import fails_only_as_known, note as known_note
 from .reporting import CLEAN_CLEANUP_OUTCOMES, PARITY, STYLE, check_text, outcome_html
 from .scenarios import CANCEL_ID, OBJECT_ID, PROBE_ID, SCENARIOS
 
@@ -196,6 +197,9 @@ def render_summary(summary: dict[str, Any]) -> str:
     )
     kind = "ok" if summary["all_passed"] else "bad"
     parts.append(f'<p><strong class="{kind}">{passed} of {total} tests passed and cleaned up after themselves.</strong></p>')
+    accepted = sum(fails_only_as_known(run) for run in runs)
+    if accepted:
+        parts.append(f"<p>{accepted} failed only as already known and accepted by the owner; see the failed checks below.</p>")
     if summary["stopped_because"]:
         parts.append(f"<p>Stopped early: {html.escape(summary['stopped_because'])}.</p>")
     parts.append(
@@ -224,9 +228,10 @@ def render_summary(summary: dict[str, Any]) -> str:
     parts.append(f"<table><tr>{head}</tr>{''.join(rows)}</table>")
     failed = [(run, check) for run in runs for check in run["failed_checks"]]
     if failed:
-        parts.append("<h2>Failed checks</h2><table><tr><th>Test</th><th>Check</th><th>Expected</th><th>Observed</th></tr>")
+        parts.append("<h2>Failed checks</h2><table><tr><th>Test</th><th>Check</th><th>Expected</th><th>Observed</th><th>Known difference</th></tr>")
         parts += [
-            f"<tr>{cell(run['title'])}{cell(check_text(check['name']))}{cell(check['expected'])}{cell(check['observed'])}</tr>"
+            f"<tr>{cell(run['title'])}{cell(check_text(check['name']))}{cell(check['expected'])}{cell(check['observed'])}"
+            f"{cell(known_note(run['scenario_id'], check))}</tr>"
             for run, check in failed
         ]
         parts.append("</table>")

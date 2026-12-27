@@ -179,4 +179,4 @@ An eighth review, by a separate Claude agent at `929419a`, covered the fixes for
 | L5 | Low | The source for the error code of a damaged upload was doubtful | The check was removed |
 | L6 | Low | The report showed a wrong command for bucket-wide listings | Corrected |
 
-These fixes were checked only by their author. The owner accepted L4 on 2026-12-27. Still open for the owner: how a known difference such as `S3-MPU-006` should count, because one failing test keeps every comparison at `REVIEW`.
+These fixes were checked only by their author. The owner accepted L4 on 2026-12-27, and agreed to a list of [known differences](../operations/upgrade-regression.md#known-differences), so that one failing test does not keep every comparison at `REVIEW`. That list was checked only by its author.

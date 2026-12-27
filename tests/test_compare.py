@@ -9,9 +9,11 @@ from unittest.mock import patch
 
 from aistor_validation import cli, compare
 from aistor_validation.engine import CATALOGUE_REVISION, RunEngine
+from aistor_validation.known_differences import KNOWN
 from aistor_validation.reporting import CHECKS
-from aistor_validation.scenarios import DATA_CHECKS, PROBE_ID
+from aistor_validation.scenarios import DATA_CHECKS, PROBE_ID, SCENARIOS
 from tests import test_suite
+from tests.s3_stub import error, send
 from tests.schema_check import check_schema, errors
 from tests.test_fake_execution import ROOT, read_json
 
@@ -83,6 +85,49 @@ class VerdictTests(unittest.TestCase):
         self.check(summary(failing("a_check")), after(new), "STILL_NOT_PASSING", "REVIEW")  # b_check was perhaps never made
         lost = failing("a_check", "stored_object_is_found", passed=1)  # an extra check that is not planned
         self.check(summary(lost), after(new), "STILL_NOT_PASSING", "REVIEW")
+
+    def test_known_differences_do_not_hold_up_an_upgrade(self):
+        name = "S3-MPU-006"
+        results = {check: entry.observed for (scenario, check), entry in KNOWN.items() if scenario == name}
+
+        def failing(changed=(), **fields):
+            failed = [{"name": check, "expected": "x", "observed": value} for check, value in {**results, **dict(changed)}.items()
+                      if value is not None]
+            return {**run(name, outcome="FAIL"), "reason": "assertion_failed", "failed_checks": failed,
+                    "checks_planned": 4, "checks_passed": 4 - len(failed), **fields}
+
+        listed, paged = "uploads_of_a_bucket_are_listed", "uploads_are_listed_in_pages"
+        usual, fewer = failing(), failing({listed: None})
+        document = self.check(summary(usual), after(usual), "KNOWN_DIFFERENCE", "NO_REGRESSION")
+        self.assertIn("ignores the page size", compare.render_comparison(document))
+        for old, new, change, verdict in (
+            (usual, fewer, "KNOWN_DIFFERENCE", "NO_REGRESSION"),
+            (run(name, outcome="ERROR"), usual, "KNOWN_DIFFERENCE", "NO_REGRESSION"),
+            (usual, run(name), "NEWLY_PASSING", "NO_REGRESSION"),
+            (run(name), usual, "REGRESSION", "BLOCKED"),
+            (fewer, usual, "REGRESSION", "BLOCKED"),
+            (usual, failing({"uploads_are_found_by_full_name": "none"}), "REGRESSION", "BLOCKED"),
+            (usual, failing({"stored_object_is_found": "none"}), "DATA_FAILURE", "BLOCKED"),
+            (usual, failing({listed: "folder/two.bin"}), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing({paged: results[listed]}), "STILL_NOT_PASSING", "REVIEW"),  # known, but for another check
+            (usual, failing(scenario_id="S3-OBJ-007"), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing(checks_passed=0), "STILL_NOT_PASSING", "REVIEW"),  # not every check was made
+            (usual, failing(reason="product_error"), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing(run_status="ABORTED"), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing(cleanup_outcome="UNKNOWN"), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing(observed_test_outcome="ERROR"), "STILL_NOT_PASSING", "REVIEW"),
+            (usual, failing(failed_checks=[], checks_passed=4), "STILL_NOT_PASSING", "REVIEW"),
+        ):
+            with self.subTest(change=change, new=new):
+                old = {**old, "scenario_id": new["scenario_id"]}
+                self.check(summary(old), after(new), change, verdict)
+
+    def test_known_differences_are_explained_and_never_about_content(self):
+        for (scenario, check), entry in KNOWN.items():
+            self.assertIn(check, {c.name for c in SCENARIOS[scenario].checks})
+            self.assertNotIn(check, DATA_CHECKS)
+            self.assertTrue(entry.observed and entry.meaning and entry.seen_on and entry.accepted_on)
+            self.assertTrue(entry.source.startswith("https://docs.min.io/"))
 
     def test_wrong_data_blocks_without_a_baseline(self):
         for name in DATA_CHECKS:
@@ -177,6 +222,25 @@ class CompareCommandTests(test_suite.RunAllTests):
         self.assertEqual((code, output["verdict"], output["blocking_tests"]), (1, "BLOCKED", ["S3-OBJ-010"]))
         with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
             self.rejects_what_does_not_match()
+
+    def test_known_difference_from_run_to_comparison(self):
+        def refuse(handler):
+            if "//" not in handler.path:
+                return None
+            self.refused += 1
+            return send(handler, 400, error("XMinioInvalidObjectName")) or "handled"
+
+        self.refused = 0
+        self.stub.answers["PutObject"] = refuse
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: [PROBE_ID, "S3-OBJ-007"]):
+            self.assertEqual(self.run_all(summary_id="old")[0], 1)
+            self.stub.versions = ["next-version"]
+            self.assertEqual(self.run_all(summary_id="new")[0], 1)  # it still failed
+            code, output = self.compare()
+        self.assertEqual((self.refused, code, output["verdict"]), (2, 0, "NO_REGRESSION"))
+        page = (self.output / "new/summary.html").read_text()
+        self.assertIn("1 failed only as already known", page)
+        self.assertIn("refuses a double slash", page)
 
     def test_wrong_data_is_found_when_a_later_test_was_aborted(self):
         original = RunEngine.run

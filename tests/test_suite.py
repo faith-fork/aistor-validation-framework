@@ -261,7 +261,7 @@ class RunAllTests(test_real_target.RealTargetTestCase):
             "notice": None, "cluster": {"alias": "<i>", "aistor_version": "<b>"}, "started_at_utc": "a", "updated_at_utc": "b",
             "all_passed": False, "stopped_because": "<u>", "not_run": [{"scenario_id": CANCEL_ID, "title": "<s>", "reason": "<q>"}],
             "runs": [{
-                "run_id": "r", "scenario_id": PROBE_ID, "title": "<p1>", "clean_pass": False, "observed_test_outcome": "FAIL",
+                "run_id": "r", "run_status": "COMPLETED", "scenario_id": PROBE_ID, "title": "<p1>", "clean_pass": False, "observed_test_outcome": "FAIL",
                 "reason": "<em>", "checks_passed": 0, "checks_planned": 1, "aws_parity": "UNKNOWN", "cleanup_outcome": "<h9>",
                 "failed_checks": [{"name": "<n>", "expected": "<e>", "observed": "<o>"}],
             }],

@@ -266,6 +266,7 @@
               "NO_LONGER_VERIFIED",
               "STILL_NOT_PASSING",
               "NOT_CLEAN",
+              "KNOWN_DIFFERENCE",
               "NEWLY_PASSING",
               "UNCHANGED"
             ]

@@ -17,6 +17,7 @@ from .atomicio import atomic_write_json, atomic_write_text, fsync_directory
 from . import suite
 from .engine import CATALOGUE_REVISION, InvalidRunId, RunConflict, validate_run_id
 from .evidence import sanitize
+from .known_differences import fails_only_as_known, note
 from .package import MANIFEST, PackageError, is_sha256, verify_package
 from .reporting import PARITY, STYLE, check_text, outcome_html
 from .scenarios import DATA_CHECKS, LOST
@@ -34,6 +35,7 @@ CHANGES = {
     "NO_LONGER_VERIFIED": ("passed before, no clear result now", "REVIEW"),
     "STILL_NOT_PASSING": ("did not pass before or now", "REVIEW"),
     "NOT_CLEAN": ("passes, but the run was not clean", "REVIEW"),
+    "KNOWN_DIFFERENCE": ("fails only as already known and accepted by the owner", None),
     "NEWLY_PASSING": ("did not pass before, passes now", None),
     "UNCHANGED": ("passes, as before", None),
 }
@@ -138,8 +140,10 @@ def _test(name: str, old: dict[str, Any] | None, new: dict[str, Any] | None, lef
         change = "NOT_CLEAN" if not new["clean_pass"] else "UNCHANGED" if passed_before else "NEWLY_PASSING"
     elif passed_before:
         change = "REGRESSION" if new and new["observed_test_outcome"] == "FAIL" else "NO_LONGER_VERIFIED"
+    elif old and new and _fails_more(old, new):
+        change = "REGRESSION"
     else:
-        change = "REGRESSION" if old and new and _fails_more(old, new) else "STILL_NOT_PASSING"
+        change = "KNOWN_DIFFERENCE" if new and fails_only_as_known(new) else "STILL_NOT_PASSING"
     known = new or old or left_out[1].get(name) or left_out[0][name]
     return {
         "scenario_id": name, "title": known["title"], "change": change,
@@ -258,12 +262,12 @@ def render_comparison(document: dict[str, Any]) -> str:
             f"<td>{words}</td>{result(test['before'])}{result(test['after'])}{parity}</tr>"
         )
     parts.append("</table>")
-    failed = [(t["title"], when, c) for t in document["tests"] for when in ("before", "after") for c in t[when]["failed_checks"]]
+    failed = [(t, when, c) for t in document["tests"] for when in ("before", "after") for c in t[when]["failed_checks"]]
     if failed:
-        parts.append("<h2>Failed checks</h2><table><tr><th>Test</th><th>Run</th><th>Check</th><th>Expected</th><th>Observed</th></tr>")
+        parts.append("<h2>Failed checks</h2><table><tr><th>Test</th><th>Run</th><th>Check</th><th>Expected</th><th>Observed</th><th>Known difference</th></tr>")
         parts += [
-            f"<tr><td>{text(title)}</td><td>{when}</td><td>{text(check_text(check['name']))}</td>"
-            f"<td>{text(check['expected'])}</td><td>{text(check['observed'])}</td></tr>" for title, when, check in failed
+            f"<tr><td>{text(test['title'])}</td><td>{when}</td><td>{text(check_text(check['name']))}</td>"
+            f"<td>{text(check['expected'])}</td><td>{text(check['observed'])}</td><td>{text(note(test['scenario_id'], check))}</td></tr>" for test, when, check in failed
         ]
         parts.append("</table>")
     parts.append(

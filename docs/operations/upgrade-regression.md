@@ -32,10 +32,25 @@ It contacts nothing. It first checks each summary against the evidence of its ru
 |---|---|---|
 | `BLOCKED` | A test passed before and fails now; or a test that failed before fails a check now that it passed then; or stored data came back wrong or not at all, whatever happened before | 1 |
 | `NOT_COMPARABLE` | Different cluster, profile, tests or framework code; same, unknown or mixed release; wrong order; or the first run is more than 7 days old | 1 |
-| `REVIEW` | A test has no clear result now, still fails the same checks, or was not clean; or one of the two runs is incomplete | 1 |
-| `NO_REGRESSION` | Every test passes now and was clean | 0 |
+| `REVIEW` | A test has no clear result now, still fails the same checks in a way that is not a [known difference](#known-differences), or was not clean; or one of the two runs is incomplete | 1 |
+| `NO_REGRESSION` | Every test passes now and was clean, or fails only as a known difference | 0 |
 
 `NO_REGRESSION` is not an approval: it covers only the tests that ran. The page does not compare speed, or answers that differ while every check still passes. The profile must stay the same file, so do not renew the attestation between the runs. Do not update the framework between them either: its version includes a digest of its code. After any update, take a new first run. The comparison falls under the same 7 days; the decision record may keep its outcome and digests.
+
+### Known differences
+
+Some tests fail on every run because AIStor differs from AWS. `aistor_validation/known_differences.py` lists those that the owner accepted, so that they do not keep every comparison at `REVIEW`:
+
+| Test | Accepted result | Accepted |
+|---|---|---|
+| `S3-OBJ-007` | The name `folder//file.txt` is refused with `XMinioInvalidObjectName` | 2026-12-27 |
+| `S3-MPU-006` | Searching unfinished uploads by the start of a name finds none; a bucket-wide listing is not in name order and ignores the page size | 2026-12-27 |
+
+- An entry covers one check and one exact result. Any other result still needs review or blocks.
+- The test still counts as failed: `run-all` still ends with exit code 1, and both pages show the difference with its explanation.
+- It counts only if the run made every check and cleaned up. Wrong or lost data can never be listed.
+- If a check passed before the upgrade and fails now, it blocks, also with a listed result.
+- Only the owner adds an entry, after the result was seen on a real cluster and explained. The list is part of the framework version, so take a new first run after changing it.
 
 ## 3. Delta classification
 

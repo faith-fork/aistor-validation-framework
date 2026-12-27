@@ -40,6 +40,7 @@ Linux, Python 3.11+. `boto3` is the only dependency, pinned in `pyproject.toml` 
 
 - Cite the AIStor release and source for every support claim. AWS documentation says nothing about AIStor.
 - Do not mark something unsupported because one request failed.
+- Only the owner adds a [known difference](docs/operations/upgrade-regression.md#known-differences).
 - Update the affected docs in the same change, and `docs/README.md` when adding a file.
 
 ## Skills
