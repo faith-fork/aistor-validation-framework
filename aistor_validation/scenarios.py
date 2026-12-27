@@ -1017,7 +1017,7 @@ SCENARIOS = {
             Check("tenant_can_use_its_own_bucket", "Every kind of request works"),
             Check("tenant_reads_back_its_own_content", "Whatever was read back was unchanged"),
         ),
-        tenant_steps.own_bucket, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a",),
+        tenant_steps.own_bucket, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a",), on_real_cluster=True,
     ),
     "IAM-TEN-003": Scenario(
         "A tenant tries to reach another tenant's files",
@@ -1034,7 +1034,7 @@ SCENARIOS = {
             Check("same_requests_work_for_the_owner", "The same kinds of request work for the tenant who may send them"),
             Check("other_tenant_can_use_its_own_bucket", "Tenant B's credential works in its own bucket, before and after"),
         ),
-        tenant_steps.other_tenant, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a", "tenant-b"),
+        tenant_steps.other_tenant, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a", "tenant-b"), on_real_cluster=True,
     ),
     "IAM-TEN-004": Scenario(
         "Names that could confuse the tenant boundary",
@@ -1048,7 +1048,7 @@ SCENARIOS = {
             Check("path_tricks_reach_nothing", "Paths with ../ return nothing"),
             Check("tenant_can_still_use_its_own_bucket", "The tenant's credential works in its own bucket, before and after"),
         ),
-        tenant_steps.confusing_names, users=("tenant-a", "tenant-b"),
+        tenant_steps.confusing_names, users=("tenant-a", "tenant-b"), on_real_cluster=True,
     ),
     "IAM-TEN-005": Scenario(
         "Users with fewer rights",
@@ -1064,7 +1064,7 @@ SCENARIOS = {
             Check("same_requests_work_for_the_owner", "The same kinds of request work for the tenant who may send them"),
         ),
         tenant_steps.restricted_users, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS,
-        users=("tenant-a", "tenant-a-reader", "tenant-a-keeper"),
+        users=("tenant-a", "tenant-a-reader", "tenant-a-keeper"), on_real_cluster=True,
     ),
     "IAM-TEN-009": Scenario(
         "Bucket settings and administration",
@@ -1086,6 +1086,6 @@ SCENARIOS = {
             Check("both_tenants_can_use_their_own_bucket", "Both credentials work in their own bucket, before and after"),
             Check("other_bucket_names_are_hidden", "The list of buckets does not show the other tenant's bucket"),
         ),
-        tenant_steps.bucket_settings, users=("tenant-a", "tenant-b"),
+        tenant_steps.bucket_settings, users=("tenant-a", "tenant-b"), on_real_cluster=True,
     ),
 }

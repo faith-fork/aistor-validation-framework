@@ -26,7 +26,7 @@ from tests.test_s3_engine import LIMITS, PROFILE, EngineTests
 
 
 TENANT_TESTS = ("IAM-TEN-002", "IAM-TEN-003", "IAM-TEN-004", "IAM-TEN-005", "IAM-TEN-009")
-SECRETS = {name: f"synthetic-{name}-secret" for name in TENANT_USERS}
+SECRETS = test_real_target.TENANT_SECRETS
 A, B, READER, KEEPER = "avf-tenant-a", "avf-tenant-b", "avf-tenant-a-reader", "avf-tenant-a-keeper"
 
 
@@ -100,7 +100,6 @@ class IsolationTests(TenantTestCase):
                 self.assertEqual(senders, {None, *SCENARIOS[scenario].users})
                 attached = [p["name"] for p in report["run"]["policies"] if p["attached_to"] == "user"]
                 self.assertEqual(attached, ["test user", *(f"avf-{user}" for user in SCENARIOS[scenario].users)])
-                self.assertFalse(SCENARIOS[scenario].on_real_cluster)  # needs a review and the owner's approval
 
     def test_confusing_names(self):
         self.stub.resolves_paths = True
@@ -525,27 +524,7 @@ class CommandTests(test_real_target.RealTargetTestCase):
 
     def setUp(self):
         super().setUp()
-        for name, secret in SECRETS.items():
-            self.write(name, f"avf-{name}", secret)
-            self.stub.users[f"avf-{name}"] = (secret, read_json(ROOT / f"examples/tenant-policies/avf-{name}.json"))
-        self.profile = self.make_profile(cluster={"tenant_users": {name: f"secretref://{name}" for name in TENANT_USERS}},
-                                         limits=test_suite.LIMITS)
-
-    def write(self, name, access_key, secret_key):
-        path = self.secrets / f"{name}.json"
-        path.write_text(json.dumps({"access_key": access_key, "secret_key": secret_key}))
-        path.chmod(0o600)
-
-    def allowed(self, scenario):
-        """As if the owner had approved it."""
-        return patch.dict(SCENARIOS, {scenario: replace(SCENARIOS[scenario], on_real_cluster=True)})
-
-    def test_not_allowed_on_a_real_cluster_yet(self):
-        self.assertEqual(self.cli("run", run_id="probe")[0], 0)
-        self.stub.requests.clear()
-        for number, scenario in enumerate(TENANT_TESTS):
-            self.assertEqual(self.cli("run", "--scenario", scenario, "--probe-run", "probe", run_id=f"n{number}")[0], 2)
-        self.assertEqual(self.stub.requests, [])
+        self.add_tenants(limits=test_suite.LIMITS)
 
     def test_end_to_end_hides_every_secret(self):
         self.assertEqual(self.cli("run", run_id="probe")[0], 0)
@@ -560,9 +539,8 @@ class CommandTests(test_real_target.RealTargetTestCase):
             return send(handler, 200, json.dumps(info).encode()) or "handled"
 
         self.stub.answers = {"HeadObject": leak, "AccountInfo": policy}
-        with self.allowed("IAM-TEN-003"):
-            self.cli("run", "--scenario", "IAM-TEN-003", "--probe-run", "probe")
-            report = self.report()
+        self.cli("run", "--scenario", "IAM-TEN-003", "--probe-run", "probe")
+        report = self.report()
         self.assertEqual({r["state"] for r in report["resource_registry"]}, {"DELETE_CONFIRMED", "NOT_CREATED"})
         self.assertIn("[REDACTED]", json.dumps(report["run"]["policies"]))
         for path in (self.output / "r1").iterdir():
@@ -571,7 +549,7 @@ class CommandTests(test_real_target.RealTargetTestCase):
 
     def test_in_run_all(self):
         few = [PROBE_ID, "IAM-TEN-004"]
-        with self.allowed("IAM-TEN-004"), patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
+        with patch("aistor_validation.suite.scenarios_to_run", side_effect=lambda simulated: list(few)):
             for number, outcome in enumerate(("PASS", "SKIPPED")):
                 path = self.dir / "profile.json"
                 path.write_text(json.dumps(self.profile))
@@ -588,11 +566,11 @@ class CommandTests(test_real_target.RealTargetTestCase):
         good = ("avf-tenant-b", SECRETS["tenant-b"])
         for access_key, secret_key in (("avf-tenant-a", good[1]), (good[0], SECRETS["tenant-a"]), ("avf-runner", good[1]),
                                        (good[0], test_real_target.SECRET)):
-            self.write("tenant-b", access_key, secret_key)
+            self.write_tenant("tenant-b", access_key, secret_key)
             code, output = self.cli("check-target")
             self.assertEqual((code, output["error"]), (2, "run_refused"))
         self.assertEqual(self.stub.requests, [])
-        self.write("tenant-b", *good)
+        self.write_tenant("tenant-b", *good)
         self.assertEqual(self.cli("check-target")[0], 0)
 
     def test_reconcile_does_not_need_the_tenants(self):

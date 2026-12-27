@@ -1,6 +1,6 @@
 # Tenant isolation plan
 
-**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. They may not run on a cluster before the owner's approval. The four users have existed on `cl1miniossl` since 2026-12-27; the tests have not run there. It details the first part of the [tenancy strategy](multi-tenancy.md).
+**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. The owner allowed them on real clusters on 2026-12-27. The four users have existed on `cl1miniossl` since 2026-12-27; the tests have not run there. It details the first part of the [tenancy strategy](multi-tenancy.md).
 
 ## Question
 

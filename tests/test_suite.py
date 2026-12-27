@@ -31,7 +31,7 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         super().setUp()
         # A shell ignores SIGINT for background jobs; do not depend on how the tests were started.
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
-        self.profile = self.make_profile(limits=LIMITS)
+        self.add_tenants(limits=LIMITS)
         wait = patch.object(scenarios, "LINK_WAIT", 2.5)  # still longer than the link of one second lives
         wait.start()
         self.addCleanup(wait.stop)
@@ -82,7 +82,9 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         summary = self.summary()
         self.assertEqual((code, output["all_passed"], summary["complete"]), (1, False, True))
         failed = [(run["scenario_id"], check["name"]) for run in summary["runs"] for check in run["failed_checks"]]
-        self.assertEqual(failed, [("S3-OBJ-010", "object_tags_are_removed")])
+        # The stand-in says "removed" to everyone here, so the tenant tests rightly report it as well.
+        self.assertEqual(failed, [("S3-OBJ-010", "object_tags_are_removed"), ("IAM-TEN-003", "other_tenant_cannot_change"),
+                                  ("IAM-TEN-005", "reader_cannot_change")])
         self.assertIn("No tag is left after removing them", (self.output / "all/summary.html").read_text())
 
     def stopped(self, reason, *ran):
@@ -232,7 +234,8 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         self.stub.answers["ListMultipartUploads"] = (403, "AccessDenied", None)
         self.assertEqual(self.run_all()[0], 1)
         summary = self.summary()
-        self.assertEqual({item["scenario_id"] for item in summary["not_run"]}, {f"S3-MPU-00{number}" for number in (1, 3, 4, 5, 6)})
+        self.assertEqual({item["scenario_id"] for item in summary["not_run"]}, {
+            *(f"S3-MPU-00{number}" for number in (1, 3, 4, 5, 6)), "IAM-TEN-002", "IAM-TEN-003", "IAM-TEN-005"})
         self.assertEqual(self.stub.operations().count("CreateMultipartUpload"), 0)
         self.assertFalse(summary["complete"])
 

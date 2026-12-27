@@ -10,11 +10,12 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from aistor_validation import atomicio, cli, credentials, runner
-from aistor_validation.config import ProfileError, profile_content_sha256, validate_profile
+from aistor_validation.config import TENANT_USERS, ProfileError, profile_content_sha256, validate_profile
 from aistor_validation.credentials import CredentialError, load_credentials
 from aistor_validation.engine import RunConflict
 from aistor_validation.package import file_sha256, write_manifest
@@ -30,6 +31,7 @@ from tests.test_fake_execution import PROFILE, ROOT, RUN_V2, fake, new_engine, r
 SECRET = "synthetic-secret-0123456789"
 IDENTITY = "fake-deployment-a"
 ALIAS = "lab-a"
+TENANT_SECRETS = {name: f"synthetic-{name}-secret" for name in TENANT_USERS}
 
 
 def setUpModule():
@@ -99,6 +101,19 @@ class RealTargetTestCase(unittest.TestCase):
                 "no_customer_data_or_preservation_workloads": True,
             }
         return profile
+
+    def write_tenant(self, name, access_key, secret_key):
+        path = self.secrets / f"{name}.json"
+        path.write_text(json.dumps({"access_key": access_key, "secret_key": secret_key}))
+        path.chmod(0o600)
+
+    def add_tenants(self, **environment):
+        """The four tenant users, on the stand-in, in credential files and in the profile."""
+        for name, secret in TENANT_SECRETS.items():
+            self.write_tenant(name, f"avf-{name}", secret)
+            self.stub.users[f"avf-{name}"] = (secret, read_json(ROOT / f"examples/tenant-policies/avf-{name}.json"))
+        self.profile = self.make_profile(
+            cluster={"tenant_users": {name: f"secretref://{name}" for name in TENANT_USERS}}, **environment)
 
     def cli(self, command, *extra, real=ALIAS, run_id="r1"):
         path = self.dir / "profile.json"
@@ -279,8 +294,10 @@ class ObjectTests(RealTargetTestCase):
         self.assertEqual(self.stub.uploads, {})
 
     def test_unreviewed_scenario_is_refused_even_with_a_passing_probe(self):
-        for number, scenario in enumerate(sorted(n for n, s in SCENARIOS.items() if s.steps and not s.on_real_cluster)):
-            with self.subTest(scenario):
+        self.stub.requests.clear()
+        for number, scenario in enumerate(("S3-OBJ-002", "IAM-TEN-003")):
+            unreviewed = replace(SCENARIOS[scenario], on_real_cluster=False)
+            with self.subTest(scenario), patch.dict(SCENARIOS, {scenario: unreviewed}):
                 code, _ = self.cli("run", "--scenario", scenario, "--probe-run", "probe", run_id=f"no-{number}")
                 self.assertEqual((code, self.stub.requests), (2, []))
 
