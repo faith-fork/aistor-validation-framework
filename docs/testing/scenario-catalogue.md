@@ -183,3 +183,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-27 (`2026-12-27.2`): After a review, these five no longer count a refusal of the framework's own requests, notice a refusal that took effect anyway, and check every credential before and after.
 - 2026-12-27: These five [passed](tenant-isolation-plan.md#result) once on `cl1miniossl`.
 - 2026-12-27 (`2026-12-27.3`): Built `S3-VSN-001`, `S3-VSN-002` and `S3-VSN-003`, tested only against the local stand-in and not yet allowed on a real cluster. They do not cover paused versioning, versions of tags, copies, uploads in parts, or long lists.
+- 2026-12-27: After a review, `S3-VSN-001` reads all three versions, and `S3-VSN-002` and `S3-VSN-003` check the list, the metadata and the marker's ID before they delete. All three [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`.

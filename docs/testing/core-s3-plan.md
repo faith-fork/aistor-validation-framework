@@ -14,11 +14,50 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Result of the sixth combined run
+
+All 26 tests, now with the three versioning tests `S3-VSN-001` to `S3-VSN-003`, ran on `cl1miniossl` on 2026-12-27 (`cl1-all-6`, framework commit `ee8305a`, version `0.1.0+d7124ce4f766`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **24 passed. `S3-OBJ-007` and `S3-MPU-006` failed only in the ways listed as [known differences](../operations/upgrade-regression.md#known-differences).** Everything created was deleted, and each deletion was confirmed.
+
+The versioning tests cover one small file and at most three versions, once. They leave out paused versioning, versions of tags, copies, uploads in parts and long lists.
+
+This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `f4a68c2b598780897f3104b5ff86a64b206792ce24d8fabf9ac3919656d37d2f` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `fb9b597c175e2dfdb176921ceb29de3fb045f1834692537e1a4ea2be722883ab` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `a51a3e426a856dfb33b0f5a4c4eae8411eed63a5128acbf2e2a0463163a13f25` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `f532be784e400577955866fd35a2d5c166a7b04f8007a5228a8cd40935377c94` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `acbfaeac12a2c54b55aa4f3e47aa23bce7689b84ef20eb39cf58745d8d3fda94` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `a64eb0bd32530b153bdaf1bca4204a1bab7b13a32ff688e7b85db7fae558c7e5` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `7ae8aecfeeb1e61fb6a260c9dddb8eac58e3d470882ae30f6a15109f7253288f` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `508fda5d2c8ed4c19d91646c888ed019aa4c52c30447a477cca0e4f31f1dc56b` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `e3cd27d95bad3092fa24926d2078c966213f1d63ce8adbdbedb30b9a6ef60366` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `0a9b25c68e7435e66970de712522a2c1ac44dc760146ed215a9cb1e9aba694b9` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `8b084932e67f6af8e333cd99b4f36b8a19b4399978b4dd8e56097ddf1c69967d` |
+| `S3-OBJ-005` | 3 of 3 | `SAME` | `SUCCEEDED` | `5fd87535481dd6c9b618f020991786e6980f86665aaecd1bde7d0bc60131f749` |
+| `S3-OBJ-007` | 3 of 4 | `DIFFERENT` | `SUCCEEDED` | `f1e166fb9b86fc89e5776e29b913b0ced1cdd0d0fb537dd05b2fa3770dccb3f2` |
+| `S3-OBJ-009` | 5 of 5 | `SAME` | `SUCCEEDED` | `d4a8871e80c0a4919cda5629cfa2b7b79e7ddf1b0adb67d6dc47aa53c244fbe8` |
+| `S3-OBJ-011` | 4 of 4 | `SAME` | `SUCCEEDED` | `d04f24fddff55089de1d6a7f43418b3d3c80efbe7a801974e27ef20d0557a236` |
+| `S3-OBJ-012` | 7 of 7 | `UNKNOWN` | `SUCCEEDED` | `19f73f286cb7d1783aa3ed9cad4e3f5724c4f42a9a6c15665b1fe577b2150cb7` |
+| `S3-MPU-004` | 3 of 3 | `SAME` | `SUCCEEDED` | `38a87ff21cd589e53b2c228ba081717b6f8b5954b29aececc1a5434e9d81192c` |
+| `S3-MPU-006` | 1 of 4 | `DIFFERENT` | `SUCCEEDED` | `ebecffdec7b46ca28ac4553f59289884a27025241941653048aca426c3ceb422` |
+| `S3-VSN-001` | 9 of 9 | `SAME` | `SUCCEEDED` | `4e89e19340dc24d4d523f4b495cba442a6c177f62dd6a1499e9997f9fa54b855` |
+| `S3-VSN-002` | 10 of 10 | `SAME` | `SUCCEEDED` | `0284a4b83c6ae3faad29c1d18ab858c3c3973f9e725db376fe88241f8af8f967` |
+| `S3-VSN-003` | 6 of 6 | `SAME` | `SUCCEEDED` | `52d034c5920a153d3488f68cb9930a23b9e193c64942a3292c373d62964881e0` |
+| `IAM-TEN-002` | 2 of 2 | `UNKNOWN` | `SUCCEEDED` | `73edde5469362fcb8781370994cc79551fefa752d15adf9f2be391e66b12d8a8` |
+| `IAM-TEN-003` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `8474e1724238271c60b9f4ab1a2d4c106907046e81902ca1601be76f38697825` |
+| `IAM-TEN-004` | 4 of 4 | `UNKNOWN` | `SUCCEEDED` | `f536557744521b9f3faae2078e78122cfaef9250f68705c2e13ad65d2994a6d2` |
+| `IAM-TEN-005` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `f9137d98f7083a08cd6dfe974cf1d3ecafee316b0735d61caa5805dae2672ad0` |
+| `IAM-TEN-009` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `dc9e453d167130de1856fec5e82134863379c16476bcd7f4db6dfe24770e85d2` |
+
+The packages were exported and verified, and are deleted by 3 January 2027.
+
 ## Result of the fifth combined run
 
 All 23 tests, now with the five [tenant isolation tests](tenant-isolation-plan.md#result), ran on `cl1miniossl` on 2026-12-27 (`cl1-all-5`, framework commit `7d6a19e`, version `0.1.0+f07e7e173e80`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **21 passed. `S3-OBJ-007` and `S3-MPU-006` failed only in the ways listed as [known differences](../operations/upgrade-regression.md#known-differences).** Everything created was deleted, and each deletion was confirmed.
 
-This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+The framework code has changed since, so this run can no longer be the "before" side of a release comparison; the sixth run can.
 
 | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
 |---|---|---|---|---|
@@ -52,7 +91,7 @@ The packages were exported and verified, and are deleted by 3 January 2027.
 
 All 18 tests ran again on `cl1miniossl` on 2026-12-27 (`cl1-all-4`, framework commit `c0ca71a`, version `0.1.0+453b3ab72d2e`), same AIStor release, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **16 passed, and `S3-OBJ-007` and `S3-MPU-006` failed exactly as in the third run**, so both count as [known differences](../operations/upgrade-regression.md#known-differences). Everything created was deleted, and each deletion was confirmed.
 
-The framework code and the profile have changed since, so this run can no longer be the "before" side of a release comparison; the fifth run can.
+The framework code and the profile have changed since, so this run can no longer be the "before" side of a release comparison.
 
 | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
 |---|---|---|---|---|

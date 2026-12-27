@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and tried only locally. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Nothing is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -96,7 +96,7 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 ## Order of work
 
 1. *Done.* The owner answers the questions below.
-2. Step 0: build versions against the stand-in (*done*), review, then run on `cl1miniossl`, whose policy first needs [five more permissions](../operations/runner-credential.md#change-the-policy).
+2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
 4. Build step 1 against the stand-in, then an independent review and fixes.
 5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
