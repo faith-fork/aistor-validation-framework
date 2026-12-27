@@ -1,5 +1,7 @@
 # Multi-tenancy and IAM test strategy
 
+The first tests, with exact users and policies, are in the [tenant isolation plan](tenant-isolation-plan.md).
+
 ## 1. Model
 
 The initial deployment uses logical tenants within a shared AIStor cluster. Tenant boundaries are enforced through IAM/PBAC policies that scope users and groups to dedicated buckets or prefixes. The framework must not assume that a tenant is a separate AIStor deployment.
