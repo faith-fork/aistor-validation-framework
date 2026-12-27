@@ -1,6 +1,6 @@
 # Tenant isolation plan
 
-**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. They may not run on a cluster before the owner's approval. **The users do not exist on any cluster yet.** It details the first part of the [tenancy strategy](multi-tenancy.md).
+**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. They may not run on a cluster before the owner's approval. The four users have existed on `cl1miniossl` since 2026-12-27; the tests have not run there. It details the first part of the [tenancy strategy](multi-tenancy.md).
 
 ## Question
 
@@ -94,7 +94,7 @@ Local tests open each of 42 holes in the stand-in, one at a time, such as "tenan
 
 ## Set up the users
 
-**Changes the cluster; run only after the owner's approval.** Run on the runner host, one block at a time.
+*Done on `cl1miniossl` on 2026-12-27, at the owner's request. The policies read back exactly like the files.* **Changes the cluster; run only after the owner's approval.** Run on the runner host, one block at a time.
 
 ```sh
 CLUSTER=cl1miniossl
@@ -136,7 +136,7 @@ Groups, access keys, temporary credentials, withdrawn permissions, user administ
 
 1. *Approved on 2026-12-27.* Are these four users and their policies right?
 2. Do your production tenants get policies like these? If not, the tests should use the production ones, because isolation depends on the policy.
-3. Who runs the setup commands?
+3. *Answered on 2026-12-27: the agent, at the owner's request.* Who runs the setup commands?
 4. Is it acceptable that a tenant sees the names of other tenants' buckets, if AIStor shows them?
 
 ## Order of work
