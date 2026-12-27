@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and [reviewed](../reviews/phase-1b-safety-self-review.md), and the owner allowed it on `cl1miniossl` on 2026-12-27. Another run needs the owner's request.
+**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and [reviewed](../reviews/phase-1b-safety-self-review.md), and ran once on `cl1miniossl`: five of its seven tests passed, and two showed [differences from AWS](#result-of-the-third-combined-run). Another run needs the owner's request.
 
 ## Goal
 
@@ -13,6 +13,42 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 3. *Done.* [`run-all`](../guides/operator-guide.md#run-every-test-with-one-summary-page) runs every allowed test, each as its own run, and writes one summary page. First used on a cluster on 2026-12-26: [result](#result-of-the-first-combined-run).
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
+
+## Result of the third combined run
+
+All 18 tests ran on `cl1miniossl` on 2026-12-27 (`cl1-all-3`, framework commit `9b70da8`, version `0.1.0+63d7447523b7`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **16 passed and 2 failed.** Everything created was deleted, and each deletion was confirmed. It is the first run of batch C on a cluster. No permission was missing.
+
+Both failures are differences from AWS documentation. Each was seen once, on one cluster and release:
+
+| Test | What happened | What MinIO documents (read on 2026-12-27) |
+|---|---|---|
+| `S3-OBJ-007` | A name with a double slash (`folder//file.txt`) was refused: HTTP 400, `XMinioInvalidObjectName`. The other 12 names and the empty file worked | By default AIStor [rejects names that may cause filesystem conflicts](https://docs.min.io/aistor/reference/aistor-server/extended-name-mode/). The page does not name the double slash for this mode. The *extended* mode has an encoding for it, but can only be chosen at the first start of a cluster |
+| `S3-MPU-006` | Searching unfinished uploads by the start of a name returned an empty list with HTTP 200, not an error. A bucket-wide listing found both uploads, but not in name order, and ignored the page size of 1 | [The exact object name is needed as prefix](https://docs.min.io/aistor/developers/s3-api-compatibility/). The order and the page size are not mentioned |
+
+An application that looks for leftovers by folder will therefore find none and get no warning.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `fe3e5e291edea861cc8d44b2fabb49d942d6410cdae963dc3f1c1fea97fadf1a` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `d71c3505efbea4878e162548fe817abe54f35dc1c09c9c13f3d54eeb9fe64613` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `ef42cae4d0c5c81c199838119daf56f00ca5ea173af0c8a4af90cb47c9934c7e` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `75d4980300ffbea743eed61bbbbaa2d29b4c311cd489db7a03892841d463cab6` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `2dc141df450035bc05b5c36df5bb3d7daa9af9189f684e38b50bd3254cfd046f` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `1b6b5bb37f6172581d6c775afaf5b54460d0036a97dd89443c7845bcb39c4203` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `267b10b6008ef38035286acbbf52f6f384ed83aa47c84a2604992c963d4696b8` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `1163cab8befb42f10134099f256bfe595702cb445722d5a0d307b0c66bd4f4b4` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `72bc9edb0a74be875e7c6f7c8af080534fc88b976413e86f6ad7e8026610141c` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `3302169ec84352680c230f1f87450beec232c27ab133e1130fd2506ebf65b6bb` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `899e8b9184622faa9bab03a0241e6caef5e6e32b674ea41b6e9379a95ff13189` |
+| `S3-OBJ-005` | 3 of 3 | `SAME` | `SUCCEEDED` | `35807bdf11077317ef3e8358ee0437f4bb9ad7d646e4e30190882503f1814da3` |
+| `S3-OBJ-007` | 3 of 4 | `DIFFERENT` | `SUCCEEDED` | `64e97c72d6cd1d845cfd473ac008ea44d4c838bd8e295fbb8fa811a643121ee3` |
+| `S3-OBJ-009` | 5 of 5 | `SAME` | `SUCCEEDED` | `fa18296edaab21e790b84079f53b961af774dbb12af7d60f5e11e888e98ce8fc` |
+| `S3-OBJ-011` | 4 of 4 | `SAME` | `SUCCEEDED` | `9637c8e42c6d1ec32812279e1ac3ffcb5d88133f0d7a909ac13e1cd6c75e14eb` |
+| `S3-OBJ-012` | 7 of 7 | `UNKNOWN` | `SUCCEEDED` | `69973cf0ca97c7da4d8f5d284d7443303bbd5f4cbc9983b2a3b918a42a2a2908` |
+| `S3-MPU-004` | 3 of 3 | `SAME` | `SUCCEEDED` | `c9b01c8c8b0046a541ab40bf398cc3b6938910851eb7ec1a092baa39dbcd3188` |
+| `S3-MPU-006` | 1 of 4 | `DIFFERENT` | `SUCCEEDED` | `2c93a1a15060e938ed596b216b27b2230186ef3ab84f5ab8d12da5fbd1b40029` |
+
+The packages were exported and verified, and are deleted by 3 January 2027.
 
 ## Result of the second combined run
 
@@ -115,7 +151,7 @@ Batch A leaves out what the AWS pages read on 2026-12-26 do not state: copying a
 
 ## Batch C: edge cases
 
-Built on 2026-12-26, **never run on a cluster**. Expected results come from the AWS pages named in each check, read on 2026-12-26.
+Built on 2026-12-26 and run once on a cluster on 2026-12-27 ([result](#result-of-the-third-combined-run)). Expected results come from the AWS pages named in each check, read on 2026-12-26.
 
 | Test | What it answers | Left out |
 |---|---|---|
@@ -127,8 +163,8 @@ Built on 2026-12-26, **never run on a cluster**. Expected results come from the 
 | `S3-MPU-004` | Can a file be copied in parts? | Conditions, wrong ranges, other buckets |
 | `S3-MPU-006` | Can unfinished uploads be found? | Several uploads of one file |
 
-- **Permissions:** by the AWS names, the runner's current policy covers all seven. This is not confirmed for AIStor.
-- **Expected failure:** MinIO [documents](https://docs.min.io/aistor/developers/s3-api-compatibility/) that `ListMultipartUploads` needs the exact object name as prefix, unlike AWS. Three of the four checks of `S3-MPU-006` will then fail, and its result will be `DIFFERENT`. Cleanup always asks with the exact name.
+- **Permissions:** the runner's policy was enough for all seven on `cl1miniossl`.
+- **Expected failure:** MinIO [documents](https://docs.min.io/aistor/developers/s3-api-compatibility/) that `ListMultipartUploads` needs the exact object name as prefix, unlike AWS. Three of the four checks of `S3-MPU-006` failed as expected, and its result is `DIFFERENT`. Cleanup always asks with the exact name.
 - **`S3-OBJ-012` stays `UNKNOWN` against AWS:** the AWS page about signatures in links could not be read, and the others do not say what happens without a link or with a link for another file or request. Links are not written to any run file. The test waits 5 seconds for a link of 1 second to expire, so clocks that differ by more than about 4 seconds can make that check fail.
 
 ## New safety work
