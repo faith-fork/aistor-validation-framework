@@ -14,6 +14,7 @@ from .evidence import sanitize
 
 # An "upload" is an unfinished multipart upload. It takes space but no object listing shows it.
 CLEANUP_ACTIONS = {"bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload"}
+TENANTS = ("tenant-a", "tenant-b", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
 RECORD_FIELDS = {
     "resource_id",
     "run_id",
@@ -82,6 +83,12 @@ class ResourceRegistry:
         if not self.marker:
             raise OwnershipViolation("registry is not initialized")
         return resource_prefix(self.run_id, self.marker)
+
+    def tenant_prefix(self, tenant: str) -> str:
+        """Policies need a fixed start of the name, so the tenant comes first and the run second."""
+        if tenant not in TENANTS:
+            raise OwnershipViolation("unknown tenant")
+        return f"avf-{tenant}-{self.prefix.removeprefix('avf-')}"
 
     def initialize(self, marker: str) -> None:
         if self.path.exists():
@@ -181,7 +188,7 @@ class ResourceRegistry:
         ):
             raise OwnershipViolation("resource registry record is invalid")
         bucket, separator, key = record["name"].partition("/")
-        in_scope = bucket.startswith(self.prefix) and (
+        in_scope = bucket.startswith((self.prefix, *map(self.tenant_prefix, TENANTS))) and (
             key.startswith(self.prefix) if record["resource_type"] != "bucket" else not separator
         )
         if not in_scope:

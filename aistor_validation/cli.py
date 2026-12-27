@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, NoReturn, Sequence
 
-from .compare import write_comparison
+from .compare import CHANGES, write_comparison
 from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
 from .credentials import CredentialError, Credentials, load_credentials
 from .engine import DEFAULT_SETTLE_SECONDS, RUNNABLE, SCENARIO_ID, InvalidRunId, RunConflict, RunEngine, validate_run_id
@@ -106,9 +106,24 @@ def _resolve_credentials(profile: dict[str, Any]) -> Credentials | None:
     return load_credentials(cluster["credentials"]["tenant"]) if "endpoint" in cluster else None
 
 
-def _resolve_known_secrets(credentials: Credentials | None) -> tuple[str, ...]:
+def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None) -> dict[str, Credentials]:
+    users = profile["environment"]["clusters"][0].get("tenant_users", {})
+    tenants = {name: load_credentials(reference) for name, reference in users.items()}
+    everyone = [runner, *tenants.values()] if tenants else []
+    if len({c.access_key for c in everyone}) != len(everyone) or len({c.secret_key for c in everyone}) != len(everyone):
+        raise CredentialError("each tenant user needs its own access key and secret")
+    return tenants
+
+
+def _resolve_known_secrets(credentials: Credentials | None, tenants: dict[str, Credentials]) -> tuple[str, ...]:
     """Every value that output must hide."""
-    return credentials.secret_values() if credentials else ()
+    return tuple(value for owner in (credentials, *tenants.values()) if owner for value in owner.secret_values())
+
+
+def _connect_tenants(
+    args: argparse.Namespace, profile: dict[str, Any], tenants: dict[str, Credentials]
+) -> dict[str, Any]:
+    return {name: _connect(args, profile, credentials) for name, credentials in tenants.items()}
 
 
 def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Credentials | None) -> Any:
@@ -231,7 +246,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
                 "execution_target": document["after"]["execution_target"],
                 "notice": document["notice"],
                 "not_comparable_because": document["not_comparable_because"],
-                "blocking_tests": [t["scenario_id"] for t in document["tests"] if t["change"] in ("DATA_FAILURE", "REGRESSION")],
+                "blocking_tests": [t["scenario_id"] for t in document["tests"] if CHANGES[t["change"]][1] == "BLOCKED"],
                 "comparison_html": str(directory / "comparison.html"),
             }
         )
@@ -244,7 +259,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
               "real cluster": getattr(args, "real_cluster", None)}
     profile, profile_sha256 = load_profile(args.profile)
     credentials = _resolve_credentials(profile)
-    output.known_secrets = _resolve_known_secrets(credentials)  # before anything else is printed
+    tenants = _resolve_tenants(profile, credentials)
+    output.known_secrets = _resolve_known_secrets(credentials, tenants)  # before anything else is printed
     if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id, output.known_secrets)
     for name, label in labels.items():
@@ -253,7 +269,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         ):
             raise RunConflict(f"{name} must be a plain label, not credential material")
     if args.command == "run-all":
-        return _run_all(args, output, profile, profile_sha256, credentials)
+        return _run_all(args, output, profile, profile_sha256, credentials, tenants)
     adapter = _connect(args, profile, credentials)
     if args.command == "run" and args.run_id is None:
         args.run_id = uuid.uuid4().hex
@@ -262,6 +278,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         profile=profile,
         profile_sha256=profile_sha256,
         adapter=adapter,
+        tenants=_connect_tenants(args, profile, tenants),
         output_root=getattr(args, "output_dir", None) or ".",
         run_id=getattr(args, "run_id", None),
         known_secrets=output.known_secrets,
@@ -311,7 +328,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
 
 
 def _run_all(
-    args: argparse.Namespace, output: _Output, profile: dict[str, Any], profile_sha256: str, credentials: Credentials | None
+    args: argparse.Namespace, output: _Output, profile: dict[str, Any], profile_sha256: str, credentials: Credentials | None,
+    tenants: dict[str, Credentials],
 ) -> int:
     summary_id = validate_summary_id(args.summary_id or uuid.uuid4().hex, output.known_secrets)
     output.note(f"summary_id: {summary_id}")
@@ -322,6 +340,7 @@ def _run_all(
             profile=profile,
             profile_sha256=profile_sha256,
             adapter=_connect(args, profile, credentials),
+            tenants=_connect_tenants(args, profile, tenants),
             output_root=args.output_dir,
             run_id=run_id,
             known_secrets=output.known_secrets,

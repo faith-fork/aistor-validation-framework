@@ -39,8 +39,9 @@ ATTESTATION_FIELDS = {
     "profile_content_sha256",
     "no_customer_data_or_preservation_workloads",
 }
-CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation", "endpoint", "ca_bundle"}
+CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation", "endpoint", "ca_bundle", "tenant_users"}
 CREDENTIAL_FIELDS = {"tenant", "admin"}
+TENANT_USERS = ("tenant-a", "tenant-b", "tenant-a-reader", "tenant-a-keeper")  # see docs/testing/tenant-isolation-plan.md
 LIMIT_FIELDS = {"max_workers", "request_timeout_seconds", "max_object_size_bytes"}
 
 
@@ -149,6 +150,8 @@ def _validate_connection(cluster: dict[str, Any], location: str) -> None:
     if "endpoint" not in cluster:
         if "ca_bundle" in cluster:
             raise ProfileError(f"{location}.ca_bundle needs an endpoint")
+        if "tenant_users" in cluster:
+            raise ProfileError(f"{location}.tenant_users needs an endpoint")
         return
     try:
         is_local_http(cluster["endpoint"])
@@ -160,6 +163,14 @@ def _validate_connection(cluster: dict[str, Any], location: str) -> None:
         raise ProfileError(f"{location}.ca_bundle must be a plain absolute path")
     if set(cluster["credentials"]) != {"tenant"} or not cluster["credentials"]["tenant"].startswith("secretref://"):
         raise ProfileError(f"{location}.credentials must be only a tenant secretref:// reference")
+    if "tenant_users" in cluster:
+        users = cluster["tenant_users"]
+        _fields(users, set(TENANT_USERS), f"{location}.tenant_users")
+        for name in TENANT_USERS:
+            _reference(users.get(name), f"{location}.tenant_users.{name}")
+        references = [cluster["credentials"]["tenant"], *users.values()]
+        if len(set(references)) != len(references) or not all(r.startswith("secretref://") for r in references):
+            raise ProfileError(f"{location}.tenant_users must be secretref:// references, each to its own credential")
 
 
 def is_local_http(endpoint: str) -> bool:

@@ -30,7 +30,7 @@ It contacts nothing. It first checks each summary against the evidence of its ru
 
 | Verdict | When | Exit code |
 |---|---|---|
-| `BLOCKED` | A test passed before and fails now; or a test that failed before fails a check now that it passed then; or stored data came back wrong or not at all, whatever happened before | 1 |
+| `BLOCKED` | A test passed before and fails now; or a test that failed before fails a check now that it passed then; or stored data came back wrong or not at all, or a tenant could do something that must be refused, whatever happened before | 1 |
 | `NOT_COMPARABLE` | Different cluster, profile, tests or framework code; same, unknown or mixed release; wrong order; or the first run is more than 7 days old | 1 |
 | `REVIEW` | A test has no clear result now, still fails the same checks in a way that is not a [known difference](#known-differences), or was not clean; or one of the two runs is incomplete | 1 |
 | `NO_REGRESSION` | Every test passes now and was clean, or fails only as a known difference | 0 |
@@ -48,7 +48,7 @@ Some tests fail on every run because AIStor differs from AWS. `aistor_validation
 
 - An entry covers one check and one exact result. Any other result still needs review or blocks.
 - The test still counts as failed: `run-all` still ends with exit code 1, and both pages show the difference with its explanation.
-- It counts only if the run made every check and cleaned up. Wrong or lost data can never be listed.
+- It counts only if the run made every check and cleaned up. Wrong or lost data and broken tenant isolation can never be listed.
 - If a check passed before the upgrade and fails now, it blocks, also with a listed result.
 - Only the owner adds an entry, after the result was seen on a real cluster and explained. The list is part of the framework version, so take a new first run after changing it.
 

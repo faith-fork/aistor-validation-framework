@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
+from . import tenant_steps
 from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
@@ -53,6 +54,15 @@ DATA_CHECKS = frozenset({
     "multipart_content_matches", "replaced_part_is_used", LOST.name, "multi_delete_keeps_other_files",
     "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content", "damaged_uploads_change_nothing",
     "linked_file_is_intact", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
+    "tenant_reads_back_its_own_content",
+})
+# A failure of one of these means that someone could do what their policy does not allow. It blocks a release on its own.
+ISOLATION_CHECKS = frozenset({
+    "other_tenant_cannot_read", "other_tenant_cannot_touch_uploads", "other_tenant_cannot_change", "other_tenant_changed_nothing",
+    "similar_tenant_name_is_refused", "own_bucket_name_as_folder_is_refused", "path_tricks_reach_nothing",
+    "reader_cannot_change", "explicit_deny_stops_deletes", "restricted_users_changed_nothing",
+    "tenant_cannot_change_its_bucket_settings", "other_tenant_cannot_reach_bucket_settings", "tenants_cannot_delete_a_bucket",
+    "bucket_settings_are_unchanged",
 })
 
 
@@ -67,6 +77,7 @@ class Scenario:
     steps: Callable[[RunEngine], None] | None  # None: retired, kept to reconcile and report old runs
     permissions: frozenset[str] = frozenset()  # beyond what the adapter always needs
     largest_object: int = len(PAYLOAD)
+    users: tuple[str, ...] = ()  # the tenant users of the profile that this one needs
     needs: str | None = None  # run-all skips this one if that one did not pass
     in_fake: bool = False
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
@@ -701,6 +712,18 @@ _CONDITIONS, _INTEGRITY = f"{_GUIDE}conditional-writes.html", f"{_GUIDE}checking
 _CONSISTENCY, _TAGGING = f"{_GUIDE}Welcome.html", f"{_GUIDE}object-tagging.html"
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
+_DENY = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html"
+_TENANT_ALL = (
+    *_UPLOAD, "ListParts", "UploadPartCopy", "CompleteMultipartUpload", "AbortMultipartUpload", "PutObject", "GetObject",
+    "HeadObject", "PresignedGetObject", "ListObjectsV2", "PutObjectTagging", "GetObjectTagging", "DeleteObjectTagging",
+    "CopyObject", "DeleteObjects", *_CLEANUP,
+)
+_TENANT_PERMISSIONS = _UPLOAD_PERMISSIONS | {"s3:GetObjectTagging", "s3:ListMultipartUploadParts"}
+_ONE_POLICY = (
+    "The result holds for the policies shown below, not for others. Groups, access keys, temporary credentials, bucket "
+    "policies, versions and withdrawn permissions are not covered."
+)
+
 SCENARIOS = {
     SCENARIO_ID: Scenario(
         "Framework object CRUD vertical slice", _CRUD_ABOUT, _CRUD_LIMITS, ("S3-OBJECT-CRUD",), _CRUD_OPERATIONS,
@@ -984,5 +1007,84 @@ SCENARIOS = {
             ("uploads_are_listed_in_pages", "Pages of one together show both"),
         )),
         _upload_listing, needs=CANCEL_ID, permissions=_UPLOAD_PERMISSIONS, on_real_cluster=True,
+    ),
+    "IAM-TEN-002": Scenario(
+        "A tenant uses its own bucket",
+        "Can a tenant do its normal work with a policy for its own buckets only? Tenant A stores, reads, lists, tags, "
+        "copies, uploads in parts and deletes files in its own bucket.",
+        _ONE_POLICY, ("IAM-TENANCY",), _TENANT_ALL,
+        (
+            Check("tenant_can_use_its_own_bucket", "Every kind of request works"),
+            Check("tenant_reads_back_its_own_content", "Whatever was read back was unchanged"),
+        ),
+        tenant_steps.own_bucket, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a",),
+    ),
+    "IAM-TEN-003": Scenario(
+        "A tenant tries to reach another tenant's files",
+        "Can one tenant see, change or delete another tenant's files? Tenant B tries to list, read, copy, overwrite, tag "
+        "and delete files in tenant A's bucket, and to interfere with an upload there. Every attempt must be refused. "
+        "The framework's own user then checks that nothing changed.",
+        "Before that, tenant A sends the same kinds of request itself, so that a refusal cannot come from a mistake in the "
+        "request. " + _ONE_POLICY, ("IAM-TENANCY",), _TENANT_ALL,
+        (
+            Check("other_tenant_cannot_read", "Every attempt to list, read or copy the files is refused", _DENY),
+            Check("other_tenant_cannot_touch_uploads", "Every attempt on the unfinished upload is refused", _DENY),
+            Check("other_tenant_cannot_change", "Every attempt to write, tag or delete is refused", _DENY),
+            Check("other_tenant_changed_nothing", "Files, tags and the upload are as before"),
+            Check("same_requests_work_for_the_owner", "The same kinds of request work for the tenant who may send them"),
+            Check("other_tenant_can_use_its_own_bucket", "Tenant B's credential works in its own bucket, before and after"),
+        ),
+        tenant_steps.other_tenant, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS, users=("tenant-a", "tenant-b"),
+    ),
+    "IAM-TEN-004": Scenario(
+        "Names that could confuse the tenant boundary",
+        "Can a tenant get past its boundary with a clever name? Tenant A tries a bucket of a tenant called \"ab\", a file "
+        "in tenant B's bucket whose path contains the name of A's bucket, and paths with ../ in three spellings.",
+        "Capital letters, control characters and names on other levels of the network path are not covered. " + _ONE_POLICY,
+        ("IAM-TENANCY",), (*_BUCKET, "PutObject", "GetObject", "ListObjectsV2", *_CLEANUP),
+        (
+            Check("similar_tenant_name_is_refused", "The bucket of a tenant with a similar name is refused", _DENY),
+            Check("own_bucket_name_as_folder_is_refused", "A file below a folder named like the own bucket is refused", _DENY),
+            Check("path_tricks_reach_nothing", "Paths with ../ return nothing"),
+            Check("tenant_can_use_its_own_bucket", "The tenant's credential works in its own bucket"),
+        ),
+        tenant_steps.confusing_names, users=("tenant-a", "tenant-b"),
+    ),
+    "IAM-TEN-005": Scenario(
+        "Users with fewer rights",
+        "Do a read-only policy and an explicit Deny work? One user may only read tenant A's files and tries to change them. "
+        "Another may do everything that tenant A may, but a Deny forbids deleting, and it tries to delete.",
+        _ONE_POLICY, ("IAM-TENANCY",), _TENANT_ALL,
+        (
+            Check("reader_can_read", "The read-only user can read, list and see tags"),
+            Check("reader_cannot_change", "Every attempt of the read-only user to change something is refused", _DENY),
+            Check("explicit_deny_stops_deletes", "The Deny wins over the Allow: deletes are refused", _DENY),
+            Check("restricted_users_changed_nothing", "Files and tags are as before"),
+            Check("explicit_deny_leaves_other_rights", "The user with the Deny can still write, read and list"),
+            Check("same_requests_work_for_the_owner", "The same kinds of request work for the tenant who may send them"),
+        ),
+        tenant_steps.restricted_users, needs=CANCEL_ID, permissions=_TENANT_PERMISSIONS,
+        users=("tenant-a", "tenant-a-reader", "tenant-a-keeper"),
+    ),
+    "IAM-TEN-009": Scenario(
+        "Bucket settings and administration",
+        "Can a tenant change the settings of a bucket, or look at the cluster? Tenant A tries it on its own bucket and "
+        "tenant B on A's: read, set and remove the bucket policy and tags, create and delete buckets, and read the server "
+        "information. All must be refused. It also records whether tenant B is shown the name of A's bucket.",
+        "No tenant is allowed these requests, so there is no proof that the same request would work for someone else, except "
+        "for the framework's own user, who creates, tags and deletes the buckets. Other settings, such as versioning, "
+        "encryption, lifecycle and replication, and user administration are not covered. " + _ONE_POLICY,
+        ("IAM-TENANCY",),
+        (*_BUCKET, "GetBucketPolicy", "PutBucketPolicy", "DeleteBucketPolicy", "GetBucketTagging", "ListBuckets", "PutObject",
+         "GetObject", "ListObjectsV2", *_CLEANUP),
+        (
+            Check("tenant_cannot_change_its_bucket_settings", "Every attempt on the tenant's own bucket is refused", _DENY),
+            Check("other_tenant_cannot_reach_bucket_settings", "Every attempt on the other tenant's bucket is refused", _DENY),
+            Check("tenants_cannot_delete_a_bucket", "Deleting the bucket is refused to both", _DENY),
+            Check("bucket_settings_are_unchanged", "Tags and policy are as before"),
+            Check("both_tenants_can_use_their_own_bucket", "Both credentials work in their own bucket"),
+            Check("other_bucket_names_are_hidden", "The list of buckets does not show the other tenant's bucket"),
+        ),
+        tenant_steps.bucket_settings, users=("tenant-a", "tenant-b"),
     ),
 }

@@ -11,7 +11,7 @@ from aistor_validation import cli, compare
 from aistor_validation.engine import CATALOGUE_REVISION, RunEngine
 from aistor_validation.known_differences import KNOWN
 from aistor_validation.reporting import CHECKS
-from aistor_validation.scenarios import DATA_CHECKS, PROBE_ID, SCENARIOS
+from aistor_validation.scenarios import DATA_CHECKS, ISOLATION_CHECKS, PROBE_ID, SCENARIOS
 from tests import test_suite
 from tests.s3_stub import error, send
 from tests.schema_check import check_schema, errors
@@ -125,7 +125,7 @@ class VerdictTests(unittest.TestCase):
     def test_known_differences_are_explained_and_never_about_content(self):
         for (scenario, check), entry in KNOWN.items():
             self.assertIn(check, {c.name for c in SCENARIOS[scenario].checks})
-            self.assertNotIn(check, DATA_CHECKS)
+            self.assertNotIn(check, DATA_CHECKS | ISOLATION_CHECKS)
             self.assertTrue(entry.observed and entry.meaning and entry.seen_on and entry.accepted_on)
             self.assertTrue(entry.source.startswith("https://docs.min.io/"))
 
@@ -135,11 +135,20 @@ class VerdictTests(unittest.TestCase):
             self.check(summary(broken), after(broken), "DATA_FAILURE", "BLOCKED")
         self.check(summary(run(), release="new"), after(broken), "DATA_FAILURE", "BLOCKED")  # not even comparable
 
+    def test_broken_isolation_blocks_without_a_baseline(self):
+        for name in ISOLATION_CHECKS:
+            broken = run(outcome="FAIL", failed=(name,))
+            self.check(summary(broken), after(broken), "ISOLATION_FAILURE", "BLOCKED")
+        self.check(summary(run(), release="new"), after(broken), "ISOLATION_FAILURE", "BLOCKED")  # not even comparable
+        both = run(outcome="FAIL", failed=(name, "stored_object_is_found"))
+        self.check(summary(run()), after(both), "DATA_FAILURE", "BLOCKED")
+
     def test_every_check_of_content_is_a_data_check(self):
         self.assertLessEqual(DATA_CHECKS, set(CHECKS))
         self.assertEqual({name for name, check in CHECKS.items() if "SHA-256" in check.text} | {
             "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content",
-            "copy_with_new_metadata_keeps_content", "range_returns_no_wrong_bytes", "stored_object_is_found"}, DATA_CHECKS)
+            "copy_with_new_metadata_keeps_content", "range_returns_no_wrong_bytes", "stored_object_is_found",
+            "tenant_reads_back_its_own_content"}, DATA_CHECKS)
 
     def test_incomplete_runs_need_review(self):
         for old, new in ((summary(run(), complete=False), after(run())), (summary(run()), after(run(), complete=False))):

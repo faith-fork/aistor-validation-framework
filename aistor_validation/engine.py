@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-26.12"
+CATALOGUE_REVISION = "2026-12-27.1"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -91,6 +91,11 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _by(user: str | None) -> dict[str, str]:
+    """For the record of a request: who sent it, if not the runner's own user."""
+    return {"user": user} if user else {}
+
+
 class RunEngine:
     """Construction touches no files. All persisted state is read under the run lock."""
 
@@ -106,10 +111,12 @@ class RunEngine:
         scenario_id: str = SCENARIO_ID,
         real_cluster: str | None = None,
         probe_run: str | None = None,
+        tenants: dict[str, S3Adapter] | None = None,
     ):
         """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias.
 
         ``probe_run`` names an earlier probe run in the same output directory (ADR-0007).
+        ``tenants`` are connections as other users. They never clean up or look at ownership.
         """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
@@ -117,14 +124,16 @@ class RunEngine:
             raise ValueError("unknown target or scenario")
         if target != "FAKE_ADAPTER":
             limits = profile["environment"]["limits"]
-            if any(getattr(adapter, name) != limits[name] for name in ("request_timeout_seconds", "max_object_size_bytes")):
-                raise ValueError("the adapter must use the profile's limits")
-            if not set(adapter.secret_values()) <= set(known_secrets):
-                raise ValueError("the adapter's credentials must be registered for redaction")
+            for each in (adapter, *(tenants or {}).values()):
+                if any(getattr(each, name) != limits[name] for name in ("request_timeout_seconds", "max_object_size_bytes")):
+                    raise ValueError("the adapter must use the profile's limits")
+                if not set(each.secret_values()) <= set(known_secrets):
+                    raise ValueError("the adapter's credentials must be registered for redaction")
         self.run_id = uuid.uuid4().hex if run_id is None else validate_run_id(run_id, known_secrets)
         self.profile = profile
         self.profile_sha256 = profile_sha256
         self.adapter = adapter
+        self.tenants = tenants or {}
         self.known_secrets = known_secrets
         self.scenario_id = scenario_id
         self.scenario = SCENARIOS[scenario_id]
@@ -289,6 +298,15 @@ class RunEngine:
             return self._finish(
                 run_status="COMPLETED", observed_test_outcome="SKIPPED", reason="payload_exceeds_max_object_size"
             )
+        if self.scenario.users:
+            if not set(self.scenario.users) <= set(self.tenants):
+                return self._finish(run_status="COMPLETED", observed_test_outcome="SKIPPED", reason="tenant_users_not_in_profile")
+            try:
+                for user in self.scenario.users:
+                    self.tenants[user].check_tenant(user)
+            except AdapterError as exc:
+                wrong = exc.code == "CredentialNotLimited"
+                return self._finish(run_status="ABORTED", reason="tenant_credential_not_as_expected" if wrong else "target_check_failed")
         if self.cancel_requested:
             return self._finish(run_status="CANCELLED", observed_test_outcome="SKIPPED", reason="run_cancelled")
 
@@ -348,6 +366,8 @@ class RunEngine:
     def _execute_scenario(self) -> tuple[str, str]:
         try:
             self._record_policy("user", "test user", "ReadUserPolicy", lambda: self.adapter.read_own_policy())
+            for user in self.scenario.users:
+                self._record_policy("user", f"avf-{user}", "ReadUserPolicy", self.tenants[user].read_own_policy, user=user)
             self.scenario.steps(self)
         except AssertionMismatch as exc:
             # The first says "our ownership rule does not work here", not "the product is wrong".
@@ -401,13 +421,14 @@ class RunEngine:
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
         return resource_id
 
-    def _create_bucket(self, name: str) -> str:
+    def _create_bucket(self, name: str, user: str | None = None) -> str:
         """Create, then mark. AIStor ignored a tag sent with the create, so these are two requests.
 
         If the first is unanswered, or the run stops in between, the bucket stays unmarked. Cleanup
-        then lists it and leaves it for the operator.
+        then lists it and leaves it for the operator. ``user`` only makes the first request.
         """
-        resource_id = self._create("bucket", name, "CreateBucket", lambda: self.adapter.create_bucket(name))
+        creator = self.tenants[user] if user else self.adapter
+        resource_id = self._create("bucket", name, "CreateBucket", lambda: creator.create_bucket(name), **_by(user))
         marker = self.registry.marker
         self._call("PutBucketTagging", name, lambda: self.adapter.tag_bucket(name, marker), mutation=True)
         self._record_policy("bucket", name, "GetBucketPolicy", lambda: self.adapter.read_bucket_policy(name))
@@ -445,25 +466,25 @@ class RunEngine:
         self.registry.set_state(resource_id, state, unanswered_change_utc=None)
         return response
 
-    def _complete_upload(self, name: str, action: Callable[[], Any]) -> None:
+    def _complete_upload(self, name: str, action: Callable[[], Any], **fields: Any) -> None:
         """Turn an upload into an object. Only success ends the upload; after a refusal it must still be there."""
         upload_id = self._owned_in_state("upload", name, "CREATE_CONFIRMED")
         self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=utc_now())
         try:
-            self._create("object", name, "CompleteMultipartUpload", action)
+            self._create("object", name, "CompleteMultipartUpload", action, **fields)
         except AdapterError as exc:
             if exc.had_no_effect:
                 self.registry.set_state(upload_id, "CREATE_CONFIRMED", completion_unanswered_utc=None)
             raise
         self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=None)
 
-    def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any]) -> None:
+    def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any], **fields: Any) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
         if self.adapter.execution_target == "FAKE_ADAPTER":
             return
         entry = {"attached_to": kind, "name": name, "status": "NOT_READABLE", "detail": None, "document": None}
         try:
-            document = self._call(operation, name, read)
+            document = self._call(operation, name, read, **fields)
             document = sanitize(document, self.known_secrets)  # here, so that nothing odd can fail a later save
             entry.update(status="NONE" if document is None else "ATTACHED", document=document)
         except RunCancelled:
@@ -603,16 +624,18 @@ class RunEngine:
             self._note_seen(resource_id)
             raise
 
-    def _delete_objects(self, bucket: str, keys: list[str], missing: str) -> dict[str, Any]:
-        """Delete several objects of this run with one request, which also names one that never existed."""
+    def _delete_objects(self, bucket: str, keys: list[str], missing: str | None = None, user: str | None = None) -> dict[str, Any]:
+        """Delete several objects of this run with one request, which may also name one that never existed."""
         self._checkpoint()
-        if not missing.startswith(self.registry.prefix) or self._presence("object", f"{bucket}/{missing}") != "absent":
+        if missing is not None and (not missing.startswith(self.registry.prefix) or self._presence("object", f"{bucket}/{missing}") != "absent"):
             raise OwnershipViolation("the extra name must be this run's and must not exist")
         seen = [(f"{bucket}/{key}", self._inspect("object", f"{bucket}/{key}")) for key in keys]
         self._owned_in_state("bucket", bucket, "CREATE_CONFIRMED")
         ids = [self._intend_delete("object", name, observed) for name, observed in seen]
         try:
-            return self._call("DeleteObjects", bucket, lambda: self.adapter.delete_objects(bucket, [*keys, missing]), mutation=True)
+            sender = self.tenants[user] if user else self.adapter
+            names = keys if missing is None else [*keys, missing]
+            return self._call("DeleteObjects", bucket, lambda: sender.delete_objects(bucket, names), mutation=True, **_by(user))
         except BucketVersioned:
             for resource_id in ids:
                 self._note_seen(resource_id)
@@ -780,7 +803,8 @@ class RunEngine:
             fields["simulated_request_id"] = uuid.uuid4().hex
         if mutation:  # leaves a trace even if the process dies during the request
             self._evidence(operation, resource, "STARTED", **fields)
-        self.adapter.last_answer = {}  # the S3 adapter fills in request ID and HTTP status
+        sender = self.tenants[fields["user"]] if "user" in fields else self.adapter
+        sender.last_answer = {}  # the S3 adapter fills in request ID and HTTP status
         started = time.perf_counter_ns()
 
         def elapsed() -> float:
@@ -790,9 +814,9 @@ class RunEngine:
             response = action()
         except Exception as exc:
             code = str(getattr(exc, "code", type(exc).__name__))
-            self._evidence(operation, resource, "ERROR", elapsed_ms=elapsed(), error_code=code, **self.adapter.last_answer, **fields)
+            self._evidence(operation, resource, "ERROR", elapsed_ms=elapsed(), error_code=code, **sender.last_answer, **fields)
             raise
-        self._evidence(operation, resource, "SUCCESS", elapsed_ms=elapsed(), **self.adapter.last_answer, **fields)
+        self._evidence(operation, resource, "SUCCESS", elapsed_ms=elapsed(), **sender.last_answer, **fields)
         return response
 
     def _finish(self, **changes: Any) -> dict[str, Any]:

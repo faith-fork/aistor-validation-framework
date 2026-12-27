@@ -1,5 +1,6 @@
 """Small S3 stand-in on 127.0.0.1, with http or https. It imitates only what the tests need and proves nothing about AIStor."""
 
+import fnmatch
 import hmac
 import json
 import re
@@ -11,6 +12,7 @@ from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import md5, sha256
 from html import escape
+from posixpath import normpath
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 
@@ -26,6 +28,9 @@ class Stub:
         self.tags = {}
         self.checksums = {}
         self.secret_key = "synthetic-secret-value"  # of the tests' credential
+        self.users = {}  # access key: (secret, policy document). Anyone else is the runner, who may do everything
+        self.holes = set()  # (access key, operation) that is let through although the policy forbids it
+        self.resolves_paths = False  # whether "../" in a path leads elsewhere, as in a faulty server
         self.uploads = {}  # ID: bucket, key, metadata and parts
         self.uploads_block_delete = False  # whether a bucket with an unfinished upload can be deleted
         self.smallest_part = 5 * 1024 * 1024
@@ -75,7 +80,8 @@ class Stub:
 
     def handle(self, handler):
         url = urlsplit(handler.path)
-        bucket, _, key = unquote(url.path).lstrip("/").partition("/")
+        path = unquote(url.path)
+        bucket, _, key = path.lstrip("/").partition("/")
         query = handler.query = dict(parse_qsl(url.query, keep_blank_values=True))
         body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
         kind = "Object" if key else "Bucket"
@@ -86,6 +92,10 @@ class Stub:
             operation = "ServerInfo"
         elif operation == "HeadBucket" and not bucket.startswith("avf-"):
             operation = "ScopeCheck"
+        elif not bucket and handler.command == "GET" and url.path == "/":
+            operation = "ListBuckets"
+        elif operation in ("PutBucketPolicy", "CreateBucket", "DeleteBucket") and "policy" in query:
+            operation = "DeleteBucketPolicy" if handler.command == "DELETE" else "PutBucketPolicy"
         elif url.path == "/minio/admin/v4/accountinfo":
             operation = "AccountInfo"
         elif "delete" in query:
@@ -110,7 +120,56 @@ class Stub:
             return send(handler, status, error(code), headers)
         if operation.startswith("Presigned") and not self.link_is_valid(handler):
             return send(handler, 403, error("AccessDenied"))
+        user = self.user_of(handler, query)
+        if user and operation != "AccountInfo" and (user, operation) not in self.holes and not all(
+            self.allowed(user, action, resource) for action, resource in self.needed(handler, operation, bucket, key)
+        ):
+            return send(handler, 403, error("AccessDenied"))
+        if self.resolves_paths and ".." in path:  # only after the policy was checked
+            bucket, _, key = normpath(unquote(path)).lstrip("/").partition("/")
         getattr(self, operation.removeprefix("Presigned"))(handler, bucket, key, body)
+
+    def user_of(self, handler, query):
+        signed = re.search(r"Credential=([^/]+)/", handler.headers.get("Authorization", ""))
+        name = signed[1] if signed else query.get("X-Amz-Credential", "").partition("/")[0]
+        return name if name in self.users else None
+
+    def allowed(self, user, action, resource):
+        effects = {
+            s["Effect"] for s in self.users[user][1]["Statement"] if action in s["Action"]
+            and any(fnmatch.fnmatchcase(f"arn:aws:s3:::{resource}", pattern) for pattern in s.get("Resource", ["*"]))
+        }
+        return effects == {"Allow"}
+
+    def needed(self, handler, operation, bucket, key):
+        """The permissions of AWS for each request; DeleteObjects decides for each file instead."""
+        name, operation = f"{bucket}/{key}", operation.removeprefix("Presigned")
+        actions = {
+            "HeadObject": "GetObject", "CreateMultipartUpload": "PutObject", "UploadPart": "PutObject",
+            "CompleteMultipartUpload": "PutObject", "CopyObject": "PutObject", "UploadPartCopy": "PutObject",
+            "ListParts": "ListMultipartUploadParts", "ListObjectsV2": "ListBucket", "HeadBucket": "ListBucket",
+            "ListMultipartUploads": "ListBucketMultipartUploads", "ListBuckets": "ListAllMyBuckets",
+        }
+        if operation == "DeleteObjects":
+            return []
+        if operation == "ServerInfo":
+            return [("admin:ServerInfo", "")]
+        found = [(f"s3:{actions.get(operation, operation)}", name if key else bucket)]
+        if operation in ("CopyObject", "UploadPartCopy"):
+            found.append(("s3:GetObject", unquote(handler.headers["x-amz-copy-source"]).lstrip("/")))
+        return found
+
+    def ListBuckets(self, handler, bucket, key, body):
+        names = "".join(f"<Bucket><Name>{name}</Name></Bucket>" for name in [*self.buckets, "someone-elses-bucket"])
+        send(handler, 200, f"<R><Buckets>{names}</Buckets></R>".encode())
+
+    def PutBucketPolicy(self, handler, bucket, key, body):
+        self.bucket_policy = json.loads(body)
+        send(handler, 204)
+
+    def DeleteBucketPolicy(self, handler, bucket, key, body):
+        self.bucket_policy = None
+        send(handler, 204)
 
     def link_is_valid(self, handler):
         """Signature version 4 in the query, computed here again from what was received."""
@@ -124,7 +183,8 @@ class Stub:
         request = "\n".join((handler.command, path, signed, headers, ";".join(names), "UNSIGNED-PAYLOAD"))
         moment, scope = given["X-Amz-Date"], given["X-Amz-Credential"].split("/", 1)[1]
         text = "\n".join(("AWS4-HMAC-SHA256", moment, scope, sha256(request.encode()).hexdigest()))
-        key = b"AWS4" + self.secret_key.encode()
+        user = self.user_of(handler, given)
+        key = b"AWS4" + (self.users[user][0] if user else self.secret_key).encode()
         for part in (*scope.split("/"), text):
             key = hmac.digest(key, part.encode(), "sha256")
         start = datetime.strptime(moment, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
@@ -134,9 +194,14 @@ class Stub:
     def DeleteObjects(self, handler, bucket, key, body):
         text = re.sub(r'\sxmlns="[^"]+"', "", body.decode())
         names = [entry.findtext("Key") for entry in ElementTree.fromstring(text).iter("Object")]
+        user, xml = self.user_of(handler, handler.query), ""
         for name in names:
+            if user and (user, "DeleteObjects") not in self.holes and not self.allowed(user, "s3:DeleteObject", f"{bucket}/{name}"):
+                xml += f"<Error><Key>{escape(name)}</Key><Code>AccessDenied</Code></Error>"
+                continue
             self.objects.pop((bucket, name), None)
-        send(handler, 200, f"<R>{''.join(f'<Deleted><Key>{escape(name)}</Key></Deleted>' for name in names)}</R>".encode())
+            xml += f"<Deleted><Key>{escape(name)}</Key></Deleted>"
+        send(handler, 200, f"<R>{xml}</R>".encode())
 
     def UploadPartCopy(self, handler, bucket, key, body):
         source = unquote(handler.headers["x-amz-copy-source"]).lstrip("/").partition("/")[::2]
@@ -150,7 +215,8 @@ class Stub:
         send(handler, 200, json.dumps(info).encode(), self.info_headers)
 
     def AccountInfo(self, handler, bucket, key, body):
-        info = {"AccountName": "avf-runner", "Policy": self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
+        user = self.user_of(handler, {})
+        info = {"AccountName": user or "avf-runner", "Policy": self.users[user][1] if user else self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
         send(handler, 200, json.dumps(info).encode())
 
     def GetBucketPolicy(self, handler, bucket, key, body):

@@ -35,6 +35,9 @@ _HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
 COMMANDS = {
     "CreateBucket": ("aws s3api create-bucket --bucket {bucket}",),
     "PutBucketTagging": ("aws s3api put-bucket-tagging --bucket {bucket} --tagging 'TagSet=[{{Key=avf-ownership-marker,Value=MARKER}}]'",),
+    "ListBuckets": ("aws s3api list-buckets",),
+    "PutBucketPolicy": ("aws s3api put-bucket-policy --bucket {bucket} --policy file://POLICY.json",),
+    "DeleteBucketPolicy": ("aws s3api delete-bucket-policy --bucket {bucket}",),
     "InspectBucket": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}"),
     "DeleteBucket": ("aws s3api delete-bucket --bucket {bucket}",),
     "PutObject": ("aws s3api put-object --bucket {bucket} --key {key} --body FILE --metadata test-run-id=RUN,avf-ownership-marker=MARKER",),
@@ -251,7 +254,7 @@ def _steps(evidence: list[dict[str, Any]]) -> str:
     def row(kind: str, record: dict[str, Any], what: str, answer: str) -> None:
         nonlocal number
         number += 1
-        cells = [str(number), str(record.get("timestamp_utc", ""))[11:23], what, record.get("resource_reference", ""), answer,
+        cells = [str(number), str(record.get("timestamp_utc", ""))[11:23], record.get("user", ""), what, record.get("resource_reference", ""), answer,
                  record.get("elapsed_ms", ""), record.get("request_id", "")]
         body = "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells)
         command = _command(record)
@@ -283,7 +286,7 @@ def _steps(evidence: list[dict[str, Any]]) -> str:
     if waiting:
         row("bad", waiting, waiting.get("operation"), "no result recorded")
     head = "".join(
-        f"<th>{h}</th>" for h in ("#", "Time (UTC)", "Request or check", "Bucket / object", "Answer", "ms", "Request ID",
+        f"<th>{h}</th>" for h in ("#", "Time (UTC)", "Sent as", "Request or check", "Bucket / object", "Answer", "ms", "Request ID",
                                   "Same request with the AWS CLI")
     )
     return f"<table><tr>{head}</tr>{''.join(rows)}</table>"
@@ -294,7 +297,7 @@ def _policies(policies: list[dict[str, Any]] | None) -> str:
         return "<p>This run did not read which policies were attached to the bucket or to the test user.</p>"
     parts = ["<p>No test attaches or changes a policy yet. This is what the cluster reported during the run. Values that look like secrets are replaced with [REDACTED].</p>"]
     for policy in policies:
-        whose = "Test user" if policy["attached_to"] == "user" else f"Bucket {policy['name']}"
+        whose = (f"User {policy['name']}" if policy["name"] != "test user" else "Test user") if policy["attached_to"] == "user" else f"Bucket {policy['name']}"
         text = {
             "ATTACHED": "policy in force" if policy["attached_to"] == "user" else "a policy is attached",
             "NONE": "no policy is attached",
@@ -353,7 +356,8 @@ def render_html(report: dict[str, Any]) -> str:
     parts.append(
         "<p>The framework sends these requests with boto3, not with the AWS CLI. The commands show the same operation "
         "and need your own <code>--endpoint-url</code> and credential. An error can be the expected answer: the "
-        "checks decide. Options of a request, such as a byte range, are not shown yet. The run's check of the cluster's identity is not listed.</p>"
+        "checks decide. Options of a request, such as a byte range, are not shown yet. The run's check of the cluster's identity is not listed. "
+        "\"Sent as\" is empty for the framework's own user.</p>"
     )
     parts.append(_steps(report.get("evidence", [])))
     parts.append("<h2>Access and policies</h2>")

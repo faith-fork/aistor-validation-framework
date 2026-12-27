@@ -1137,6 +1137,10 @@
         },
         "assertion": {
           "$ref": "#/$defs/assertion"
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

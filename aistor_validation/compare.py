@@ -20,7 +20,7 @@ from .evidence import sanitize
 from .known_differences import fails_only_as_known, note
 from .package import MANIFEST, PackageError, is_sha256, verify_package
 from .reporting import PARITY, STYLE, check_text, outcome_html
-from .scenarios import DATA_CHECKS, LOST
+from .scenarios import DATA_CHECKS, ISOLATION_CHECKS, LOST
 from .suite import SUMMARY_VERSION, add_facts, common_facts, completeness, now, run_entry
 
 
@@ -31,6 +31,7 @@ CONTEXT = ("execution_target", "framework_version", "catalogue_revision", "envir
 # What happened to one test, worst first: its meaning, and whether it blocks or needs review.
 CHANGES = {
     "DATA_FAILURE": ("stored data came back wrong or not at all", "BLOCKED"),
+    "ISOLATION_FAILURE": ("a tenant could do something that must be refused", "BLOCKED"),
     "REGRESSION": ("passed before, or one of its checks did, and fails now", "BLOCKED"),
     "NO_LONGER_VERIFIED": ("passed before, no clear result now", "REVIEW"),
     "STILL_NOT_PASSING": ("did not pass before or now", "REVIEW"),
@@ -117,7 +118,7 @@ def compare(before: dict[str, Any], after: dict[str, Any], at_utc: str) -> dict[
     effects = {CHANGES[test["change"]][1] for test in tests}
     if not (before["complete"] and after["complete"]):
         effects.add("REVIEW")
-    if any(test["change"] == "DATA_FAILURE" for test in tests):
+    if any(test["change"] in ("DATA_FAILURE", "ISOLATION_FAILURE") for test in tests):
         verdict = "BLOCKED"  # needs no baseline
     elif problems:
         verdict = "NOT_COMPARABLE"
@@ -136,6 +137,8 @@ def _test(name: str, old: dict[str, Any] | None, new: dict[str, Any] | None, lef
     passed_before = old is not None and old["observed_test_outcome"] == "PASS"
     if new and any(check["name"] in DATA_CHECKS for check in new["failed_checks"]):
         change = "DATA_FAILURE"
+    elif new and any(check["name"] in ISOLATION_CHECKS for check in new["failed_checks"]):
+        change = "ISOLATION_FAILURE"
     elif new and new["observed_test_outcome"] == "PASS":
         change = "NOT_CLEAN" if not new["clean_pass"] else "UNCHANGED" if passed_before else "NEWLY_PASSING"
     elif passed_before:

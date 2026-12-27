@@ -59,7 +59,7 @@ BUSY_CODES = {
     "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
 }
 BUSY_STATUSES = {408, 429, 502, 503, 504}
-SUCCESS_STATUS = {"abort_multipart_upload": {204}, "delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
+SUCCESS_STATUS = {"abort_multipart_upload": {204}, "delete_bucket_policy": {200, 204}, "put_bucket_policy": {200, 204}, "delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
 # Documented refusals that S3 may send inside a 200 answer to a completion.
 REFUSED_COMPLETIONS = {"EntityTooSmall", "InvalidPart", "InvalidPartOrder", "NoSuchUpload"}
 ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9]{2,63}")
@@ -214,6 +214,35 @@ class S3Adapter:
             self.server_count = len(servers)
         self.cluster_identity = identity
 
+    def check_tenant(self, user: str) -> None:
+        """Read-only: this credential works, belongs to that tenant, and sees nothing outside the framework's names.
+
+        Whether it reaches another tenant is what the tests find out, so it is not decided here.
+        """
+        def look(bucket: str) -> str:
+            try:
+                self._send("head_bucket", Bucket=f"{bucket}-{uuid.uuid4().hex}")
+            except PermissionDenied:
+                return "refused"
+            except ResourceNotFound:
+                pass
+            return "visible"
+
+        tenant = "-".join(user.split("-")[:2])
+        if look(f"avf-{tenant}") != "visible" or look("scope-check") != "refused":
+            raise CredentialNotLimited("the credential is not the expected one for this tenant")
+
+    def read_server_info(self) -> None:
+        """Whether this credential may read it. The content is dropped."""
+        self._admin_read(SERVER_INFO_PATH)
+
+    def list_buckets(self) -> list[str]:
+        """Every name this credential is shown. They may belong to others, so keep them out of the evidence."""
+        try:
+            return [bucket["Name"] for bucket in self._send("list_buckets").get("Buckets", [])]
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the list of buckets could not be understood") from None
+
     def _admin_read(self, path: str) -> tuple[Any, dict[str, Any]]:
         """A read-only admin request, sent like the S3 ones: once, with no redirect or proxy."""
         self.last_answer = {}
@@ -241,12 +270,25 @@ class S3Adapter:
         _owned(name)
         self._send("create_bucket", Bucket=name)
 
-    def tag_bucket(self, name: str, ownership_marker: str) -> None:
+    def tag_bucket(self, name: str, ownership_marker: str, **more: str) -> None:
         """Replaces all tags, so call it only on a bucket this run has just created."""
         _owned(name)
-        self._send(
-            "put_bucket_tagging", Bucket=name, Tagging={"TagSet": [{"Key": MARKER_TAG, "Value": ownership_marker}]}
-        )
+        tags = {MARKER_TAG: ownership_marker, **more}
+        self._send("put_bucket_tagging", Bucket=name, Tagging={"TagSet": [{"Key": k, "Value": v} for k, v in tags.items()]})
+
+    def bucket_tags(self, name: str) -> dict[str, str]:
+        try:
+            return {tag["Key"]: tag["Value"] for tag in self._send("get_bucket_tagging", Bucket=name)["TagSet"]}
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the tags could not be understood") from None
+
+    def put_bucket_policy(self, name: str, document: dict[str, Any]) -> None:
+        _owned(name)
+        self._send("put_bucket_policy", Bucket=name, Policy=json.dumps(document))
+
+    def delete_bucket_policy(self, name: str) -> None:
+        _owned(name)
+        self._send("delete_bucket_policy", Bucket=name)
 
     def put_object(self, bucket: str, key: str, body: bytes, metadata: dict[str, str], **conditions: str) -> None:
         """``conditions``: IfMatch, IfNoneMatch, ChecksumSHA256 or ContentMD5, named as in boto3."""
@@ -304,12 +346,15 @@ class S3Adapter:
             "content_range": answer.get("ContentRange"),
         }
 
-    def copy_object(self, bucket: str, source: str, key: str, metadata: dict[str, str] | None) -> None:
-        """Within one bucket. With ``metadata`` the copy gets that instead of the source's."""
-        _owned(bucket, source)
+    def copy_object(
+        self, bucket: str, source: str, key: str, metadata: dict[str, str] | None, source_bucket: str | None = None
+    ) -> None:
+        """Within one bucket, unless ``source_bucket`` names another. With ``metadata`` the copy gets that instead of the source's."""
+        _owned(source_bucket or bucket, source)
         _owned(bucket, key)
         options = {} if metadata is None else {"MetadataDirective": "REPLACE", "Metadata": metadata}
-        answer = self._send("copy_object", Bucket=bucket, Key=key, CopySource={"Bucket": bucket, "Key": source}, **options)
+        answer = self._send(
+            "copy_object", Bucket=bucket, Key=key, CopySource={"Bucket": source_bucket or bucket, "Key": source}, **options)
         if not answer.get("CopyObjectResult", {}).get("ETag"):
             raise UnexpectedAnswer("the copy was not confirmed with an ETag")
         _refuse_versions(answer)
@@ -389,13 +434,16 @@ class S3Adapter:
             raise UnexpectedAnswer("the completion was not confirmed with an ETag")
         _refuse_versions(answer)
 
-    def copy_part(self, bucket: str, source: str, key: str, upload_id: str, number: int, first: int, last: int) -> dict[str, Any]:
-        """Like upload_part, with bytes ``first`` to ``last`` of an object that is already in the bucket."""
-        _owned(bucket, source)
+    def copy_part(
+        self, bucket: str, source: str, key: str, upload_id: str, number: int, first: int, last: int,
+        source_bucket: str | None = None,
+    ) -> dict[str, Any]:
+        """Like upload_part, with bytes ``first`` to ``last`` of an object that is already in the cluster."""
+        _owned(source_bucket or bucket, source)
         _owned(bucket, key)
         answer = self._send(
             "upload_part_copy", Bucket=bucket, Key=key, UploadId=upload_id, PartNumber=number,
-            CopySource={"Bucket": bucket, "Key": source}, CopySourceRange=f"bytes={first}-{last}",
+            CopySource={"Bucket": source_bucket or bucket, "Key": source}, CopySourceRange=f"bytes={first}-{last}",
         )
         etag = answer.get("CopyPartResult", {}).get("ETag")
         if not etag:

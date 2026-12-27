@@ -262,6 +262,7 @@
           "change": {
             "enum": [
               "DATA_FAILURE",
+              "ISOLATION_FAILURE",
               "REGRESSION",
               "NO_LONGER_VERIFIED",
               "STILL_NOT_PASSING",
