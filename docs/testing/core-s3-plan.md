@@ -20,7 +20,7 @@ All 26 tests, now with the three versioning tests `S3-VSN-001` to `S3-VSN-003`, 
 
 The versioning tests cover one small file and at most three versions, once. They leave out paused versioning, versions of tags, copies, uploads in parts and long lists.
 
-This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+This run can be the "before" side of a release comparison until 3 January 2027, if the run after the upgrade uses the same profile and the same framework code. The code has changed since, so check out `ee8305a` for that run, or make a new "before" run first.
 
 | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
 |---|---|---|---|---|

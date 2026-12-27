@@ -9,6 +9,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `cli.py` | Commands, exit codes, safe error output |
 | `config.py` | Profile validation and attestation digest |
 | `engine.py` | Run lifecycle, cleanup, recovery, gate for real clusters |
+| `replication.py` | Steps of the replication tests, and cleanup of files on two clusters |
 | `compare.py` | `compare`: two summaries, before and after an upgrade |
 | `suite.py` | `run-all`: every allowed test in a row, and the summary page |
 | `scenarios.py` | Each test: what it is about, its checks and steps |
@@ -80,6 +81,7 @@ When you change a report field, update the schema in `schemas/`; `tests/test_sch
 - **Existence checks.** The S3 adapter tells "not found" from "access denied" against the stand-in. AIStor's own answers are unconfirmed, including whether it always sends a request ID.
 - **Versioned buckets.** Scenarios that store objects stop with `bucket_is_versioned` when an answer carries a version ID or delete marker, and leave the object for an administrator. Only tests written for versions use such buckets, with the resource type `versions` and `_Versions` in `scenarios.py`; see [recovery](../design/execution-and-dependencies.md). `put_object` and the other normal methods still refuse them. A list of more than 1,000 versions is refused as incomplete, so keep the number small.
 - **Timeouts.** The fake only simulates them. In the S3 adapter the limit applies to connecting, to each silent gap and to a downloaded body, but a server that sends headers, or an error or XML body, very slowly can exceed it. The size of an error or XML body is not limited either.
+- **Two clusters.** Only a profile with `replication` has a second adapter. Everything inside `with run.on_peer():` goes to that cluster and is recorded as its own. A lambda must run inside the block, not only be written there.
 - **Unfinished uploads are found by listing.** Cleanup trusts one complete listing for the exact key. Whether all AIStor nodes agree at once is unconfirmed, and so is whether AIStor deletes a bucket that still has unfinished uploads; the framework does not rely on either answer to the second.
 - **The settle period is an assumption.** Five minutes is not based on AIStor evidence. A create that takes effect later leaves an empty bucket recorded as `NOT_CREATED`.
 - **One scenario per run.** `run-all` starts one run per scenario and sums them up. The in-process fake supports only the first scenarios; the others need the S3 stand-in in `tests/`.

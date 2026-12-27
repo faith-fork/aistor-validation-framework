@@ -106,6 +106,7 @@ IAM setup uses the administrative adapter. All data-plane assertions use tenant-
 | REPL-BKT-006 | Replication interruption and recovery | Controlled network interruption only in approved environment; verify resumption | extended | critical |
 | REPL-BKT-007 | Object Lock replication | Retention/legal-hold replication with lock-enabled destination | full | critical |
 | REPL-BKT-008 | Replication configuration lifecycle | Get/Put/Delete replication; verify configuration and behavior | full | high |
+| REPL-BKT-009 | One-way rule copies nothing back | Destination PUT; verify it stays absent on the source | full | high |
 
 Replication tests must use dedicated buckets on both clusters, matching version prerequisites and documented compatibility. Active-active conflict tests require deterministic unique keys and must not assume last-writer-wins unless the applicable product behavior is documented. Network fault tests are extended-only and require explicit approval.
 
@@ -184,3 +185,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-27: These five [passed](tenant-isolation-plan.md#result) once on `cl1miniossl`.
 - 2026-12-27 (`2026-12-27.3`): Built `S3-VSN-001`, `S3-VSN-002` and `S3-VSN-003`, tested only against the local stand-in and not yet allowed on a real cluster. They do not cover paused versioning, versions of tags, copies, uploads in parts, or long lists.
 - 2026-12-27: After a review, `S3-VSN-001` reads all three versions, and `S3-VSN-002` and `S3-VSN-003` check the list, the metadata and the marker's ID before they delete. All three [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`.
+- 2026-12-27 (`2026-12-27.4`): Built `REPL-BKT-001`, `REPL-BKT-003` and the new `REPL-BKT-009`, tested only with two local stand-ins and refused on a real cluster ([what is missing](bucket-replication-plan.md#what-step-1-covers-so-far)).

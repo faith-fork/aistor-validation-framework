@@ -10,7 +10,7 @@ import os
 import re
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
@@ -22,16 +22,17 @@ from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersi
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
-from .registry import CLEANUP_ACTIONS, OwnershipViolation, ResourceRegistry, new_ownership_marker
+from .registry import CLEANUP_ACTIONS, OwnershipViolation, ResourceRegistry, new_ownership_marker, resource_prefix
 from .reporting import build_report, is_clean_pass, write_reports
 from .runner import REAL_TARGET, SIMULATED_TARGETS, RunnerRefused, cluster_locks, lock_directory, verify_runner
 from .scenarios import PROBE_ID, SCENARIO_ID, SCENARIOS
+from . import replication
 
 if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-27.3"
+CATALOGUE_REVISION = "2026-12-27.4"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -45,6 +46,7 @@ OUTCOME_BY_CATEGORY = {
     "connectivity": ("INCONCLUSIVE", "connectivity_failure"),
     "versioned": ("INCONCLUSIVE", "bucket_is_versioned"),
     "capacity": ("INCONCLUSIVE", "storage_full"),
+    "setup": ("INCONCLUSIVE", "replication_setup_not_as_approved"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
 STATE_VERSION = 1
@@ -68,6 +70,8 @@ def validate_run_id(run_id: str, known_secrets: tuple[str, ...] = ()) -> str:
         raise InvalidRunId("run ID must be 1-64 letters, digits, underscores or hyphens")
     if sanitize(run_id, known_secrets) != run_id:
         raise InvalidRunId("run ID looks like credential material")
+    if resource_prefix(run_id, "0" * 16).startswith("avf-repl-"):
+        raise InvalidRunId("a run ID must not start with repl, because its buckets would look like the fixed replication buckets")
     return run_id
 
 
@@ -112,11 +116,16 @@ class RunEngine:
         real_cluster: str | None = None,
         probe_run: str | None = None,
         tenants: dict[str, S3Adapter] | None = None,
+        peer: S3Adapter | None = None,
+        real_peer: str | None = None,
+        peer_probe_run: str | None = None,
     ):
         """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias.
 
         ``probe_run`` names an earlier probe run in the same output directory (ADR-0007).
         ``tenants`` are connections as other users. They never clean up or look at ownership.
+        ``peer`` is the profile's second cluster, for replication. ``real_peer`` and ``peer_probe_run`` are the same for it as
+        the two above. Such a run holds the locks of both clusters.
         """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
@@ -124,7 +133,7 @@ class RunEngine:
             raise ValueError("unknown target or scenario")
         if target != "FAKE_ADAPTER":
             limits = profile["environment"]["limits"]
-            for each in (adapter, *(tenants or {}).values()):
+            for each in (adapter, *([peer] if peer else ()), *(tenants or {}).values()):
                 if any(getattr(each, name) != limits[name] for name in ("request_timeout_seconds", "max_object_size_bytes")):
                     raise ValueError("the adapter must use the profile's limits")
                 if not set(each.secret_values()) <= set(known_secrets):
@@ -140,6 +149,14 @@ class RunEngine:
         self.real_cluster = real_cluster
         self.probe_run = None if probe_run is None else validate_run_id(probe_run, known_secrets)
         self.cluster = profile["environment"]["clusters"][0]
+        self.peer = peer
+        if (peer is not None) != ("replication" in profile["environment"]):
+            raise ValueError("a profile with replication needs both adapters, and no other profile may have two")
+        if peer is not None and peer.execution_target != target:
+            raise ValueError("both clusters must be real, or both simulated")
+        self.peer_cluster = profile["environment"]["clusters"][1] if peer else None
+        self.real_peer = real_peer
+        self.peer_probe_run = None if peer_probe_run is None else validate_run_id(peer_probe_run, known_secrets)
         self.limits = profile["environment"]["limits"]
         self.adapter.request_timeout_seconds = self.limits["request_timeout_seconds"]
         self.output_dir = Path(output_root) / self.run_id
@@ -166,6 +183,20 @@ class RunEngine:
         """Stop at the next safe boundary, then clean up. Safe to call from a signal handler."""
         self.cancel_requested = True
 
+    @contextmanager
+    def on_peer(self) -> Iterator[None]:
+        """Send everything inside to the second cluster, and record it as that cluster's."""
+        if self.peer is None:
+            raise ValueError("this run has only one cluster")
+        own = self.adapter, self.cluster
+        if own[0] is self.peer:
+            raise ValueError("already on the second cluster")
+        self.adapter, self.cluster = self.peer, self.peer_cluster
+        try:
+            yield
+        finally:
+            self.adapter, self.cluster = own
+
     def _checkpoint(self) -> None:
         if self._scenario_running and self.cancel_requested:
             raise RunCancelled
@@ -173,13 +204,15 @@ class RunEngine:
     def _require_real_target_gate(self) -> None:
         """A real cluster needs an attested profile and the operator naming it for this command."""
         if self.adapter.execution_target != REAL_TARGET:
-            if self.real_cluster is not None:
+            if self.real_cluster is not None or self.real_peer is not None:
                 raise RunConflict("this profile does not describe a real cluster")
             return
         if self.profile["environment"].get("environment_disposition") != "DISPOSABLE":
             raise RunConflict("a real cluster needs a DISPOSABLE profile with its attestation")
         if self.real_cluster != self.cluster["alias"]:
             raise RunConflict("name the real cluster with --real-cluster and the profile's alias for it")
+        if self.real_peer != (self.peer_cluster["alias"] if self.peer else None):
+            raise RunConflict("name the second real cluster with --real-peer and the profile's alias for it, only if there is one")
 
     def check_target(self) -> dict[str, Any]:
         """Read-only: ask the target who it is. Writes nothing, here or there."""
@@ -187,10 +220,19 @@ class RunEngine:
         try:
             verify_runner(self.profile, self.adapter.execution_target)
             self.adapter.check_target()
+            if self.peer:
+                self.peer.check_target()
         except RunnerRefused as exc:
             raise RunConflict(str(exc)) from exc
         except AdapterError as exc:
             raise RunConflict(f"the target could not be confirmed: {exc.code}") from exc
+        facts = self._target_facts()
+        if self.peer:
+            with self.on_peer():
+                facts["peer"] = self._target_facts()
+        return facts
+
+    def _target_facts(self) -> dict[str, Any]:
         return {
             "identity_matches": self.adapter.cluster_identity == self.cluster["expected_identity"],
             "observed_cluster_identity": self.adapter.cluster_identity,
@@ -205,7 +247,8 @@ class RunEngine:
         self._require_real_target_gate()
         try:
             verify_runner(self.profile, target)
-            with cluster_locks([self.cluster["expected_identity"]], lock_directory(target, self.output_dir.parent)):
+            identities = [cluster["expected_identity"] for cluster in (self.cluster, self.peer_cluster) if cluster]
+            with cluster_locks(identities, lock_directory(target, self.output_dir.parent)):
                 yield
         except RunnerRefused as exc:
             raise RunConflict(str(exc)) from exc
@@ -215,6 +258,13 @@ class RunEngine:
             raise RunConflict("this scenario may not run against a real cluster yet")
         if self.adapter.execution_target == "FAKE_ADAPTER" and not self.scenario.in_fake:
             raise RunConflict("the simulated cluster does not support this scenario")
+        if self.scenario.two_clusters:
+            if self.peer is None:
+                raise RunConflict("this scenario needs a profile with two clusters and a replication entry")
+            if self.adapter.execution_target == REAL_TARGET:  # whatever on_real_cluster says
+                raise RunConflict("this scenario is high-risk, and the confirmation it needs is not built yet")
+        if self.peer and self._needs_probe() and self.peer_probe_run is None:
+            raise RunConflict(f"name a passing {PROBE_ID} run on the second cluster with --peer-probe-run first")
         if self._needs_probe() and self.probe_run is None:
             raise RunConflict(f"name a passing {PROBE_ID} run with --probe-run first")
         with self._exclusive_cluster(), self._exclusive_run_lock(create=True):
@@ -266,6 +316,8 @@ class RunEngine:
         try:
             self.adapter.check_target()
             missing = self.adapter.missing_permissions()
+            if self.peer:
+                self.peer.check_target()
         except AdapterError as exc:
             broad = exc.code == "CredentialNotLimited"
             return self._finish(run_status="ABORTED", reason="credential_not_limited" if broad else "target_check_failed")
@@ -281,8 +333,24 @@ class RunEngine:
         )
         if not identity_matches:
             return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
+        if self.peer:
+            with self.on_peer():
+                self.state["peer"] = {"alias": self.cluster["alias"], "expected_identity": self.cluster["expected_identity"],
+                                      **self._target_facts()}
+            if not self.state["peer"]["identity_matches"]:
+                return self._finish(run_status="ABORTED", reason="cluster_identity_mismatch")
+            if self.scenario.two_clusters and (
+                self.peer.aistor_version != self.adapter.aistor_version or self.adapter.aistor_version in (None, "MIXED")
+            ):  # AIStor supports replication only between equal releases
+                return self._finish(run_status="ABORTED", reason="clusters_run_different_releases")
+            if self._needs_probe():
+                with self.on_peer():
+                    digest = self._passing_probe_digest(self.peer_probe_run)
+                if digest is None:
+                    return self._finish(run_status="ABORTED", reason="ownership_probe_not_passed_here")
+                self.state["peer_ownership_probe"] = {"run_id": self.peer_probe_run, "manifest_sha256": digest}
         if self._needs_probe():
-            digest = self._passing_probe_digest()
+            digest = self._passing_probe_digest(self.probe_run)
             if digest is None:
                 return self._finish(run_status="ABORTED", reason="ownership_probe_not_passed_here")
             self.state["ownership_probe"] = {"run_id": self.probe_run, "manifest_sha256": digest}
@@ -334,12 +402,12 @@ class RunEngine:
     def _needs_probe(self) -> bool:
         return self.adapter.execution_target == REAL_TARGET and self.scenario_id != PROBE_ID
 
-    def _passing_probe_digest(self) -> str | None:
+    def _passing_probe_digest(self, probe_run: str | None) -> str | None:
         """The named run's manifest digest, if it proved bucket ownership on this very cluster and release.
 
         Any doubt is a no. This detects mistakes and damage, not forgery by someone who can write here.
         """
-        directory = self.output_dir.parent / str(self.probe_run)
+        directory = self.output_dir.parent / str(probe_run)
         try:
             # Not the run's own lock helper: this must neither create a file there nor wait.
             descriptor = os.open(directory / LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -351,7 +419,7 @@ class RunEngine:
             run, scenario, cluster = report["run"], report["scenarios"][0], report["clusters"][0]
             passed = (
                 is_clean_pass({**run, **scenario})
-                and run["run_id"] == self.probe_run
+                and run["run_id"] == probe_run
                 and scenario["scenario_id"] == PROBE_ID
                 and [a["name"] for a in scenario["assertions"]] == [check.name for check in SCENARIOS[PROBE_ID].checks]
                 and run["execution_target"] == REAL_TARGET
@@ -366,6 +434,9 @@ class RunEngine:
     def _execute_scenario(self) -> tuple[str, str]:
         try:
             self._record_policy("user", "test user", "ReadUserPolicy", lambda: self.adapter.read_own_policy())
+            if self.peer:
+                with self.on_peer():
+                    self._record_policy("user", f"avf-runner on {self.cluster['alias']}", "ReadUserPolicy", self.adapter.read_own_policy)
             for user in self.scenario.users:
                 self._record_policy("user", f"avf-{user}", "ReadUserPolicy", self.tenants[user].read_own_policy, user=user)
             self.scenario.steps(self)
@@ -420,6 +491,26 @@ class RunEngine:
             raise
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
         return resource_id
+
+    def _expect_copy(self, name: str, *, on_peer: bool) -> None:
+        """Before a write that the clusters will copy: the copy is this run's too, whether or not it ever shows up."""
+        with self.on_peer() if on_peer else nullcontext():
+            self._checkpoint()
+            record = self.registry.register_intent(
+                cluster_alias=self.cluster["alias"],
+                cluster_identity=self.adapter.cluster_identity,
+                scenario_id=self.scenario_id,
+                resource_type="replicated",
+                name=name,
+                created_at_utc=utc_now(),
+            )
+            self._mark_unknown(record["resource_id"])
+
+    def _ours(self, resource_type: str, observed: dict[str, Any]) -> bool:
+        """A delete marker cannot carry our marker. In a fixed bucket, a name that the registry accepted then decides."""
+        if resource_type == "replicated" and observed["only_markers"]:
+            return True
+        return observed["ownership_marker"] == self.registry.marker
 
     def _create_bucket(self, name: str, user: str | None = None) -> str:
         """Create, then mark. AIStor ignored a tag sent with the create, so these are two requests.
@@ -489,17 +580,17 @@ class RunEngine:
                 self.registry.set_state(resource_id, "CREATE_CONFIRMED", versioning_requested_utc=None)
             raise
 
-    def _delete_version(self, name: str, version: str | None = None) -> Any:
+    def _delete_version(self, name: str, version: str | None = None, *, resource_type: str = "versions") -> Any:
         """Permanently delete one version, or without an ID only hide the file. The last version is left to the cleanup."""
-        observed = self._inspect("versions", name)
-        if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
+        observed = self._inspect(resource_type, name)
+        if not observed["exists"] or not self._ours(resource_type, observed):
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
         bucket, _, key = name.partition("/")
         if version is None:
-            return self._change("versions", name, "DeleteObject", lambda: self.adapter.hide_object(bucket, key))
+            return self._change(resource_type, name, "DeleteObject", lambda: self.adapter.hide_object(bucket, key))
         if version not in observed["versions"] or len(observed["versions"]) < 2:
             raise OwnershipViolation("only one of several listed versions may be deleted")
-        return self._change("versions", name, "DeleteObjectVersion", lambda: self.adapter.delete_versions(name, [version]))
+        return self._change(resource_type, name, "DeleteObjectVersion", lambda: self.adapter.delete_versions(name, [version]))
 
     def _record_policy(self, kind: str, name: str, operation: str, read: Callable[[], Any], **fields: Any) -> None:
         """For the report only: whatever happens here, it does not change the outcome."""
@@ -530,7 +621,15 @@ class RunEngine:
     def _cleanup(self, settle_seconds: float) -> tuple[str, list[str]]:
         """Clean every resource independently; one failure never hides the others."""
         errors: list[str] = []
-        for record in reversed(self.registry.ordered_records()):
+        records = list(reversed(self.registry.ordered_records()))
+        for name in dict.fromkeys(r["name"] for r in records if r["resource_type"] == "replicated"):
+            try:
+                replication.clean_up(self, name, settle_seconds)
+            except Exception as exc:
+                errors.append(str(getattr(exc, "code", type(exc).__name__)))
+        for record in records:
+            if record["resource_type"] == "replicated":
+                continue
             try:
                 self._cleanup_resource(record, settle_seconds)
             except Exception as exc:
@@ -681,7 +780,7 @@ class RunEngine:
             resource_type=resource_type,
             name=name,
         )
-        if not observed["exists"] or observed["ownership_marker"] != self.registry.marker:
+        if not observed["exists"] or not self._ours(resource_type, observed):
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
         self.registry.set_state(record["resource_id"], "DELETE_INTENT")
         return record["resource_id"]
@@ -709,9 +808,13 @@ class RunEngine:
                 return self.state["cleanup_outcome"], list(self.state["cleanup_errors"])
             try:
                 self.adapter.check_target()
+                if self.peer:
+                    self.peer.check_target()
             except AdapterError as exc:
                 raise RunConflict("the target could not be confirmed; nothing was changed") from exc
-            if self.adapter.cluster_identity != self.cluster["expected_identity"]:
+            if self.adapter.cluster_identity != self.cluster["expected_identity"] or (
+                self.peer and self.peer.cluster_identity != self.peer_cluster["expected_identity"]
+            ):
                 raise RunConflict("the target is a different cluster; nothing was changed")
             # Damaged evidence never blocks cleanup, but the run can no longer be a clean pass.
             scenario_started = self.state["scenario_started_at_utc"] is not None

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from . import tenant_steps
+from . import replication, tenant_steps
 from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
@@ -57,7 +57,8 @@ DATA_CHECKS = frozenset({
     "linked_file_is_intact", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
     "tenant_reads_back_its_own_content", "current_version_is_the_newest", "overwritten_content_is_kept", "hidden_versions_keep_their_content",
     "removing_the_marker_brings_the_file_back", "each_version_keeps_its_content", "permanent_delete_keeps_the_others",
-    "previous_version_becomes_current",
+    "previous_version_becomes_current", "completed_copies_are_there", "copies_have_the_same_content", "deletes_keep_the_other_copies",
+    "destination_keeps_its_own_file",
 })
 # A failure of one of these means that someone could do what their policy does not allow. It blocks a release on its own.
 ISOLATION_CHECKS = frozenset({
@@ -84,6 +85,7 @@ class Scenario:
     sources_read_on: str = SOURCES_READ_ON
     needs: str | None = None  # run-all skips this one if that one did not pass
     in_fake: bool = False
+    two_clusters: bool = False  # high-risk: it needs a profile with replication
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
 
     @property
@@ -877,6 +879,19 @@ _VERSION_LIMITS = (
     "deleting several files at once, long lists, Object Lock, lifecycle rules or replication. AWS advises to wait 15 minutes "
     "after versioning is first enabled; this test writes at once."
 )
+_REPLICATION, _REPLICATED = f"{_GUIDE}replication.html", f"{_GUIDE}replication-what-is-isnot-replicated.html"
+_COPY_STATUS = f"{_GUIDE}replication-status.html"
+_ARRIVED = Check("completed_copies_are_there", "Every copy that the first cluster calls complete is on the second one", _COPY_STATUS)
+_IN_TIME = Check("copies_arrive_in_time", "Every copy arrives within five minutes")
+_COPY_SETUP = ("GetBucketTagging", "GetBucketVersioning", "GetBucketReplication", "ListObjectVersions")
+_COPY_PERMISSIONS = frozenset({
+    "s3:DeleteObjectVersion", "s3:GetBucketVersioning", "s3:GetObjectVersion", "s3:GetObjectVersionTagging",
+    "s3:GetReplicationConfiguration", "s3:ListBucketVersions", "s3:PutObjectTagging", "s3:PutObjectVersionTagging",
+})
+_COPY_LIMITS = (
+    "It uses a few small files, one at a time, in one bucket with one rule that was set up by hand. It does not cover uploads in "
+    "parts, files that existed before the rule, filters, encryption, Object Lock, a broken connection, load, or copies in both directions."
+)
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
 _DENY = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html"
@@ -1310,5 +1325,56 @@ SCENARIOS = {
             Check("other_bucket_names_are_hidden", "The list of buckets does not show the other tenant's bucket"),
         ),
         tenant_steps.bucket_settings, users=("tenant-a", "tenant-b"), on_real_cluster=True,
+    ),
+    "REPL-BKT-001": Scenario(
+        "Files are copied to the other cluster",
+        "Does a file written on the first cluster arrive on the second one, unchanged? It writes a small, an empty and a larger "
+        "file, one of them with tags, and compares content, metadata and tags of the copies.",
+        "Each file gets five minutes. " + _COPY_LIMITS,
+        ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion"),
+        (
+            _ARRIVED, _IN_TIME,
+            Check("copies_have_the_same_content", "Every copy has the content of the original", _REPLICATION),
+            Check("copies_have_the_same_metadata", "Every copy has the metadata of the original", _REPLICATED),
+            Check("copies_have_the_same_tags", "Every copy has the tags of the original", _REPLICATED),
+            Check("copies_are_marked_as_replicas", "The second cluster marks every copy as REPLICA", _COPY_STATUS),
+            Check("source_reports_the_copies_as_completed", "The first cluster reports every copy as COMPLETED", _COPY_STATUS),
+        ),
+        replication.copy_files, permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE), sources_read_on="2026-12-27",
+        two_clusters=True,
+    ),
+    "REPL-BKT-003": Scenario(
+        "Changes and deletes are copied too",
+        "Does the second cluster follow when a file changes? It overwrites a file twice, changes its tags, permanently deletes "
+        "one version and then deletes the file normally. After each step the second cluster must list the same.",
+        "AWS never copies the permanent delete of a version, but AIStor does by default and the owner wants it, so it is expected here. "
+        + _COPY_LIMITS,
+        ("S3-REPLICATION",),
+        (*_COPY_SETUP, "PutObject", "PutObjectVersionTagging", "GetObjectVersionTagging", "DeleteObject", "GetObject", "GetObjectVersion",
+         "DeleteObjectVersion"),
+        (
+            _ARRIVED, _IN_TIME,
+            Check("versions_are_copied_in_order", "The second cluster lists all versions, the newest first", _REPLICATION),
+            Check("changed_tags_are_copied", "Tags changed later arrive too", _REPLICATED),
+            Check("permanent_delete_is_copied", "A permanently deleted version disappears from the second cluster too (AWS keeps it there)"),
+            Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
+            Check("copy_is_hidden_too", "The second cluster no longer shows the deleted file", _MARKERS),
+            Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),
+            Check("source_keeps_its_own_versions", "The first cluster lists the same", _VERSION_LIST),
+        ),
+        replication.copy_changes, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True,
+    ),
+    "REPL-BKT-009": Scenario(
+        "A one-way rule copies nothing back",
+        "Does a file written directly on the second cluster stay there? A file on the first cluster is written after it. Once that "
+        "one has been copied, and after a further wait, the first cluster must still not have the other.",
+        "It waits ten seconds more, so a file copied back later would not be noticed. " + _COPY_LIMITS,
+        ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "DeleteObjectVersion"),
+        (
+            _ARRIVED, _IN_TIME,
+            Check("nothing_is_copied_back", "The file written on the second cluster does not appear on the first", _REPLICATION),
+            Check("destination_keeps_its_own_file", "That file is unchanged on the second cluster", _REPLICATION),
+        ),
+        replication.one_way_only, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True,
     ),
 }

@@ -13,7 +13,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from typing import Any, Iterator
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import boto3
 import botocore.session
@@ -46,6 +46,7 @@ from .errors import (
 
 OWNED_PREFIX = "avf-"
 MARKER_TAG = "avf-ownership-marker"
+FIXED_TAG = ("avf-fixed-bucket", "replication")  # on buckets that were set up by hand and stay (ADR-0008)
 STAND_IN_HEADER = "x-avf-test-stand-in"
 ACCOUNT_INFO_PATH = "/minio/admin/v4/accountinfo"  # what mc calls AccountInfo
 MAX_POLICY_BYTES = 20 * 1024  # the AWS limit for a bucket policy
@@ -373,9 +374,9 @@ class S3Adapter:
         tag_set = [{"Key": name, "Value": value} for name, value in tags.items()]
         _refuse_versions(self._send("put_object_tagging", Bucket=bucket, Key=key, Tagging={"TagSet": tag_set}))
 
-    def get_object_tags(self, bucket: str, key: str) -> dict[str, str]:
+    def get_object_tags(self, bucket: str, key: str, **version: str) -> dict[str, str]:
         try:
-            answer = self._send("get_object_tagging", Bucket=bucket, Key=key)
+            answer = self._send("get_object_tagging", Bucket=bucket, Key=key, **version)
         except ProductError as exc:
             if exc.code == "NoSuchTagSet":
                 return {}
@@ -534,15 +535,56 @@ class S3Adapter:
             raise UnexpectedAnswer("the versioning status could not be understood")
         return status
 
-    def put_version(self, bucket: str, key: str, body: bytes, metadata: dict[str, str]) -> str | None:
+    def put_version(self, bucket: str, key: str, body: bytes, metadata: dict[str, str], tags: dict[str, str] | None = None) -> str | None:
         """The ID of the new version, or None if the service named none."""
         _owned(bucket, key)
         if len(body) > self.max_object_size_bytes:
             raise RequestNotSent("object is larger than the configured limit")
-        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata)
+        answer = self._send("put_object", Bucket=bucket, Key=key, Body=body, Metadata=metadata, **({"Tagging": urlencode(tags)} if tags else {}))
         if not answer.get("ETag"):
             raise UnexpectedAnswer("the write was not confirmed with an ETag")
         return answer.get("VersionId")
+
+    def tag_version(self, bucket: str, key: str, version: str, tags: dict[str, str]) -> None:
+        _owned(bucket, key)
+        tag_set = [{"Key": name, "Value": value} for name, value in tags.items()]
+        self._send("put_object_tagging", Bucket=bucket, Key=key, VersionId=version, Tagging={"TagSet": tag_set})
+
+    def version_tags(self, bucket: str, key: str, version: str) -> dict[str, str]:
+        return self.get_object_tags(bucket, key, VersionId=version)
+
+    def replication_status(self, bucket: str, key: str, version: str) -> str:
+        """PENDING, COMPLETED or FAILED on the source, REPLICA on a copy. Asking the source makes AIStor retry."""
+        status = self._send("head_object", Bucket=bucket, Key=key, VersionId=version).get("ReplicationStatus", "none")
+        return status if re.fullmatch(r"[A-Za-z-]{1,20}", status) else "unclear"
+
+    def replication_rules(self, bucket: str) -> list[dict[str, Any]]:
+        """What S3 documents about each rule. Whether permanent deletes are copied is not among it."""
+        try:
+            found = self._send("get_bucket_replication", Bucket=bucket)
+        except ProductError as exc:
+            if exc.code == "ReplicationConfigurationNotFoundError":
+                return []
+            raise
+        try:
+            return [
+                {
+                    "enabled": rule["Status"] == "Enabled", "all_files": _empty(rule.get("Prefix")) and _empty(rule.get("Filter")),
+                    "delete_markers": rule.get("DeleteMarkerReplication", {}).get("Status") == "Enabled",
+                    "destination": rule["Destination"]["Bucket"],
+                }
+                for rule in found["ReplicationConfiguration"]["Rules"]
+            ]
+        except (KeyError, TypeError, AttributeError):
+            raise UnexpectedAnswer("the replication rules could not be understood") from None
+
+    def is_fixed_bucket(self, name: str) -> bool:
+        try:
+            return self.bucket_tags(name).get(FIXED_TAG[0]) == FIXED_TAG[1]
+        except ProductError as exc:
+            if exc.code == "NoSuchTagSet":
+                return False
+            raise
 
     def list_versions(self, bucket: str, key: str | None = None) -> dict[str, Any]:
         """Version IDs of one name, or of the whole bucket. An incomplete list must never look like "none"."""
@@ -674,6 +716,18 @@ class S3Adapter:
                 return {**absent, "versions": []}
             carried = {found["ownership_marker"], *(self.version_metadata(bucket, key, v).get(MARKER_TAG) for v in listed["files"])}
             return {"exists": True, "ownership_marker": carried.pop() if len(carried) == 1 else None, "versions": versions}
+        elif resource_type == "replicated":
+            # Nobody's run owns the bucket. Every stored version must carry the same marker; "only_markers" says that
+            # there is no stored version to ask, so that the caller must decide by the name.
+            bucket, _, key = name.partition("/")
+            listed = self.list_versions(bucket, key)
+            versions = listed["files"] + listed["markers"]
+            if not versions:
+                return {**absent, "versions": [], "only_markers": False}
+            carried = {self.version_metadata(bucket, key, v).get(MARKER_TAG) for v in listed["files"]}
+            fixed = self.is_fixed_bucket(bucket)
+            return {"exists": True, "ownership_marker": carried.pop() if fixed and len(carried) == 1 else None,
+                    "versions": versions, "only_markers": fixed and not listed["files"]}
         else:
             raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}
@@ -777,6 +831,13 @@ def _transport_errors() -> Iterator[None]:
         raise ResponseLost("the answer was not received completely") from None
     except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
         raise UnexpectedAnswer("the answer could not be understood") from None
+
+
+def _empty(value: Any) -> bool:
+    """A filter that leaves nothing out."""
+    if isinstance(value, dict):
+        return all(map(_empty, value.values()))
+    return not value
 
 
 def _metadata(answer: dict[str, Any]) -> dict[str, str]:

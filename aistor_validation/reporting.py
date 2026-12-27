@@ -75,6 +75,11 @@ COMMANDS = {
     "GetObjectVersion": ("aws s3api get-object --bucket {bucket} --key {key} --version-id ID FILE",),
     "HeadObjectVersion": (f"{_HEAD_OBJECT} --version-id ID",),
     "DeleteObjectVersion": ("aws s3api delete-object --bucket {bucket} --key {key} --version-id ID",),
+    "GetBucketTagging": ("aws s3api get-bucket-tagging --bucket {bucket}",),
+    "GetBucketReplication": ("aws s3api get-bucket-replication --bucket {bucket}",),
+    "PutObjectVersionTagging": ("aws s3api put-object-tagging --bucket {bucket} --key {key} --version-id ID --tagging 'TagSet=[{{Key=NAME,Value=VALUE}}]'",),
+    "GetObjectVersionTagging": ("aws s3api get-object-tagging --bucket {bucket} --key {key} --version-id ID",),
+    "InspectReplicated": ("aws s3api get-bucket-tagging --bucket {bucket}", _LIST_VERSIONS, f"{_HEAD_OBJECT} --version-id ID"),
     "InspectVersions": (_HEAD_BUCKET, "aws s3api get-bucket-tagging --bucket {bucket}", _LIST_VERSIONS, f"{_HEAD_OBJECT} --version-id ID"),
 }
 CHECKS = {LOST.name: LOST, **{check.name: check for scenario in SCENARIOS.values() for check in scenario.checks}}
@@ -124,7 +129,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "policies") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "policies") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -151,7 +156,8 @@ def build_report(
                 "drives": None,
                 "identity_provider": "UNKNOWN",
                 "kms_configured": None,
-            }
+            },
+            *([_peer_cluster(state["peer"])] if "peer" in state else []),
         ],
         "scenarios": [
             {
@@ -166,7 +172,7 @@ def build_report(
                         "missing_permissions",
                     )
                 },
-                "cluster_aliases": [state["cluster_alias"]],
+                "cluster_aliases": [state["cluster_alias"], *([state["peer"]["alias"]] if "peer" in state else [])],
                 "test_identity_aliases": [state["test_identity_alias"]],
                 "permission_preflight": preflight.get(state["permission_preflight"], state["permission_preflight"]),
                 "documented_support_reference": None,
@@ -185,6 +191,15 @@ def build_report(
         ],
         "evidence": records,
         "resource_registry": registry,
+    }
+
+
+def _peer_cluster(peer: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "alias": peer["alias"], "expected_identity": peer["expected_identity"], "observed_identity": peer["observed_cluster_identity"],
+        "identity_verification": "PASSED" if peer["identity_matches"] else "FAILED", "aistor_version": peer["aistor_version"],
+        "aistor_build": None, "edition": None, "servers": peer["server_count"], "drives": None, "identity_provider": "UNKNOWN",
+        "kms_configured": None,
     }
 
 
@@ -259,11 +274,13 @@ def _command(record: dict[str, Any]) -> str:
 def _steps(evidence: list[dict[str, Any]]) -> str:
     """Requests and checks in the order they happened."""
     rows, waiting, number = [], None, 0
+    several = len({record.get("cluster_alias") for record in evidence}) > 1
 
     def row(kind: str, record: dict[str, Any], what: str, answer: str) -> None:
         nonlocal number
         number += 1
-        cells = [str(number), str(record.get("timestamp_utc", ""))[11:23], record.get("user", ""), what, record.get("resource_reference", ""), answer,
+        cells = [str(number), str(record.get("timestamp_utc", ""))[11:23], record.get("user", ""), what,
+                 (f"{record.get('cluster_alias')}: " if several else "") + str(record.get("resource_reference", "")), answer,
                  record.get("elapsed_ms", ""), record.get("request_id", "")]
         body = "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells)
         command = _command(record)
@@ -378,8 +395,8 @@ def render_html(report: dict[str, Any]) -> str:
     parts.append("<h2>Registered resources</h2>")
     parts.append(
         _table(
-            ("Type", "Name", "State"),
-            [(r["resource_type"], r["name"], r["state"]) for r in report["resource_registry"]],
+            ("Cluster", "Type", "Name", "State"),
+            [(r.get("cluster_alias", ""), r["resource_type"], r["name"], r["state"]) for r in report["resource_registry"]],
         )
     )
     parts.append("<details><summary>All recorded fields</summary>")

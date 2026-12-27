@@ -1,0 +1,642 @@
+"""Copies between two clusters, against two local stand-ins. Nothing here is evidence about AIStor."""
+
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from aistor_validation import replication
+from aistor_validation.config import ProfileError, validate_profile
+from aistor_validation.credentials import Credentials
+from aistor_validation.engine import InvalidRunId, RunConflict, validate_run_id
+from aistor_validation.fake_s3 import SimulatedInterruption
+from aistor_validation.registry import OwnershipViolation, ResourceRegistry
+from aistor_validation.reporting import _command
+from aistor_validation.runner import cluster_locks, lock_directory
+from aistor_validation.s3_adapter import S3Adapter
+from aistor_validation.scenarios import SCENARIOS
+from tests.s3_stub import Stub, error, send
+from tests.schema_check import errors
+from tests.test_fake_execution import PROFILE, ROOT, RUN_ID, RUN_V2, new_engine, read_json
+from tests.test_s3_adapter import CREDENTIALS, drop
+
+
+FILES, CHANGES, ONE_WAY = TESTS = ("REPL-BKT-001", "REPL-BKT-003", "REPL-BKT-009")
+BUCKET, ARN = "avf-repl-oneway", "arn:minio:replication::synthetic-target:avf-repl-oneway"
+OTHER = Credentials("avf-runner-2", "synthetic-second-secret")
+RULE = ("<ReplicationConfiguration><Role></Role><Rule><ID>one</ID><Status>Enabled</Status><Priority>1</Priority>"
+        "<DeleteMarkerReplication><Status>Enabled</Status></DeleteMarkerReplication><DeleteReplication><Status>Enabled</Status></DeleteReplication>"
+        f"<Destination><Bucket>{ARN}</Bucket></Destination><Filter><Prefix></Prefix></Filter></Rule></ReplicationConfiguration>")
+
+
+class ReplicationTestCase(unittest.TestCase):
+    def setUp(self):
+        for name, value in (("COPY_LIMIT_SECONDS", 0.6), ("FURTHER_WAIT_SECONDS", 0.1)):
+            patcher = patch.object(replication, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.start()
+
+    def start(self):
+        """Two new clusters with the fixed buckets and the rule, as an operator would set them up."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
+        self.source, self.target = Stub(), Stub()
+        for stub, identity, prefix in ((self.source, "fake-deployment-a", "s"), (self.target, "fake-deployment-b", "t")):
+            self.addCleanup(stub.close)
+            stub.deployment_id, stub.version_prefix = identity, prefix
+            stub.buckets[BUCKET], stub.history[BUCKET] = {"avf-fixed-bucket": "replication"}, {}
+        self.source.copies[BUCKET], self.source.rules[BUCKET] = self.target, RULE
+
+    def profile(self):
+        profile = copy.deepcopy(PROFILE)
+        environment = profile["environment"]
+        environment["limits"]["request_timeout_seconds"] = 1
+        profile["test_identity_alias"] = "secretref://lab-a"
+        for cluster, stub, name in zip(environment["clusters"], (self.source, self.target), ("lab-a", "lab-b")):
+            cluster["alias"], cluster["expected_identity"] = name, stub.deployment_id
+            cluster["endpoint"], cluster["credentials"] = stub.url, {"tenant": f"secretref://{name}"}
+        environment["replication"] = {"source": "lab-a", "destination": "lab-b", "bucket": BUCKET, "rule_destination": ARN}
+        return profile
+
+    def engine(self, scenario=FILES, **options):
+        profile = self.profile()
+        limits = profile["environment"]["limits"]
+
+        def connect(stub, credentials):
+            return S3Adapter(endpoint=stub.url, credentials=credentials, request_timeout_seconds=limits["request_timeout_seconds"],
+                             max_object_size_bytes=limits["max_object_size_bytes"])
+
+        return new_engine(self.dir, connect(self.source, CREDENTIALS), **{
+            "profile": profile, "peer": connect(self.target, OTHER), "scenario_id": scenario,
+            "known_secrets": (*CREDENTIALS.secret_values(), *OTHER.secret_values()), **options})
+
+    def go(self, scenario=FILES):
+        engine = self.engine(scenario)
+        return engine, engine.run()
+
+    def report(self):
+        report = read_json(self.dir / RUN_ID / "run.json")
+        self.assertEqual(errors(report, RUN_V2), [])
+        for path in (self.dir / RUN_ID).iterdir():
+            self.assertNotIn("synthetic-se", path.read_text(encoding="utf-8"), path.name)
+        return report
+
+    def failed(self, result):
+        return {a["name"] for a in result["assertions"] if not a["passed"]}
+
+    def states(self, engine):
+        return {(r["cluster_alias"], r["state"]) for r in engine.registry.ordered_records()}
+
+    def assert_empty(self):
+        for stub in (self.source, self.target):
+            self.assertEqual({k: v for k, v in stub.history[BUCKET].items() if v}, {})
+            self.assertIn(BUCKET, stub.buckets)
+            self.assertFalse({"DeleteBucket", "CreateBucket", "PutBucketTagging", "PutBucketVersioning"} & set(stub.operations()))
+
+
+class PassTests(ReplicationTestCase):
+    def test_each_passes_and_leaves_only_the_fixed_buckets(self):
+        for scenario in TESTS:
+            with self.subTest(scenario):
+                self.start()
+                engine, result = self.go(scenario)
+                report = self.report()
+                self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"),
+                                 (result["reason"], result["cleanup_errors"], [a for a in result["assertions"] if not a["passed"]]))
+                self.assert_empty()
+                self.assertEqual([c["alias"] for c in report["clusters"]], ["lab-a", "lab-b"])
+                self.assertEqual({r["cluster_alias"] for r in report["resource_registry"]}, {"lab-a", "lab-b"})
+                self.assertFalse(SCENARIOS[scenario].on_real_cluster)
+                used = {e["operation"] for e in report["evidence"]}
+                self.assertEqual(used - {"Assertion", "InspectReplicated", "ReadUserPolicy", "CopyArrived", "ChangeArrived"} - {"HeadObjectVersion"},
+                                 set(SCENARIOS[scenario].operations) - {"HeadObjectVersion"})
+                for record in report["evidence"]:
+                    if record["operation"] not in ("Assertion", "ReadUserPolicy", "CopyArrived", "ChangeArrived"):
+                        self.assertTrue(_command(record), record["operation"])
+                page = (self.dir / RUN_ID / "report.html").read_text()
+                self.assertIn("lab-b: ", page)
+
+
+class CheckTests(ReplicationTestCase):
+    def test_wrong_copies_fail_the_right_checks(self):
+        def only(kind, answer):
+            return lambda change, version: answer if change == kind else None
+
+        def no_marker(change, version):
+            return "never" if version["body"] is None else None
+
+        cases = (
+            (FILES, only("write", "lost"), {"completed_copies_are_there", "copies_arrive_in_time"}),
+            (FILES, only("write", {"body": b"other"}), {"copies_have_the_same_content"}),
+            (FILES, only("write", {"tags": {}}), {"copies_have_the_same_tags"}),
+            (FILES, only("write", {"status": "none"}), {"copies_are_marked_as_replicas"}),
+            (CHANGES, only("tags", {"tags": {"state": "first"}}), {"changed_tags_are_copied"}),
+            (CHANGES, only("delete", "never"), {"permanent_delete_is_copied", "delete_marker_is_copied"}),
+            (CHANGES, no_marker, {"delete_marker_is_copied", "copy_is_hidden_too"}),
+            (CHANGES, lambda change, version: {"body": b"other"} if version["body"] and b"one" in version["body"] else None,
+             {"deletes_keep_the_other_copies"}),
+        )
+        for scenario, fault, expected in cases:
+            with self.subTest(expected):
+                self.start()
+                self.source.copy_fault = fault
+                _, result = self.go(scenario)
+                self.report()
+                self.assertEqual(result["observed_test_outcome"], "FAIL")
+                self.assertEqual(self.failed(result), expected)
+
+    def test_other_metadata_on_the_copy(self):
+        self.source.copy_fault = lambda change, version: {"metadata": {**version["metadata"], "x-amz-meta-color": "red"}}
+        _, result = self.go()
+        self.assertEqual((self.failed(result), result["cleanup_outcome"]), ({"copies_have_the_same_metadata"}, "SUCCEEDED"))
+        self.assert_empty()
+
+    def test_late_is_a_failure_but_not_lost_data(self):
+        self.source.held = []
+        engine, result = self.go()
+        self.assertEqual(self.failed(result), {"copies_arrive_in_time", "source_reports_the_copies_as_completed"})
+        # The copies may still come, so nothing was deleted.
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        self.assertNotIn("DeleteObject", self.source.operations())
+        self.assertEqual(self.states(engine), {("lab-a", "CREATE_CONFIRMED"), ("lab-b", "STATE_UNKNOWN")})
+        self.source.deliver()
+        again = self.engine()
+        self.assertEqual(again.reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+        self.report()
+
+    def test_copy_that_arrives_during_the_last_question_is_only_late(self):
+        self.source.held = []
+
+        def arrives(handler):
+            if self.source.held is not None:
+                self.source.deliver()
+
+        self.source.answers["HeadObject"] = arrives
+        _, result = self.go()
+        self.assertEqual(self.failed(result), {"copies_arrive_in_time"})
+        self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
+
+    def test_file_that_is_copied_back(self):
+        self.target.copies[BUCKET] = self.source
+        engine, result = self.go(ONE_WAY)
+        self.assertEqual(self.failed(result), {"nothing_is_copied_back"})
+        self.assertEqual(result["cleanup_outcome"], "SUCCEEDED", result["cleanup_errors"])
+        self.assert_empty()
+
+    def test_destination_loses_its_own_file(self):
+        def change(handler):
+            for versions in self.target.history[BUCKET].values():
+                for version in versions:
+                    if version["body"] == b"written at the destination\n":
+                        version["body"] = b"changed"
+
+        self.source.answers["PutObject"] = change
+        _, result = self.go(ONE_WAY)
+        self.assertEqual(self.failed(result), {"destination_keeps_its_own_file"})
+
+    def test_order_and_the_source_itself(self):
+        def swapped(handler):
+            versions = next(iter(self.target.history[BUCKET].values()), None)
+            if versions and len(versions) == 3 and "PutObjectTagging" not in self.source.operations():
+                versions.sort(key=lambda v: v["body"])
+
+        self.target.answers["ListObjectVersions"] = swapped
+        _, result = self.go(CHANGES)
+        self.assertEqual(self.failed(result), {"versions_are_copied_in_order"})
+        self.start()
+
+        def loses_one(handler):
+            if "versionId" not in handler.query:
+                next(iter(self.source.history[BUCKET].values())).pop(0)
+
+        self.source.answers["DeleteObject"] = loses_one
+        _, result = self.go(CHANGES)
+        self.assertEqual(self.failed(result), {"source_keeps_its_own_versions"})
+
+    def test_an_unreachable_destination_is_not_a_fault_of_the_product(self):
+        self.target.answers["GetObject"] = (403, "AccessDenied", None)
+        _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "authorization_failure"))
+        self.start()
+        self.target.answers["GetObject"] = drop
+        _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "connectivity_failure"))
+        self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
+
+    def test_wrong_content_is_kept_when_a_later_request_fails(self):
+        def second_breaks(handler):
+            if self.target.operations().count("GetObject") > 1:
+                return drop(handler)
+
+        self.source.copy_fault = lambda change, version: {"body": b"other"} if change == "write" else None
+        self.target.answers["GetObject"] = second_breaks
+        _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], self.failed(result)), ("FAIL", {"copies_have_the_same_content"}))
+
+    def test_write_without_its_own_version_and_delete_without_a_marker(self):
+        self.source.answers["PutObject"] = lambda handler: send(handler, 200, headers={"ETag": '"x"'}) or "handled"
+        _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "product_error"))
+        self.start()
+        self.source.answers["DeleteObject"] = lambda handler: None if "versionId" in handler.query else send(handler, 204) or "handled"
+        _, result = self.go(CHANGES)
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "product_error"))
+        self.assert_empty()
+
+
+class SetupTests(ReplicationTestCase):
+    def test_nothing_is_written_if_the_setup_is_not_the_approved_one(self):
+        def change(text, new):
+            return lambda: self.source.rules.update({BUCKET: RULE.replace(text, new)})
+
+        def foreign(stub, body=b"x"):
+            return lambda: stub.add_version(BUCKET, "someone-elses.txt", body, {})
+
+        cases = {
+            "no rule": lambda: self.source.rules.clear(),
+            "disabled": change("<ID>one</ID><Status>Enabled", "<ID>one</ID><Status>Disabled"),
+            "elsewhere": change(ARN, ARN.replace("synthetic", "other")),
+            "filter": change("<Filter><Prefix></Prefix>", "<Filter><Prefix>a/</Prefix>"),
+            "tag filter": change("<Filter><Prefix></Prefix>", "<Filter><Tag><Key>a</Key><Value>b</Value></Tag>"),
+            "old prefix": change("<Priority>", "<Prefix>a/</Prefix><Priority>"),
+            "no markers": change("<DeleteMarkerReplication><Status>Enabled", "<DeleteMarkerReplication><Status>Disabled"),
+            "two rules": lambda: self.source.rules.update(
+                {BUCKET: RULE.replace("</Rule>", "</Rule>" + RULE[RULE.index("<Rule>"):RULE.index("</Rule>") + 7], 1)}),
+            "rule back": lambda: self.target.rules.update({BUCKET: RULE}),
+            "source tag": lambda: self.source.buckets.update({BUCKET: {}}),
+            "target tag": lambda: self.target.buckets.update({BUCKET: {"avf-fixed-bucket": "other"}}),
+            "source versions": lambda: self.source.history.pop(BUCKET),
+            "target versions": lambda: self.target.history.pop(BUCKET),
+            "source bucket": lambda: self.source.buckets.clear(),
+            "target bucket": lambda: self.target.buckets.clear(),
+            "source full": foreign(self.source),
+            "target full": lambda: self.target.add_version(BUCKET, "someone-elses.txt", b"x", {}),
+            "target marker": lambda: self.target.add_version(BUCKET, "someone-elses.txt"),
+        }
+        for name, spoil in cases.items():
+            with self.subTest(name):
+                self.start()
+                if name == "source full":
+                    spoil = foreign(self.source)
+                spoil()
+                for scenario in (FILES,) if name != "no rule" else TESTS:
+                    temporary = tempfile.TemporaryDirectory()
+                    self.addCleanup(temporary.cleanup)
+                    self.dir = Path(temporary.name)
+                    _, result = self.go(scenario)
+                    self.assertEqual((result["observed_test_outcome"], result["reason"], result["cleanup_outcome"]),
+                                     ("INCONCLUSIVE", "replication_setup_not_as_approved", "NOT_REQUIRED"))
+                for stub in (self.source, self.target):
+                    self.assertFalse([o for o in stub.operations() if o.startswith(("Put", "Delete", "Create", "Post"))])
+
+    def test_both_clusters_are_checked_before_anything_is_written(self):
+        for spoil, reason in (
+            (lambda: setattr(self.target, "versions", ["other-version"]), "clusters_run_different_releases"),
+            (lambda: [setattr(s, "versions", ["one", "two"]) for s in (self.source, self.target)], "clusters_run_different_releases"),
+            (lambda: self.target.answers.update(ScopeCheck=(404, "NoSuchBucket", None)), "credential_not_limited"),
+        ):
+            with self.subTest(reason):
+                self.start()
+                spoil()
+                _, result = self.go()
+                self.assertEqual((result["run_status"], result["reason"]), ("ABORTED", reason))
+                self.report()
+        self.start()
+        engine = self.engine()
+        self.target.deployment_id = "someone-elses"
+        result = engine.run()
+        self.assertEqual((result["run_status"], result["reason"]), ("ABORTED", "cluster_identity_mismatch"))
+        self.assertEqual(self.report()["clusters"][1]["identity_verification"], "FAILED")
+        self.assertNotIn("PutObject", self.source.operations())
+        facts = engine.check_target()
+        self.assertEqual((facts["identity_matches"], facts["peer"]["identity_matches"]), (True, False))
+
+    def test_a_second_run_on_either_cluster_is_refused(self):
+        engine = self.engine()
+        with engine._exclusive_cluster():
+            with self.assertRaises(RunConflict):
+                self.engine(run_id="second").run()
+        with cluster_locks(["fake-deployment-b"], lock_directory("LOCAL_STAND_IN", self.dir)), self.assertRaises(RunConflict):
+            self.engine(run_id="third").run()
+
+    def test_profile_rules(self):
+        validate_profile(self.profile())
+
+        def broken(change):
+            profile = self.profile()
+            change(profile["environment"])
+            with self.assertRaises(ProfileError):
+                validate_profile(profile)
+
+        for change in (
+            lambda e: e["replication"].update(source="lab-b", destination="lab-a"),
+            lambda e: e["replication"].update(bucket="avf-other"),
+            lambda e: e["replication"].update(bucket="avf-repl-one-way"),
+            lambda e: e["replication"].update(rule_destination="somewhere"),
+            lambda e: e["replication"].pop("rule_destination"),
+            lambda e: e["replication"].update(more="x"),
+            lambda e: e.pop("replication"),
+            lambda e: e["clusters"].pop(),
+            lambda e: e["clusters"][1].pop("endpoint"),
+            lambda e: e["clusters"][1].update(endpoint=e["clusters"][0]["endpoint"] + "/"),
+            lambda e: e["clusters"][1].update(credentials=e["clusters"][0]["credentials"]),
+        ):
+            broken(change)
+
+    def test_engine_needs_two_adapters_exactly_with_a_replication_profile(self):
+        with self.assertRaises(ValueError):
+            self.engine(peer=None)
+        profile = self.profile()
+        del profile["environment"]["replication"], profile["environment"]["clusters"][1]
+        with self.assertRaises(ValueError):
+            self.engine(profile=profile)
+        with self.assertRaises(RunConflict):
+            self.engine(profile=profile, peer=None).run()
+
+    def test_run_id_cannot_look_like_a_fixed_bucket(self):
+        for name in ("repl", "repl-1", "REPL_oneway"):
+            with self.assertRaises(InvalidRunId):
+                validate_run_id(name)
+        validate_run_id("replica")
+
+    def test_registry_accepts_only_fixed_buckets_and_own_names(self):
+        registry = ResourceRegistry(self.dir / "registry.json", "r1")
+        registry.initialize("a" * 32)
+
+        def register(name, kind="replicated"):
+            registry.register_intent(cluster_alias="lab-a", cluster_identity="i", scenario_id="s", resource_type=kind, name=name,
+                                     created_at_utc="2026-01-01T00:00:00Z")
+
+        register(f"{BUCKET}/{registry.prefix}x")
+        for name, kind in ((f"{BUCKET}/avf-other", "replicated"), (f"customer/{registry.prefix}x", "replicated"),
+                           (f"{registry.prefix}b/{registry.prefix}x", "replicated"), (BUCKET, "replicated"), (BUCKET, "bucket"),
+                           (f"{BUCKET}/{registry.prefix}x", "object"), (f"{BUCKET}/{registry.prefix}x", "versions")):
+            with self.subTest(name=name, kind=kind), self.assertRaises(OwnershipViolation):
+                register(name, kind)
+
+    def test_policy_keeps_the_fixed_buckets(self):
+        statements = read_json(ROOT / "examples/runner-policy.json")["Statement"]
+        denied = next(s for s in statements if s["Effect"] == "Deny" and s.get("Resource") == ["arn:aws:s3:::avf-repl-*"])
+        self.assertLessEqual({"s3:CreateBucket", "s3:DeleteBucket", "s3:PutBucketTagging", "s3:PutBucketVersioning"}, set(denied["Action"]))
+        allowed = {action for s in statements if s["Effect"] == "Allow" for action in s["Action"]}
+        for scenario in TESTS:
+            self.assertLessEqual(SCENARIOS[scenario].permissions, allowed)
+
+
+class CleanupTests(ReplicationTestCase):
+    def test_foreign_versions_are_never_deleted_on_either_side(self):
+        for side in ("source", "target"):
+            for body, metadata in ((b"foreign", {}), (b"foreign", {"x-amz-meta-avf-ownership-marker": "other"})):
+                with self.subTest(side=side, metadata=metadata):
+                    self.start()
+                    stub = getattr(self, side)
+
+                    def add(handler, stub=stub, body=body, metadata=metadata):
+                        if self.target.operations().count("GetObject") == 1:
+                            key = next(iter(self.source.history[BUCKET]))
+                            stub.add_version(BUCKET, key, body, metadata)
+
+                    self.target.answers["GetObject"] = add
+                    engine, result = self.go()
+                    self.assertEqual((result["cleanup_outcome"], result["cleanup_errors"]), ("FAILED", ["OwnershipViolation"]))
+                    left = [v for versions in stub.history[BUCKET].values() for v in versions]
+                    self.assertIn(b"foreign", [v["body"] for v in left])
+
+    def test_a_bucket_that_lost_its_tag_stops_the_deletes(self):
+        def untag(handler):
+            self.source.buckets[BUCKET] = {}
+
+        self.target.answers["GetObject"] = untag
+        _, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("DeleteObject", self.source.operations())
+        self.assertNotIn("DeleteObject", self.target.operations())
+
+    def test_only_a_delete_marker_is_left(self):
+        """It carries no mark of ours, so our random name in a tagged fixed bucket decides."""
+        def keep_the_marker(change, version):
+            return "never" if change == "delete" and version["body"] is None else None
+
+        self.source.copy_fault = keep_the_marker
+        engine, result = self.go(CHANGES)
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"), result["cleanup_errors"])
+        self.assertIn("DeleteObject", self.target.operations())
+        self.assert_empty()
+
+    def test_marker_in_a_bucket_without_its_tag_is_left_alone(self):
+        def only_a_marker_without_a_tag(handler):
+            if self.target.operations().count("GetObject") == 2:
+                for name, versions in self.target.history[BUCKET].items():
+                    self.target.history[BUCKET][name] = versions[-1:]
+                self.target.buckets[BUCKET] = {}
+
+        self.source.copy_fault = lambda change, version: "never" if change == "delete" else None
+        self.target.answers["GetObject"] = only_a_marker_without_a_tag
+        _, result = self.go(CHANGES)
+        self.assertEqual(result["cleanup_errors"], ["OwnershipViolation"])
+        self.assertNotIn("DeleteObject", self.target.operations())
+
+    def test_copy_that_is_missing_although_reported_complete_stops_the_deletes(self):
+        """It may still arrive after the cleanup, and so may a delete marker, whose status nobody can ask for."""
+        def lose_the_marker(change, version):
+            return "lost" if version["body"] is None else None
+
+        for scenario, fault, deletes in ((FILES, lambda change, version: "lost", 0), (CHANGES, lose_the_marker, 2)):
+            with self.subTest(scenario):
+                self.start()
+                self.source.copy_fault = fault
+                _, result = self.go(scenario)
+                self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+                self.assertEqual(self.source.operations().count("DeleteObject"), deletes)  # only those of the test itself
+                self.assertNotIn("DeleteObject", self.target.operations())
+
+    def test_foreign_version_that_appears_later_stops_the_delete(self):
+        def add(name):
+            self.source.add_version(BUCKET, name.partition("/")[2], b"foreign", {})
+
+        real = replication._all_copied
+
+        def copied_and_then_changed(run, name):
+            answer = real(run, name)
+            if answer:
+                add(name)
+            return answer
+
+        with patch.object(replication, "_all_copied", copied_and_then_changed):
+            _, result = self.go()
+        self.assertEqual((result["cleanup_outcome"], set(result["cleanup_errors"])), ("FAILED", {"OwnershipViolation"}))
+        self.assertNotIn("DeleteObject", self.source.operations())
+        self.start()
+        self.source.answers["PutObjectTagging"] = lambda handler: add(handler.path.partition("?")[0].strip("/")) if "tagging" in handler.query else None
+        _, result = self.go(CHANGES)
+        self.assertEqual(result["reason"], "framework_or_adapter_error")
+        self.assertNotIn("DeleteObject", self.source.operations())
+
+    def test_refused_delete_is_recorded_as_failed(self):
+        self.source.answers["DeleteObject"] = (403, "AccessDenied", None)
+        engine, result = self.go(ONE_WAY)
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertIn(("lab-a", "CLEANUP_FAILED"), self.states(engine))
+        self.source.answers.clear()
+        self.assertEqual(self.engine(ONE_WAY).reconcile_and_cleanup(0)[0], "SUCCEEDED")
+        self.assert_empty()
+
+    def test_deletes_that_do_not_travel_are_finished_at_the_destination(self):
+        self.source.copy_fault = lambda change, version: "never" if change == "delete" else None
+        _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"))
+        self.assertEqual(self.target.operations().count("DeleteObject"), 3)
+        self.assert_empty()
+
+    def test_source_that_never_reports_completion_keeps_everything(self):
+        self.source.answers["HeadObject"] = lambda handler: [
+            v.update(status="FAILED") for versions in self.source.history[BUCKET].values() for v in versions] and None
+        _, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        self.assertNotIn("DeleteObject", self.source.operations())
+
+    def test_delete_that_does_nothing_is_not_confirmed(self):
+        self.target.answers["DeleteObject"] = lambda handler: send(handler, 204) or "handled"
+        self.source.copy_fault = lambda change, version: "never" if change == "delete" else None
+        engine, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("DELETE_CONFIRMED", {state for _, state in self.states(engine)})
+
+    def test_unanswered_writes_stay_open_until_the_settle_period(self):
+        def store_and_drop(handler):
+            bucket, _, key = handler.path.partition("?")[0].strip("/").partition("/")
+            self.source.PutObject(_Silent(handler), bucket, key, handler.body)
+            return drop(handler)
+
+        for number, before in ((1, "NOT_CREATED"), (2, "DELETE_CONFIRMED")):
+            for stored in (True, False):
+                with self.subTest(number=number, stored=stored):
+                    self.start()
+
+                    def answer(handler, number=number, stored=stored):
+                        if self.source.operations().count("PutObject") == number:
+                            return store_and_drop(handler) if stored else drop(handler)
+
+                    self.source.answers["PutObject"] = answer
+                    engine, result = self.go(CHANGES)
+                    self.assertEqual(result["reason"], "connectivity_failure")
+                    if number == 1 and stored:
+                        self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
+                    else:
+                        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+                        again = self.engine(CHANGES)
+                        self.assertEqual(again.reconcile_and_cleanup(3600)[0], "UNKNOWN")
+                        again = self.engine(CHANGES)
+                        # Never created is nothing to clean up; the other was deleted.
+                        self.assertEqual(again.reconcile_and_cleanup(0)[0], "NOT_REQUIRED" if before == "NOT_CREATED" else "SUCCEEDED")
+                        self.assertEqual({state for _, state in self.states(again)}, {before})
+                    self.assert_empty()
+
+    def test_late_write_after_the_first_cleanup_is_found(self):
+        def lose_the_second(handler):
+            if self.source.operations().count("PutObject") == 2:
+                self.late = (handler.path.strip("/").partition("/")[2], handler.body,
+                             {k.lower(): v for k, v in handler.headers.items() if k.lower().startswith("x-amz-meta-")})
+                return drop(handler)
+
+        self.source.answers["PutObject"] = lose_the_second
+        _, result = self.go(CHANGES)
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        key, body, metadata = self.late
+        self.source.add_version(BUCKET, key, body, metadata)
+        self.source.travel("write", BUCKET, key, self.source.history[BUCKET][key][-1])
+        self.assertEqual(self.engine(CHANGES).reconcile_and_cleanup(0)[0], "SUCCEEDED")
+        self.assert_empty()
+
+    def test_someone_else_removed_the_file(self):
+        def vanish(handler):
+            for stub in (self.source, self.target):
+                stub.history[BUCKET].clear()
+
+        self.target.answers["GetObject"] = vanish
+        engine, result = self.go(ONE_WAY)
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        self.assertIn(("lab-b", "MISSING"), self.states(engine))
+
+    def test_unreachable_destination_deletes_nothing(self):
+        def unreachable(handler):
+            if "GetObject" in self.target.operations():
+                return drop(handler)
+
+        self.target.answers["ListObjectVersions"] = unreachable
+        _, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("DeleteObject", self.source.operations())
+        self.target.answers.clear()
+        self.assertEqual(self.engine().reconcile_and_cleanup(0)[0], "SUCCEEDED")
+        self.assert_empty()
+
+    def test_reconcile_refuses_another_second_cluster(self):
+        self.source.held = []
+        self.go()
+        engine = self.engine()
+        self.target.deployment_id = "someone-elses"
+        with self.assertRaises(RunConflict):
+            engine.reconcile_and_cleanup(0)
+        self.assertNotIn("DeleteObject", self.source.operations())
+
+    def test_stopped_after_each_change_then_reconciled(self):
+        """The process dies right after the service has applied a change, whichever it is."""
+        for scenario in TESTS:
+            self.start()
+            self.go(scenario)
+            count = sum(o in ("PutObject", "DeleteObject", "PutObjectTagging") for s in (self.source, self.target) for o in s.operations())
+            self.assertGreater(count, 2)
+            for stop_at in range(1, count + 1):
+                with self.subTest(scenario=scenario, stop_at=stop_at):
+                    self.start()
+                    engine, changes = self.engine(scenario), [0]
+                    for adapter in (engine.adapter, engine.peer):
+                        real = adapter._send
+
+                        def dies(operation, *rest, real=real, **parameters):
+                            answer = real(operation, *rest, **parameters)
+                            if operation in ("put_object", "delete_object", "put_object_tagging"):
+                                changes[0] += 1
+                                if changes[0] == stop_at:
+                                    raise SimulatedInterruption
+                            return answer
+
+                        adapter._send = dies
+                    with self.assertRaises(SimulatedInterruption):
+                        engine.run()
+                    self.assertIn(self.engine(scenario).reconcile_and_cleanup(0)[0], ("SUCCEEDED",))
+                    self.assert_empty()
+
+
+class _Silent:
+    """Lets the stand-in do its work without sending the answer."""
+
+    def __init__(self, handler):
+        self.headers, self.query, self.command = handler.headers, handler.query, "HEAD"
+
+    def __getattr__(self, name):
+        return lambda *_: None
+
+
+class WaitTests(unittest.TestCase):
+    def test_asks_once_more_when_the_time_is_up(self):
+        clock, answers = [0.0], []
+
+        def look():
+            answers.append(clock[0])
+            return clock[0] >= 5
+
+        with patch.object(replication.time, "monotonic", lambda: clock[0]), \
+                patch.object(replication.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            self.assertTrue(replication.wait_for(look, 5))
+            self.assertEqual(answers[-1], 5)
+            clock[0], count = 100.0, len(answers)
+            self.assertFalse(replication.wait_for(lambda: answers.append(clock[0]), 300))
+            self.assertEqual(answers[-1], 400)
+            self.assertLess(len(answers) - count, 45)

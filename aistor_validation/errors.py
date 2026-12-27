@@ -23,6 +23,13 @@ class AdapterError(RuntimeError):
         return self.refused or not self.may_have_applied
 
 
+class SetupNotAsApproved(AdapterError):
+    """What was set up by hand differs from the profile. Found before anything was written."""
+
+    code = "SetupNotAsApproved"
+    category = "setup"
+
+
 class ProductError(AdapterError):
     """The service answered, and the answer was wrong for a supported request."""
 

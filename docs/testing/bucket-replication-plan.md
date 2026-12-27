@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far), without an independent review. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -26,10 +26,10 @@ Creating a rule also stores the address and password of the other cluster, and n
 
 | Where | What | Who may use it |
 |---|---|---|
-| Both clusters | Bucket `avf-repl-oneway`, with versioning. Step 2 adds `avf-repl-twoway` | Only these tests |
+| Both clusters | Bucket `avf-repl-oneway`, with versioning and the tag `avf-fixed-bucket=replication`. An administrator sets both, because `avf-runner` may not. Step 2 adds `avf-repl-twoway` | Only these tests |
 | `cl2miniossl` | User [`avf-replica`](../../examples/replication-policies/avf-replica.json), used by `cl1miniossl` to deliver the copies. It reaches only `avf-repl-*` buckets. Step 2 needs one on `cl1miniossl` too | Only the other cluster |
 | `cl2miniossl` | User `avf-runner`, with its own secret ([how](../operations/runner-credential.md)) | The framework |
-| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. That `Deny` is not in the example policy yet, and must be on the cluster before those buckets exist | The framework |
+| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from creating, deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. [The example policy](../../examples/runner-policy.json) has all this, but no cluster has it yet; it must be there before those buckets exist | The framework |
 | `cl1miniossl` | The rule, for all files, including delete markers and permanent deletes | – |
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
@@ -44,7 +44,7 @@ Exact commands are written and reviewed before anyone runs them. The rule must b
 |---|---|---|
 | `REPL-BKT-001` | Write on `cl1miniossl`: small and empty files, one uploaded in parts, metadata, tags | Same content, metadata and tags on `cl2miniossl` |
 | `REPL-BKT-003` | Overwrite a file, change its tags, delete it, and permanently delete one version | Same versions in the same order. Both kinds of delete are copied |
-| `REPL-BKT-003` | Write one file directly on `cl2miniossl` | It does not appear on `cl1miniossl`, because the rule is one-way |
+| `REPL-BKT-009` | Write one file directly on `cl2miniossl` | It does not appear on `cl1miniossl`, because the rule is one-way |
 | `REPL-BKT-005` (step 2) | Write different files on both sides, then the same file on both at nearly the same time | Different files: both sides have both. Same file: both sides end up **equal**. Which one wins is recorded, because the AIStor pages read for this plan do not say |
 | `REPL-BKT-005` (step 2) | Wait after everything has arrived, and count versions again | No new versions, so copies do not circle between the clusters |
 
@@ -87,18 +87,42 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 
 | Part | Size of the change |
 |---|---|
-| Versions: register, read, list and delete each one | *Done for buckets that a run creates.* In a fixed bucket, ownership cannot rest on the bucket's mark |
-| A profile and an engine run with two clusters | Large |
-| Fixed buckets that a run uses but does not own | Medium; a new ownership rule, so it needs a decision record. It must also settle when a delete marker, which carries no mark, is ours |
-| Waiting with a limit, and measured times | Small |
-| A stand-in with two clusters that copies late, wrongly, twice or never | Medium; every trap above needs a test that fails without its check |
+| Versions: register, read, list and delete each one | *Done for buckets that a run creates.* For fixed buckets see below |
+| A profile and an engine run with two clusters | *Done, not reviewed* |
+| Fixed buckets that a run uses but does not own | *Done, not reviewed*; the rule is proposed in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
+| Waiting with a limit, and measured times | *Done, not reviewed* |
+| A stand-in with two clusters that copies late, wrongly, twice or never | *Done, not reviewed* |
+| [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | Small. **Until then the framework refuses these tests on a real cluster** |
+| Uploads in parts into a fixed bucket | Medium; an unfinished upload there needs an ownership rule too |
+
+## What step 1 covers so far
+
+`REPL-BKT-001`, `REPL-BKT-003` and `REPL-BKT-009` are built. Differences from the plan above:
+
+- **No uploads in parts yet.** Production uses them, so they must follow.
+- The rule's setting for permanent deletes cannot be read: neither S3 nor the AIStor pages describe it in the answer. `REPL-BKT-003` shows it by what happens.
+- Times are upper bounds. The framework asks less and less often, at most ten seconds apart, and records when it first saw the copy.
+- AWS gives no time for a copy, and never copies a permanent delete. Those checks cite no AWS page, so `REPL-BKT-001`, `REPL-BKT-003` and `REPL-BKT-009` are not compared with AWS as a whole.
+
+The profile has both clusters, the source first, and names what was approved:
+
+```json
+"replication": {
+  "source": "cl1miniossl", "destination": "cl2miniossl",
+  "bucket": "avf-repl-oneway", "rule_destination": "<ARN shown by get-bucket-replication after the setup>"
+}
+```
+
+A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run` and `--peer-probe-run`. `run-all` does not include these tests.
+
+**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, the form of the ARN and of the filter in the answer, and whether a copy of a delete marker is listed under the same ID.
 
 ## Order of work
 
 1. *Done.* The owner answers the questions below.
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
-4. Build step 1 against the stand-in, then an independent review and fixes.
+4. Build step 1 against the stand-in (*done, except for uploads in parts and the confirmation*), then an independent review and fixes.
 5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
 
 Each contact with a cluster needs the owner's go-ahead.

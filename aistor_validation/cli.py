@@ -69,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--output-dir", type=Path, required=True, help="local directory for run evidence")
     for command in (run, every, reconcile, check):
         command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
+    for command in (run, reconcile, check):
+        command.add_argument("--real-peer", metavar="ALIAS", help="required with a real replication profile: repeat the second cluster's alias")
+    run.add_argument("--peer-probe-run", metavar="RUN_ID", help="passing ownership probe on the second cluster of a replication profile")
     every.add_argument("--summary-id", help="optional name of the summary and start of each run ID; generated when omitted")
     run.add_argument("--scenario", choices=sorted(RUNNABLE), default=SCENARIO_ID)
     run.add_argument("--probe-run", metavar="RUN_ID", help="passing ownership probe on this cluster; needed for other real scenarios")
@@ -106,6 +109,16 @@ def _resolve_credentials(profile: dict[str, Any]) -> Credentials | None:
     return load_credentials(cluster["credentials"]["tenant"]) if "endpoint" in cluster else None
 
 
+def _resolve_peer(profile: dict[str, Any], runner: Credentials | None) -> Credentials | None:
+    """The credential of the second cluster of a replication profile."""
+    if "replication" not in profile["environment"]:
+        return None
+    peer = load_credentials(profile["environment"]["clusters"][1]["credentials"]["tenant"])
+    if runner is None or peer.secret_key == runner.secret_key:
+        raise CredentialError("each cluster needs its own secret")
+    return peer
+
+
 def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None, needed: bool) -> dict[str, Credentials]:
     """``needed`` is False for reconcile and export: they send nothing as a tenant, and cleanup must not wait for these files."""
     users = profile["environment"]["clusters"][0].get("tenant_users", {})
@@ -122,9 +135,9 @@ def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None, needed
     return tenants
 
 
-def _resolve_known_secrets(credentials: Credentials | None, tenants: dict[str, Credentials]) -> tuple[str, ...]:
+def _resolve_known_secrets(credentials: Credentials | None, tenants: dict[str, Credentials], peer: Credentials | None = None) -> tuple[str, ...]:
     """Every value that output must hide."""
-    return tuple(value for owner in (credentials, *tenants.values()) if owner for value in owner.secret_values())
+    return tuple(value for owner in (credentials, peer, *tenants.values()) if owner for value in owner.secret_values())
 
 
 def _connect_tenants(
@@ -133,9 +146,9 @@ def _connect_tenants(
     return {name: _connect(args, profile, credentials) for name, credentials in tenants.items()}
 
 
-def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Credentials | None) -> Any:
+def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Credentials | None, cluster_index: int = 0) -> Any:
     """Build the adapter. Sends nothing."""
-    cluster, limits = profile["environment"]["clusters"][0], profile["environment"]["limits"]
+    cluster, limits = profile["environment"]["clusters"][cluster_index], profile["environment"]["limits"]
     simulated_identity = getattr(args, "simulated_identity", None)
     if credentials is None:
         if args.command == "check-target":
@@ -263,11 +276,12 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
     if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id)
     labels = {"simulated identity": getattr(args, "simulated_identity", None), "exporter": getattr(args, "exported_by", None),
-              "real cluster": getattr(args, "real_cluster", None)}
+              "real cluster": getattr(args, "real_cluster", None), "second real cluster": getattr(args, "real_peer", None)}
     profile, profile_sha256 = load_profile(args.profile)
     credentials = _resolve_credentials(profile)
     tenants = _resolve_tenants(profile, credentials, needed=args.command in ("run", "run-all", "check-target"))
-    output.known_secrets = _resolve_known_secrets(credentials, tenants)  # before anything else is printed
+    peer = _resolve_peer(profile, credentials)
+    output.known_secrets = _resolve_known_secrets(credentials, tenants, peer)  # before anything else is printed
     if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id, output.known_secrets)
     for name, label in labels.items():
@@ -275,6 +289,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
             not LABEL_PATTERN.fullmatch(label) or sanitize(label, output.known_secrets) != label
         ):
             raise RunConflict(f"{name} must be a plain label, not credential material")
+    if args.command == "run-all" and peer:
+        raise RunConflict("run-all needs a profile with one cluster")
     if args.command == "run-all":
         return _run_all(args, output, profile, profile_sha256, credentials, tenants)
     adapter = _connect(args, profile, credentials)
@@ -292,11 +308,14 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         scenario_id=getattr(args, "scenario", SCENARIO_ID),
         real_cluster=getattr(args, "real_cluster", None),
         probe_run=getattr(args, "probe_run", None),
+        peer=_connect(args, profile, peer, 1) if peer else None,
+        real_peer=getattr(args, "real_peer", None),
+        peer_probe_run=getattr(args, "peer_probe_run", None),
     )
     if args.command == "check-target":
         facts = engine.check_target()
         output.emit(facts)
-        return 0 if facts["identity_matches"] else 1
+        return 0 if facts["identity_matches"] and facts.get("peer", facts)["identity_matches"] else 1
     if args.command == "export":
         package, digest = engine.export(args.destination)
         output.emit(

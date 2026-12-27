@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .evidence import ACCESS_KEY_PATTERN, is_sensitive_name
+from .registry import FIXED_BUCKET
 
 
 REFERENCE_PATTERN = re.compile(
@@ -30,7 +31,9 @@ ENVIRONMENT_FIELDS = {
     "runner_id_sha256",
     "clusters",
     "limits",
+    "replication",
 }
+REPLICATION_FIELDS = {"source", "destination", "bucket", "rule_destination"}
 ATTESTATION_FIELDS = {
     "cluster_identity",
     "attested_by",
@@ -104,7 +107,9 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
     clusters = environment.get("clusters")
     if not isinstance(clusters, list) or not clusters or not all(isinstance(cluster, dict) for cluster in clusters):
         raise ProfileError("environment.clusters is required")
-    if any("endpoint" in cluster for cluster in clusters):
+    if "replication" in environment:
+        _validate_replication(environment["replication"], clusters)
+    elif any("endpoint" in cluster for cluster in clusters):
         if len(clusters) != 1:
             raise ProfileError("a profile with an endpoint must define exactly one cluster")
     elif len(clusters) != 2:
@@ -144,6 +149,23 @@ def validate_profile(profile: Any, *, now: datetime | None = None) -> None:
     _reference(profile.get("test_identity_alias"), "test_identity_alias")
     if "endpoint" in clusters[0] and profile["test_identity_alias"].startswith("fake://"):
         raise ProfileError("test_identity_alias must be a secretref:// reference when a cluster has an endpoint")
+
+
+def _validate_replication(value: Any, clusters: list[dict[str, Any]]) -> None:
+    """Two real clusters, in the direction in which files are copied."""
+    location = "environment.replication"
+    _fields(value, REPLICATION_FIELDS, location)
+    if [cluster.get("alias") for cluster in clusters] != [value.get("source"), value.get("destination")]:
+        raise ProfileError(f"{location} must name the two clusters, the source first")
+    if len({str(cluster.get("endpoint")).rstrip("/").casefold() for cluster in clusters}) != 2 or not all("endpoint" in c for c in clusters):
+        raise ProfileError(f"{location} needs two clusters, each with its own endpoint")
+    if len({str(cluster.get("credentials")) for cluster in clusters}) != 2 or any("tenant_users" in c for c in clusters):
+        raise ProfileError(f"{location} needs a separate credential for each cluster, and no tenant users")
+    if not isinstance(value.get("bucket"), str) or not FIXED_BUCKET.fullmatch(value["bucket"]):
+        raise ProfileError(f"{location}.bucket must be avf-repl- and up to 20 lowercase letters or digits")
+    destination = value.get("rule_destination")
+    if not isinstance(destination, str) or not re.fullmatch(r"arn:[A-Za-z0-9:_./-]{1,200}", destination):
+        raise ProfileError(f"{location}.rule_destination must be the ARN in the approved rule")
 
 
 def _validate_connection(cluster: dict[str, Any], location: str) -> None:

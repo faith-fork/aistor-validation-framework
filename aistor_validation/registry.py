@@ -14,9 +14,12 @@ from .evidence import sanitize
 
 # An "upload" is an unfinished multipart upload. It takes space but no object listing shows it.
 # "versions" are all versions and delete markers of one name, in a bucket that keeps versions.
+# "replicated" is the same in a fixed bucket, which the run uses but does not own (ADR-0008).
 CLEANUP_ACTIONS = {
     "bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload", "versions": "s3:DeleteObjectVersion",
+    "replicated": "s3:DeleteObjectVersion",
 }
+FIXED_BUCKET = re.compile(r"avf-repl-[a-z0-9]{1,20}")  # set up by hand and never deleted by a run
 TENANTS = ("tenant-a", "tenant-b", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
 RECORD_FIELDS = {
     "resource_id",
@@ -191,6 +194,10 @@ class ResourceRegistry:
         ):
             raise OwnershipViolation("resource registry record is invalid")
         bucket, separator, key = record["name"].partition("/")
+        if record["resource_type"] == "replicated":
+            if not FIXED_BUCKET.fullmatch(bucket) or not key.startswith(self.prefix):
+                raise OwnershipViolation("resource name is outside this run's scope")
+            return
         in_scope = bucket.startswith((self.prefix, *map(self.tenant_prefix, TENANTS))) and (
             key.startswith(self.prefix) if record["resource_type"] != "bucket" else not separator
         )

@@ -24,6 +24,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [ADR-0005 AWS parity as its own result](decisions/ADR-0005-aws-parity-model.md)
 - [ADR-0006 Tenancy and identity](decisions/ADR-0006-tenancy-and-identity.md)
 - [ADR-0007 Bucket ownership marker](decisions/ADR-0007-bucket-ownership-marker.md)
+- [ADR-0008 Fixed replication buckets](decisions/ADR-0008-fixed-replication-buckets.md) (proposed)
 
 ## Design specifications
 - [Capability catalogue](design/capability-catalogue.md)

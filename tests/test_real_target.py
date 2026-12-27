@@ -751,5 +751,83 @@ class ProfileTests(RealTargetTestCase):
         self.assertIn("does not match", self.refused(profile))
 
 
+
+class TwoClusterTests(RealTargetTestCase):
+    """Replication profiles. No run gets past the gate yet, because these tests are high-risk."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = Stub(CERTIFICATE)
+        self.addCleanup(self.other.close)
+        self.other.deployment_id, self.other.secret_key = "fake-deployment-b", SECRET + "-b"
+        self.write_tenant("lab-b", "avf-runner", SECRET + "-b")
+        self.use_two()
+
+    def use_two(self, reference="secretref://lab-b"):
+        profile = self.make_profile(attested=False)
+        environment = profile["environment"]
+        first = environment["clusters"][0]
+        environment["clusters"].append(
+            {**first, "alias": "lab-b", "expected_identity": "fake-deployment-b", "endpoint": self.other.url, "credentials": {"tenant": reference}})
+        environment["replication"] = {"source": ALIAS, "destination": "lab-b", "bucket": "avf-repl-oneway", "rule_destination": "arn:x"}
+        digest = profile_content_sha256(profile)
+        for cluster in environment["clusters"]:
+            cluster["disposable_attestation"] = {
+                "cluster_identity": cluster["expected_identity"], "attested_by": "tester", "attested_at_utc": "2026-01-01T00:00:00Z",
+                "profile_revision": environment["profile_revision"], "profile_content_sha256": digest,
+                "no_customer_data_or_preservation_workloads": True,
+            }
+        self.profile = profile
+
+    def test_both_clusters_must_be_named(self):
+        for extra in ((), ("--real-peer", ALIAS), ("--real-peer", "lab-c")):
+            with self.subTest(extra):
+                self.assertEqual(self.cli("check-target", *extra)[0], 2)
+        self.assertEqual((self.stub.requests, self.other.requests), ([], []))
+        code, out = self.cli("check-target", "--real-peer", "lab-b")[:2]
+        self.assertEqual(code, 0, out)
+        self.assertIn("fake-deployment-b", out if isinstance(out, str) else json.dumps(out))
+        self.other.deployment_id = "someone-elses"
+        self.assertEqual(self.cli("check-target", "--real-peer", "lab-b")[0], 1)
+
+    def test_replication_is_refused_even_if_it_were_allowed_on_a_real_cluster(self):
+        arguments = ("--scenario", "REPL-BKT-001", "--real-peer", "lab-b", "--probe-run", "p1", "--peer-probe-run", "p2")
+        self.assertEqual(self.cli("run", *arguments)[0], 2)
+        with patch.dict(SCENARIOS, {"REPL-BKT-001": replace(SCENARIOS["REPL-BKT-001"], on_real_cluster=True)}):
+            code, out = self.cli("run", *arguments)[:2]
+        self.assertEqual(code, 2)
+        self.assertIn("high-risk", out if isinstance(out, str) else json.dumps(out))
+        self.assertEqual((self.stub.requests, self.other.requests), ([], []))
+
+    def test_other_tests_need_the_probe_of_the_second_cluster_too(self):
+        code, out = self.cli("run", "--scenario", OBJECT_ID, "--real-peer", "lab-b", "--probe-run", "p1")[:2]
+        self.assertEqual(code, 2)
+        self.assertIn("peer-probe-run", out if isinstance(out, str) else json.dumps(out))
+        # The probe of the first cluster proves nothing about the second.
+        self.assertEqual(self.cli("run", "--real-peer", "lab-b", run_id="p1")[0], 0)
+        self.assertEqual(self.cli("run", "--scenario", OBJECT_ID, "--real-peer", "lab-b", "--probe-run", "p1",
+                                  "--peer-probe-run", "p1", run_id="r2")[0], 1)
+        self.assertEqual(read_json(self.output / "r2" / "run.json")["scenarios"][0]["reason"], "ownership_probe_not_passed_here")
+        self.assertNotIn("PutObject", self.stub.operations())
+
+    def test_each_cluster_needs_its_own_secret(self):
+        self.write_tenant("lab-b", "avf-runner", SECRET)
+        self.assertEqual(self.cli("check-target", "--real-peer", "lab-b")[0], 2)
+        self.assertEqual((self.stub.requests, self.other.requests), ([], []))
+
+    def test_run_all_needs_a_profile_with_one_cluster(self):
+        path = self.dir / "profile.json"
+        path.write_text(json.dumps(self.profile))
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = cli.main(["run-all", "--profile", str(path), "--output-dir", str(self.output), "--real-cluster", ALIAS])
+        self.assertEqual(code, 2)
+        self.assertIn("one cluster", out.getvalue())
+
+    def test_an_attestation_for_only_one_cluster_is_refused(self):
+        del self.profile["environment"]["clusters"][1]["disposable_attestation"]
+        self.assertEqual(self.cli("check-target", "--real-peer", "lab-b")[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

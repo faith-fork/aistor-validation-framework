@@ -44,6 +44,11 @@ class Stub:
         self.versioned = False  # only the headers of a bucket that keeps versions; "history" really keeps them
         self.history = {}  # bucket with versioning switched on: name: versions, the oldest first; no body: a delete marker
         self.delete_markers = set()
+        self.version_prefix = "version"
+        self.copies = {}  # bucket: the other Stub, to which its changes are copied
+        self.rules = {}  # bucket: XML of its replication configuration
+        self.copy_fault = None  # function(change, version): what to copy instead, "never", or None for "as it is"
+        self.held = None  # a list: changes wait there until deliver()
         self.repeat_create_succeeds = False
         stub = self
 
@@ -93,6 +98,8 @@ class Stub:
         ] + kind + ("Tagging" if "tagging" in url.query else "")
         if "versioning" in query:
             operation += "Versioning"
+        if "replication" in query:
+            operation = "GetBucketReplication"
         if url.path == "/minio/admin/v4/info":
             operation = "ServerInfo"
         elif operation == "HeadBucket" and not bucket.startswith("avf-"):
@@ -271,10 +278,20 @@ class Stub:
         send(handler, 200, b"<CopyObjectResult><ETag>\"stub\"</ETag></CopyObjectResult>", self.version())
 
     def PutObjectTagging(self, handler, bucket, key, body):
+        if "versionId" in handler.query:
+            if version := self.version_of(handler, bucket, key):
+                version["tags"] = read_tags(body)
+                send(handler, 200, headers={"x-amz-version-id": version["id"]})
+                self.travel("tags", bucket, key, version)
+            return
         self.tags[(bucket, key)] = read_tags(body)
         send(handler, 200)
 
     def GetObjectTagging(self, handler, bucket, key, body):
+        if "versionId" in handler.query:
+            if version := self.version_of(handler, bucket, key):
+                send(handler, 200, tagging(version.get("tags", {})), {"x-amz-version-id": version["id"]})
+            return
         send(handler, 200, tagging(self.tags.get((bucket, key), {})))
 
     def DeleteObjectTagging(self, handler, bucket, key, body):
@@ -350,10 +367,46 @@ class Stub:
 
     def add_version(self, bucket, key, body=None, metadata=None):
         """Without a body, a delete marker."""
-        version = {"id": f"version-{len(self.requests)}", "body": body, "metadata": metadata}
+        version = {"id": f"{self.version_prefix}-{len(self.requests)}", "body": body, "metadata": metadata}
         self.history[bucket].setdefault(key, []).append(version)
         self.show_current(bucket, key)
         return version["id"]
+
+    # Copies to another Stub. A change is "write", "tags" or "delete".
+
+    def travel(self, change, bucket, key, version):
+        if bucket not in self.copies:
+            return
+        version["status"] = "PENDING"
+        if self.held is not None:
+            self.held.append((change, bucket, key, version))
+        else:
+            self.copy(change, bucket, key, version)
+
+    def deliver(self):
+        held, self.held = self.held, None
+        for change in held:
+            self.copy(*change)
+
+    def copy(self, change, bucket, key, version):
+        there = self.copies[bucket].history[bucket]
+        sent = self.copy_fault(change, version) if self.copy_fault else None
+        if sent == "never":
+            return
+        version["status"] = "COMPLETED"
+        if sent == "lost":
+            return
+        others = [v for v in there.get(key, []) if v["id"] != version["id"]]
+        if change != "delete":
+            place = [v["id"] for v in there.get(key, [])]
+            others.insert(place.index(version["id"]) if version["id"] in place else len(others), {**version, "status": "REPLICA", **(sent or {})})
+        there[key] = others
+        self.copies[bucket].show_current(bucket, key)
+
+    def GetBucketReplication(self, handler, bucket, key, body):
+        if bucket not in self.rules:
+            return send(handler, 404, error("ReplicationConfigurationNotFoundError"))
+        send(handler, 200, self.rules[bucket].encode())
 
     def show_current(self, bucket, key):
         """Requests that name no version see only the newest one."""
@@ -438,6 +491,9 @@ class Stub:
                 return send(handler, 400, error("BadDigest"))
         if bucket in self.history:
             version = self.add_version(bucket, key, body, sent_metadata(handler))
+            stored = self.history[bucket][key][-1]
+            stored["tags"] = dict(parse_qsl(handler.headers.get("x-amz-tagging", "")))
+            self.travel("write", bucket, key, stored)
             return send(handler, 200, headers={"ETag": '"stub"', "x-amz-version-id": version})
         self.objects[(bucket, key)] = (body, sent_metadata(handler))
         self.checksums[(bucket, key)] = sent
@@ -471,7 +527,7 @@ class Stub:
     def HeadObject(self, handler, bucket, key, body):
         if "versionId" in handler.query:
             if version := self.version_of(handler, bucket, key):
-                send(handler, 200, version["body"], {**version["metadata"], "x-amz-version-id": version["id"]})
+                send(handler, 200, version["body"], {**version["metadata"], "x-amz-version-id": version["id"], "x-amz-replication-status": version.get("status")})
             return
         stored = self.objects.get((bucket, key))
         if stored is None:
@@ -484,12 +540,16 @@ class Stub:
     def DeleteObject(self, handler, bucket, key, body):
         if wanted := handler.query.get("versionId"):
             versions = self.history.get(bucket, {}).get(key, [])
+            gone = [version for version in versions if version["id"] == wanted]
             versions[:] = [version for version in versions if version["id"] != wanted]
             if bucket in self.history:
                 self.show_current(bucket, key)
+            for version in gone:
+                self.travel("delete", bucket, key, version)
             return send(handler, 204, headers={"x-amz-version-id": wanted})
         if bucket in self.history:
             version = self.add_version(bucket, key)
+            self.travel("write", bucket, key, self.history[bucket][key][-1])
             return send(handler, 204, headers={"x-amz-delete-marker": "true", "x-amz-version-id": version})
         self.objects.pop((bucket, key), None)
         if self.versioned:
