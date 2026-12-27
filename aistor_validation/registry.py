@@ -194,7 +194,7 @@ class ResourceRegistry:
         ):
             raise OwnershipViolation("resource registry record is invalid")
         bucket, separator, key = record["name"].partition("/")
-        if record["resource_type"] == "replicated":
+        if record["resource_type"] == "replicated" or (record["resource_type"] == "upload" and FIXED_BUCKET.fullmatch(bucket)):
             if not FIXED_BUCKET.fullmatch(bucket) or not key.startswith(self.prefix):
                 raise OwnershipViolation("resource name is outside this run's scope")
             return

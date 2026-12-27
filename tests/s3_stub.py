@@ -302,7 +302,8 @@ class Stub:
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
         upload_id = f"upload-{len(self.requests)}"
-        self.uploads[upload_id] = {"name": (bucket, key), "metadata": sent_metadata(handler), "parts": {}}
+        self.uploads[upload_id] = {"name": (bucket, key), "metadata": sent_metadata(handler), "parts": {},
+                                   "tags": dict(parse_qsl(handler.headers.get("x-amz-tagging", "")))}
         send(handler, 200, f"<R><UploadId>{upload_id}</UploadId></R>".encode())
 
     def upload(self, handler, bucket, key):
@@ -353,8 +354,15 @@ class Stub:
             return send(handler, 400, error("InvalidPart"))
         if any(len(parts[n]) < self.smallest_part for n in numbers[:-1]):
             return send(handler, 400, error("EntityTooSmall"))
-        self.objects[(bucket, key)] = (b"".join(parts[n] for n in numbers), upload["metadata"])
         del self.uploads[handler.query["uploadId"]]
+        content = b"".join(parts[n] for n in numbers)
+        if bucket in self.history:
+            version = self.add_version(bucket, key, content, upload["metadata"])
+            stored = self.history[bucket][key][-1]
+            stored["tags"] = upload["tags"]
+            self.travel("write", bucket, key, stored)
+            return send(handler, 200, b'<R><ETag>"stub-2"</ETag></R>', {"x-amz-version-id": version})
+        self.objects[(bucket, key)] = (content, upload["metadata"])
         send(handler, 200, b'<R><ETag>"stub-2"</ETag></R>', self.version())
 
     def PutBucketVersioning(self, handler, bucket, key, body):

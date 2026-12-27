@@ -24,6 +24,7 @@ COPY_LIMIT_SECONDS = 300.0  # the owner's limit for one file, 2026-12-27
 FURTHER_WAIT_SECONDS = 10.0  # before "it did not appear" counts
 TOLERANCE_SECONDS = 1.0  # for the answer to the look at the limit itself
 LARGE = bytes(range(256)) * 400
+PARTS = (bytes(range(256)) * 20480, b"small part\n" * 90)  # AWS accepts no part under 5 MiB but the last
 FINAL = {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED"}
 UNKNOWN = {"CREATE_INTENT", "STATE_UNKNOWN"}
 COPIED = {"COMPLETED", "REPLICA"}  # the second if a file came from the other cluster
@@ -101,7 +102,7 @@ class _File:
 
     def put(self, label: str, body: bytes, tags: dict[str, str] | None = None, *, destination: bool = False, **labels: str) -> None:
         run = self.run
-        metadata = {**labels, "stage": label, "test-run-id": run.run_id, "avf-ownership-marker": run.registry.marker}
+        metadata = self._note(label, body, tags, labels)
         if not self.ids:
             run._expect_copy(self.name, on_peer=not destination)
 
@@ -110,13 +111,45 @@ class _File:
             answer.append(run.adapter.put_version(self.bucket, self.key, body, metadata, tags))
 
         answer: list[str | None] = []
-        self.sent[label] = (body, metadata, tags or {})
         with _side(run, destination):
             act = run._change if self.ids else run._create
             act("replicated", self.name, "PutObject", send, content_length=len(body))
-        if answer[0] in (None, "null", *self.ids.values()):
+        self._keep(label, answer[0])
+
+    def put_in_parts(self, label: str, parts: tuple[bytes, ...], tags: dict[str, str] | None = None, **labels: str) -> None:
+        """The first and only version of a file, at the source. Nothing is copied before the upload is completed."""
+        run = self.run
+        metadata = self._note(label, b"".join(parts), tags, labels)
+        # Cleanup finds uploads by listing them. If that is not allowed, stop before there is anything to find.
+        if run._call("ListMultipartUploads", self.name, lambda: run.adapter.list_uploads(self.bucket, self.key)):
+            raise OwnershipViolation("there is an unfinished upload of this name already")
+        upload: list[str] = []
+        sent: list[dict[str, Any]] = []
+        answer: list[str | None] = []
+        run._create("upload", self.name, "CreateMultipartUpload",
+                    lambda: upload.append(run.adapter.create_upload(self.bucket, self.key, metadata, tags)))
+        for number, part in enumerate(parts, start=1):
+            run._change("upload", self.name, "UploadPart",
+                        lambda: sent.append(run.adapter.upload_part(self.bucket, self.key, upload[0], number, part)), content_length=len(part))
+        run._expect_copy(self.name, on_peer=True)
+
+        def complete() -> None:
+            self.written[label] = time.monotonic()
+            answer.append(run.adapter.complete_version(self.bucket, self.key, upload[0], sent))
+
+        run._complete_upload(self.name, complete, into="replicated")
+        self._keep(label, answer[0])
+
+    def _note(self, label: str, body: bytes, tags: dict[str, str] | None, labels: dict[str, str]) -> dict[str, str]:
+        run = self.run
+        metadata = {**labels, "stage": label, "test-run-id": run.run_id, "avf-ownership-marker": run.registry.marker}
+        self.sent[label] = (body, metadata, tags or {})
+        return metadata
+
+    def _keep(self, label: str, version: str | None) -> None:
+        if version in (None, "null", *self.ids.values()):
             raise ProductError("a write did not get a version of its own")
-        self.ids[label] = answer[0]
+        self.ids[label] = version
 
     def listed(self, *, destination: bool = False) -> str:
         """Labels, the newest first. Files and delete markers are listed apart, so markers come last here."""
@@ -231,7 +264,17 @@ def copy_files(run: RunEngine) -> None:
         tags = {"team": "storage", "purpose": "copy test"} if name == "small.txt" else None
         file.put("one", body, tags, color="blue")
         files.append((file, "one"))
+    _check_copies(run, bucket, files)
 
+
+def copy_upload(run: RunEngine) -> None:
+    bucket = check_setup(run)
+    file = _File(run, bucket, "in-parts.bin")
+    file.put_in_parts("one", PARTS, {"team": "storage", "purpose": "copy test"}, color="blue")
+    _check_copies(run, bucket, [(file, "one")])
+
+
+def _check_copies(run: RunEngine, bucket: str, files: list[tuple[_File, str]]) -> None:
     arrived = _check_arrival(run, bucket, files)
     complete = len(arrived) == len(files)
     _check_contents(run, "copies_have_the_same_content", bucket, arrived, complete=complete)
@@ -325,6 +368,7 @@ def clean_up(run: RunEngine, name: str, settle_seconds: float) -> None:
     records = {side: _record(run, name, side) for side in (False, True)}
     if all(record is None or record["state"] in FINAL for record in records.values()):
         return
+    _abort_upload(run, name, settle_seconds)
     seen = {side: _look(run, name, side) for side in (False, True)}
     for side, observed in seen.items():
         if observed["exists"] and (records[side] is None or not run._ours("replicated", observed)):
@@ -353,6 +397,17 @@ def clean_up(run: RunEngine, name: str, settle_seconds: float) -> None:
     _conclude(run, name, settle_seconds)
 
 
+def _upload(run: RunEngine, name: str) -> dict[str, Any] | None:
+    return run.registry.records.get(f"{run.cluster['alias']}:upload:{name}")
+
+
+def _abort_upload(run: RunEngine, name: str, settle_seconds: float) -> None:
+    """First of all: an upload that is still open could become a new version, and that one would be copied."""
+    record = _upload(run, name)
+    if record and record["state"] not in FINAL and run._inspect("upload", name)["exists"]:
+        run._cleanup_resource(record, settle_seconds)
+
+
 def _any(listed: dict[str, list[str]]) -> bool:
     return bool(listed["files"] or listed["markers"])
 
@@ -362,12 +417,14 @@ def _record(run: RunEngine, name: str, destination: bool) -> dict[str, Any] | No
         return run.registry.records.get(f"{run.cluster['alias']}:replicated:{name}")
 
 
-def _look(run: RunEngine, name: str, destination: bool) -> dict[str, Any]:
+def _look(run: RunEngine, name: str, destination: bool, resource_type: str = "replicated") -> dict[str, Any]:
     with _side(run, destination):
-        return run._inspect("replicated", name)
+        return run._inspect(resource_type, name)
 
 
 def _all_copied(run: RunEngine, name: str) -> bool:
+    if _upload(run, name) and _look(run, name, True, "upload")["exists"]:
+        return False  # the source is still sending the copy, in parts too
     source, there = _versions(run, name), _versions(run, name, destination=True)
     return (
         set(source["files"]) <= set(there["files"]) and set(source["markers"]) <= set(there["markers"])

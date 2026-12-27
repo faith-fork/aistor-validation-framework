@@ -15,9 +15,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from . import __version__
+from . import __version__, confirmation
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
-from .config import validate_profile
+from .config import profile_content_sha256, validate_profile
 from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersioned, ProductError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-27.5"
+CATALOGUE_REVISION = "2026-12-27.6"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -119,6 +119,7 @@ class RunEngine:
         peer: S3Adapter | None = None,
         real_peer: str | None = None,
         peer_probe_run: str | None = None,
+        confirmed: dict[str, Any] | None = None,
     ):
         """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias.
 
@@ -126,6 +127,7 @@ class RunEngine:
         ``tenants`` are connections as other users. They never clean up or look at ownership.
         ``peer`` is the profile's second cluster, for replication. ``real_peer`` and ``peer_probe_run`` are the same for it as
         the two above. Such a run holds the locks of both clusters.
+        ``confirmed`` is the content of the confirmation file that a high-risk test needs on real clusters.
         """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
@@ -157,6 +159,7 @@ class RunEngine:
         self.peer_cluster = profile["environment"]["clusters"][1] if peer else None
         self.real_peer = real_peer
         self.peer_probe_run = None if peer_probe_run is None else validate_run_id(peer_probe_run, known_secrets)
+        self.confirmed = confirmed
         self.limits = profile["environment"]["limits"]
         self.adapter.request_timeout_seconds = self.limits["request_timeout_seconds"]
         self.output_dir = Path(output_root) / self.run_id
@@ -253,16 +256,55 @@ class RunEngine:
         except RunnerRefused as exc:
             raise RunConflict(str(exc)) from exc
 
-    def run(self) -> dict[str, Any]:
+    def _refuse_if_not_allowed(self) -> None:
         if self.adapter.execution_target == REAL_TARGET and not self.scenario.on_real_cluster:
             raise RunConflict("this scenario may not run against a real cluster yet")
         if self.adapter.execution_target == "FAKE_ADAPTER" and not self.scenario.in_fake:
             raise RunConflict("the simulated cluster does not support this scenario")
-        if self.scenario.two_clusters:
-            if self.peer is None:
-                raise RunConflict("this scenario needs a profile with two clusters and a replication entry")
-            if self.adapter.execution_target == REAL_TARGET:  # whatever on_real_cluster says
-                raise RunConflict("this scenario is high-risk, and the confirmation it needs is not built yet")
+        if self.scenario.two_clusters and self.peer is None:
+            raise RunConflict("this scenario needs a profile with two clusters and a replication entry")
+
+    def _needs_confirmation(self) -> bool:
+        return self.adapter.execution_target == REAL_TARGET and self.scenario.risk is not None
+
+    def _what_is_confirmed(self) -> dict[str, Any]:
+        """Everything a confirmation must name, except who and when. The releases are known only after the clusters were asked."""
+        both = [(self.cluster, self.adapter), *([(self.peer_cluster, self.peer)] if self.peer else [])]
+        return {
+            "schema_version": 1, "run_id": self.run_id, "catalogue_revision": CATALOGUE_REVISION,
+            "profile_content_sha256": profile_content_sha256(self.profile),
+            "clusters": [{"cluster_identity": c["expected_identity"], "aistor_version": a.aistor_version} for c, a in both],
+            "scenarios": [{"scenario_id": self.scenario_id, "risk": self.scenario.risk}],
+        }
+
+    def confirm(self, confirmed_by: str) -> dict[str, Any]:
+        """The content of a confirmation, made from what the clusters say now. Changes nothing, here or there."""
+        self._refuse_if_not_allowed()
+        if not self._needs_confirmation():
+            raise RunConflict("only a high-risk test on real clusters needs a confirmation")
+        if self.output_dir.exists():
+            raise RunConflict("run ID was already used; choose a new one")
+        facts = self.check_target()
+        if not all(each["identity_matches"] for each in (facts, facts.get("peer", facts))):
+            raise RunConflict("a cluster is not the expected one")
+        document = {**self._what_is_confirmed(), "confirmed_by": confirmed_by, "confirmed_at_utc": utc_now()}
+        if any(cluster["aistor_version"] in (None, "MIXED") for cluster in document["clusters"]):
+            raise RunConflict("the release of a cluster is unknown, or its servers run different ones")
+        return document
+
+    def run(self) -> dict[str, Any]:
+        self._refuse_if_not_allowed()
+        if self._needs_confirmation():
+            if self.confirmed is None:
+                raise RunConflict("this scenario is high-risk: confirm it with the confirm command and name the file with --confirmation")
+            try:
+                confirmation.check(self.confirmed, self._what_is_confirmed(), versions_known=False)
+            except confirmation.ConfirmationError as exc:
+                raise RunConflict(str(exc)) from exc
+            if sanitize(self.confirmed, self.known_secrets) != self.confirmed:
+                raise RunConflict("the confirmation contains credential material")
+        elif self.confirmed is not None:
+            raise RunConflict("a confirmation is only for a high-risk test on real clusters")
         if self.peer and self._needs_probe() and self.peer_probe_run is None:
             raise RunConflict(f"name a passing {PROBE_ID} run on the second cluster with --peer-probe-run first")
         if self._needs_probe() and self.probe_run is None:
@@ -377,6 +419,14 @@ class RunEngine:
                 return self._finish(run_status="ABORTED", reason="tenant_credential_not_as_expected" if wrong else "target_check_failed")
         if self.cancel_requested:
             return self._finish(run_status="CANCELLED", observed_test_outcome="SKIPPED", reason="run_cancelled")
+
+        if self._needs_confirmation():  # as late as possible, because it can expire
+            try:
+                confirmation.check(self.confirmed or {}, self._what_is_confirmed(), versions_known=True)
+            except confirmation.ConfirmationError:
+                return self._finish(run_status="COMPLETED", observed_test_outcome="SKIPPED", reason="confirmation_not_valid")
+            atomic_write_json(self.output_dir / confirmation.FILE_NAME, self.confirmed)
+            self.state["high_risk_confirmation"] = {key: self.confirmed[key] for key in ("confirmed_by", "confirmed_at_utc")}
 
         # Both must exist before RUNNING, so their later absence is detectable.
         self.registry.initialize(marker)
@@ -507,8 +557,9 @@ class RunEngine:
             self._mark_unknown(record["resource_id"])
 
     def _ours(self, resource_type: str, observed: dict[str, Any]) -> bool:
-        """A delete marker cannot carry our marker. In a fixed bucket, a name that the registry accepted then decides."""
-        if resource_type == "replicated" and observed["only_markers"]:
+        """Delete markers and unfinished uploads cannot carry our marker. In a fixed bucket, a name that the registry
+        accepted then decides. In any other bucket, the mark of the bucket itself does."""
+        if (resource_type == "replicated" and observed["only_markers"]) or (resource_type == "upload" and observed.get("in_fixed_bucket")):
             return True
         return observed["ownership_marker"] == self.registry.marker
 
@@ -557,12 +608,12 @@ class RunEngine:
         self.registry.set_state(resource_id, state, unanswered_change_utc=None)
         return response
 
-    def _complete_upload(self, name: str, action: Callable[[], Any], **fields: Any) -> None:
-        """Turn an upload into an object. Only success ends the upload; after a refusal it must still be there."""
+    def _complete_upload(self, name: str, action: Callable[[], Any], into: str = "object", **fields: Any) -> None:
+        """Turn an upload into an object, or into a "replicated" file. Only success ends the upload; after a refusal it must still be there."""
         upload_id = self._owned_in_state("upload", name, "CREATE_CONFIRMED")
         self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=utc_now())
         try:
-            self._create("object", name, "CompleteMultipartUpload", action, **fields)
+            self._create(into, name, "CompleteMultipartUpload", action, **fields)
         except AdapterError as exc:
             if exc.had_no_effect:
                 self.registry.set_state(upload_id, "CREATE_CONFIRMED", completion_unanswered_utc=None)
@@ -684,7 +735,7 @@ class RunEngine:
             else:
                 self._deleted(owned, settle_seconds)
             return
-        if observed["ownership_marker"] != self.registry.marker:
+        if not self._ours(resource_type, observed):
             if uncertain:
                 if observed["ownership_marker"] is not None:
                     self.registry.set_state(resource_id, "NOT_OWNED")
@@ -726,12 +777,11 @@ class RunEngine:
 
     def _conclude_completion(self, upload: dict[str, Any], settle_seconds: float) -> None:
         """The upload is not listed and its completion got no clear answer. Only the object proves that it is over."""
-        completed = any(
-            r["resource_type"] == "object" and r["name"] == upload["name"] and r["state"] in {"DELETE_INTENT", "DELETE_CONFIRMED"}
-            for r in self.registry.ordered_records()
-        )
-        if completed:
+        files = [r for r in self.registry.ordered_records() if r["resource_type"] in ("object", "replicated") and r["name"] == upload["name"]]
+        if any(r["state"] in {"DELETE_INTENT", "DELETE_CONFIRMED"} for r in files):
             self._deleted(upload, settle_seconds)
+        elif any(r["resource_type"] == "replicated" and r["state"] not in {"NOT_CREATED", "MISSING"} for r in files):
+            return  # its copy may take longer than the settle period, and the file must stay until then
         elif self._age_seconds(upload["completion_unanswered_utc"]) >= settle_seconds:
             self.registry.set_state(upload["resource_id"], "MISSING")
 

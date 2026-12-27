@@ -29,6 +29,7 @@ from urllib3.exceptions import HTTPError
 
 from .config import LABEL_PATTERN, is_local_http
 from .credentials import Credentials
+from .registry import FIXED_BUCKET
 from .errors import (
     AdapterError,
     BucketNotEmpty,
@@ -418,9 +419,10 @@ class S3Adapter:
 
     # Upload IDs stay out of the evidence: whoever knows one and may write can add to the upload.
 
-    def create_upload(self, bucket: str, key: str, metadata: dict[str, str]) -> str:
+    def create_upload(self, bucket: str, key: str, metadata: dict[str, str], tags: dict[str, str] | None = None) -> str:
         _owned(bucket, key)
-        upload_id = self._send("create_multipart_upload", Bucket=bucket, Key=key, Metadata=metadata).get("UploadId")
+        more = {"Tagging": urlencode(tags)} if tags else {}
+        upload_id = self._send("create_multipart_upload", Bucket=bucket, Key=key, Metadata=metadata, **more).get("UploadId")
         if not upload_id:
             raise UnexpectedAnswer("the upload was started without an ID")
         return upload_id
@@ -436,13 +438,20 @@ class S3Adapter:
         return {"PartNumber": number, "ETag": answer["ETag"]}
 
     def complete_upload(self, bucket: str, key: str, upload_id: str, parts: list[dict[str, Any]]) -> None:
+        _refuse_versions(self._complete(bucket, key, upload_id, parts))
+
+    def complete_version(self, bucket: str, key: str, upload_id: str, parts: list[dict[str, Any]]) -> str | None:
+        """The same in a bucket that keeps versions. The ID of the new version, or None if the service named none."""
+        return self._complete(bucket, key, upload_id, parts).get("VersionId")
+
+    def _complete(self, bucket: str, key: str, upload_id: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
         _owned(bucket, key)
         answer = self._send(
             "complete_multipart_upload", Bucket=bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts}
         )
         if not answer.get("ETag"):
             raise UnexpectedAnswer("the completion was not confirmed with an ETag")
-        _refuse_versions(answer)
+        return answer
 
     def copy_part(
         self, bucket: str, source: str, key: str, upload_id: str, number: int, first: int, last: int,
@@ -702,6 +711,9 @@ class S3Adapter:
         elif resource_type == "upload":
             # An upload cannot show a marker. It is ours if it is for our key in a bucket with our marker.
             bucket, _, key = name.partition("/")
+            if FIXED_BUCKET.fullmatch(bucket):  # no run's marker is on it, so the caller must decide by the name
+                fixed, upload_ids = self.is_fixed_bucket(bucket), self.list_uploads(bucket, key)
+                return {"exists": bool(upload_ids), "ownership_marker": None, "upload_ids": upload_ids, "in_fixed_bucket": fixed}
             found = self.inspect_resource("bucket", bucket)
             upload_ids = self.list_uploads(bucket, key) if found["exists"] else []
             return {**(found if upload_ids else absent), "upload_ids": upload_ids}

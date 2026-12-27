@@ -634,6 +634,24 @@
               }
             }
           }
+        },
+        "high_risk_confirmation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "confirmed_by",
+            "confirmed_at_utc"
+          ],
+          "properties": {
+            "confirmed_by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "confirmed_at_utc": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+            }
+          }
         }
       }
     },

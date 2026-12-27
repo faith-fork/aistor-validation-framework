@@ -42,8 +42,9 @@ Exact commands are written and reviewed before anyone runs them. The rule must b
 
 | Test | What it does | Expected |
 |---|---|---|
-| `REPL-BKT-001` | Write on `cl1miniossl`: small and empty files, one uploaded in parts, metadata, tags | Same content, metadata and tags on `cl2miniossl` |
+| `REPL-BKT-001` | Write on `cl1miniossl`: small, empty and larger files, metadata, tags | Same content, metadata and tags on `cl2miniossl` |
 | `REPL-BKT-003` | Overwrite a file, change its tags, delete it, and permanently delete one version | Same versions in the same order. Both kinds of delete are copied |
+| `REPL-BKT-010` | Upload one file in parts on `cl1miniossl`, with metadata and tags | Same content, metadata and tags on `cl2miniossl` |
 | `REPL-BKT-009` | Write one file directly on `cl2miniossl` | It does not appear on `cl1miniossl`, because the rule is one-way |
 | `REPL-BKT-005` (step 2) | Write different files on both sides, then the same file on both at nearly the same time | Different files: both sides have both. Same file: both sides end up **equal**. Which one wins is recorded, because the AIStor pages read for this plan do not say |
 | `REPL-BKT-005` (step 2) | Wait after everything has arrived, and count versions again | No new versions, so copies do not circle between the clusters |
@@ -89,21 +90,21 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 |---|---|
 | Versions: register, read, list and delete each one | *Done for buckets that a run creates.* For fixed buckets see below |
 | A profile and an engine run with two clusters | *Done, reviewed; fixes checked only by their author* |
-| Fixed buckets that a run uses but does not own | *Done, reviewed; fixes checked only by their author*; the rule is proposed in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
+| Fixed buckets that a run uses but does not own | *Done, reviewed; fixes checked only by their author*; the owner accepted the rule in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
 | Waiting with a limit, and measured times | *Done, reviewed; fixes checked only by their author* |
 | A stand-in with two clusters that copies late, wrongly, twice or never | *Done, reviewed; fixes checked only by their author* |
-| [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | Small. **Until then the framework refuses these tests on a real cluster** |
-| Uploads in parts into a fixed bucket | Medium; an unfinished upload there needs an ownership rule too |
+| [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | *Done, not reviewed.* These tests still may not run on a real cluster: that needs a review and the owner's approval |
+| Uploads in parts into a fixed bucket | *Done, not reviewed*; its ownership rule is [proposed](../decisions/ADR-0008-fixed-replication-buckets.md) |
 
 ## What step 1 covers so far
 
-`REPL-BKT-001`, `REPL-BKT-003` and `REPL-BKT-009` are built. Differences from the plan above:
+`REPL-BKT-001`, `REPL-BKT-003`, `REPL-BKT-009` and `REPL-BKT-010` are built. Differences from the plan above:
 
-- **No uploads in parts yet.** Production uses them, so they must follow.
+- Uploads in parts have their own test, `REPL-BKT-010`, so that a fault there does not hide the others. It uses two parts of about 5 MiB together, and does not compare the ETag or the number of parts of the copy.
 - The rule's setting for permanent deletes cannot be read: neither S3 nor the AIStor pages describe it in the answer. `REPL-BKT-003` shows it by what happens.
 - Times are upper bounds. They start just before the write and end when the framework first sees the copy. It asks less and less often, with pauses of at most ten seconds.
 - One failed request during these long waits ends the test without a verdict, or the cleanup as `FAILED`. Both are safe: reconcile finishes the cleanup.
-- AWS gives no time for a copy, and never copies a permanent delete. Those checks cite no AWS page, so `REPL-BKT-001`, `REPL-BKT-003` and `REPL-BKT-009` are not compared with AWS as a whole.
+- AWS gives no time for a copy, and never copies a permanent delete. Those checks cite no AWS page, so none of these tests is compared with AWS as a whole.
 
 The profile has both clusters, the source first, and names what was approved:
 
@@ -114,7 +115,7 @@ The profile has both clusters, the source first, and names what was approved:
 }
 ```
 
-A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run` and `--peer-probe-run`. `run-all` does not include these tests.
+A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run`, `--peer-probe-run` and [`--confirmation`](../guides/operator-guide.md#confirm-a-high-risk-run). `run-all` does not include these tests.
 
 **To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, the form of the ARN and of the filter in the answer, whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
 
@@ -123,7 +124,7 @@ A real command must name both: `--real-cluster` and `--real-peer`, with `--probe
 1. *Done.* The owner answers the questions below.
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
-4. Build step 1 against the stand-in (*done, except for uploads in parts and the confirmation*), then an independent review and fixes (*done for what is built*).
+4. Build step 1 against the stand-in (*done*), then an independent review and fixes (*done, except for uploads in parts and the confirmation*).
 5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
 
 Each contact with a cluster needs the owner's go-ahead.

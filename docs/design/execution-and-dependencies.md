@@ -70,7 +70,7 @@ A name alone does not prove ownership: a delete also requires the run's ownershi
 
 - **Unfinished multipart uploads** are registered as `upload`. Completing one sets it to `DELETE_INTENT`, because success makes it disappear; after a refusal it is `CREATE_CONFIRMED` again. Its bucket is not deleted while an upload in it is unresolved, because the upload could then no longer be found. After an unanswered part, an upload stays `DELETE_INTENT` for the settle period.
 - **Versions.** In a bucket that keeps versions, one `versions` record covers all versions and delete markers of one name. Cleanup lists them, deletes each by its ID, and lists again. It does so only if the bucket and every stored version carry our marker: one foreign version, or a bucket that lost its mark, stops the delete of all. A delete marker cannot carry our marker, so for it the marked bucket and our random name decide. The bucket's record notes the request to switch versioning on, before it is sent. From then on the bucket is deleted only after a list of all its versions is empty, whether or not the service would refuse.
-- **Replicated files.** `replicated` records come in pairs, one for each cluster, for a name in a fixed bucket. Rules and order of the deletes: [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md). While a copy may still arrive, the record of the copy is `STATE_UNKNOWN` and nothing is deleted.
+- **Replicated files.** `replicated` records come in pairs, one for each cluster, for a name in a fixed bucket. Rules and order of the deletes: [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md). While a copy may still arrive, the record of the copy is `STATE_UNKNOWN` and nothing is deleted. An `upload` in a fixed bucket is ended before its file is looked at.
 - **Operator resolution.** For `MISSING`, or `STATE_UNKNOWN` without a marker, the operator finds out what happened. They then write the resource name, explanation, time and their name in the deletion record. After that the recovery files may be deleted. The framework never changes such a resource by itself.
 - **Retention contract**, required before any scenario may retain a resource: the scenario declares it in its cleanup contract; the registry record gets a reason and a `retain_until_utc` read back from the cluster; the run is not a clean pass; and after that time `reconcile` checks the marker and deletes the resource like any other. Until this is built, such scenarios may not be added.
 
@@ -81,6 +81,8 @@ An environment marked `DISPOSABLE` requires a recorded operator attestation that
 ### High-risk confirmation
 
 A confirmation records who confirmed, the UTC time, run ID, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels. It is a JSON file, mode 0600, in the exact form of the [schema](../../schemas/high-risk-confirmation-v1.schema.json) ([example](../../examples/high-risk-confirmation.json)). Its path is given when the run starts; the runner reads it once and keeps a copy in the run directory.
+
+The [`confirm` command](../guides/operator-guide.md#confirm-a-high-risk-run) writes it from what the clusters report. One run holds one scenario, so each high-risk run needs its own file. The runner checks it twice: before the first request, without the releases, and again with them just before the test starts. This finds mistakes, not forgery by someone who can write as the runner.
 
 | Rule | Requirement |
 |---|---|
@@ -187,5 +189,5 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; later changes were [reviewed](../reviews/phase-1b-safety-self-review.md) up to `35851dd` | Owner's decision on the later changes |
 | Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only scenarios with `on_real_cluster` set, after the probe has passed there. Used by all real runs | Owner's decision on the later changes |
 | Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
-| High-risk confirmation | Not implemented. High-risk execution is refused | First high-risk scenario |
+| High-risk confirmation | Implemented in `confirmation.py` and tested against two local https servers; not reviewed. Never used on a real cluster | Independent review |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

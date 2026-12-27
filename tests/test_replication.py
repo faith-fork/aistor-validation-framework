@@ -24,7 +24,10 @@ from tests.test_fake_execution import PROFILE, ROOT, RUN_ID, RUN_V2, new_engine,
 from tests.test_s3_adapter import CREDENTIALS, drop
 
 
-FILES, CHANGES, ONE_WAY = TESTS = ("REPL-BKT-001", "REPL-BKT-003", "REPL-BKT-009")
+FILES, CHANGES, ONE_WAY, UPLOAD = TESTS = ("REPL-BKT-001", "REPL-BKT-003", "REPL-BKT-009", "REPL-BKT-010")
+STEPS = {"put_object": "PutObject", "delete_object": "DeleteObject", "put_object_tagging": "PutObjectTagging",
+         "create_multipart_upload": "CreateMultipartUpload", "upload_part": "UploadPart",
+         "complete_multipart_upload": "CompleteMultipartUpload", "abort_multipart_upload": "AbortMultipartUpload"}
 BUCKET, ARN = "avf-repl-oneway", "arn:minio:replication::synthetic-target:avf-repl-oneway"
 OTHER = Credentials("avf-runner-2", "synthetic-second-secret")
 RULE = ("<ReplicationConfiguration><Role></Role><Rule><ID>one</ID><Status>Enabled</Status><Priority>1</Priority>"
@@ -55,7 +58,7 @@ class ReplicationTestCase(unittest.TestCase):
     def profile(self):
         profile = copy.deepcopy(PROFILE)
         environment = profile["environment"]
-        environment["limits"]["request_timeout_seconds"] = 1
+        environment["limits"].update(request_timeout_seconds=1, max_object_size_bytes=6 * 1024 * 1024)
         profile["test_identity_alias"] = "secretref://lab-a"
         for cluster, stub, name in zip(environment["clusters"], (self.source, self.target), ("lab-a", "lab-b")):
             cluster["alias"], cluster["expected_identity"] = name, stub.deployment_id
@@ -95,6 +98,7 @@ class ReplicationTestCase(unittest.TestCase):
     def assert_empty(self):
         for stub in (self.source, self.target):
             self.assertEqual({k: v for k, v in stub.history[BUCKET].items() if v}, {})
+            self.assertEqual(stub.uploads, {})
             self.assertIn(BUCKET, stub.buckets)
             self.assertFalse({"DeleteBucket", "CreateBucket", "PutBucketTagging", "PutBucketVersioning"} & set(stub.operations()))
 
@@ -113,7 +117,7 @@ class PassTests(ReplicationTestCase):
                 self.assertEqual({r["cluster_alias"] for r in report["resource_registry"]}, {"lab-a", "lab-b"})
                 self.assertFalse(SCENARIOS[scenario].on_real_cluster)
                 used = {e["operation"] for e in report["evidence"]}
-                self.assertEqual(used - {"Assertion", "InspectReplicated", "ReadUserPolicy", "CopyArrived", "ChangeArrived"} - {"HeadObjectVersion"},
+                self.assertEqual(used - {"Assertion", "InspectReplicated", "InspectUpload", "ReadUserPolicy", "CopyArrived", "ChangeArrived"} - {"HeadObjectVersion"},
                                  set(SCENARIOS[scenario].operations) - {"HeadObjectVersion"})
                 for record in report["evidence"]:
                     if record["operation"] not in ("Assertion", "ReadUserPolicy", "CopyArrived", "ChangeArrived"):
@@ -123,7 +127,17 @@ class PassTests(ReplicationTestCase):
 
 
 class CheckTests(ReplicationTestCase):
-    def test_wrong_copies_fail_the_right_checks(self):
+    # One test each, so that they can run at the same time.
+    def test_wrong_copies_of_files(self):
+        self.wrong_copies_fail_the_right_checks(FILES)
+
+    def test_wrong_copies_of_changes(self):
+        self.wrong_copies_fail_the_right_checks(CHANGES)
+
+    def test_wrong_copies_of_an_upload(self):
+        self.wrong_copies_fail_the_right_checks(UPLOAD)
+
+    def wrong_copies_fail_the_right_checks(self, wanted):
         def only(kind, answer):
             return lambda change, version: answer if change == kind else None
 
@@ -134,6 +148,10 @@ class CheckTests(ReplicationTestCase):
             (FILES, only("write", "lost"), {"completed_copies_are_there", "copies_arrive_in_time"}),
             (FILES, only("write", {"body": b"other"}), {"copies_have_the_same_content"}),
             (FILES, only("write", {"tags": {}}), {"copies_have_the_same_tags"}),
+            (UPLOAD, only("write", {"body": b"only the first part"}), {"copies_have_the_same_content"}),
+            (UPLOAD, only("write", {"tags": {}}), {"copies_have_the_same_tags"}),
+            (UPLOAD, only("write", {"metadata": {}}), {"copies_have_the_same_metadata"}),
+            (UPLOAD, only("write", "lost"), {"completed_copies_are_there", "copies_arrive_in_time"}),
             (FILES, only("write", {"status": "none"}), {"copies_are_marked_as_replicas"}),
             (CHANGES, only("tags", {"tags": {"state": "first"}}), {"changed_tags_are_copied"}),
             (CHANGES, only("delete", "never"), {"permanent_delete_is_copied", "delete_marker_is_copied"}),
@@ -141,7 +159,7 @@ class CheckTests(ReplicationTestCase):
             (CHANGES, lambda change, version: {"body": b"other"} if version["body"] and b"one" in version["body"] else None,
              {"deletes_keep_the_other_copies"}),
         )
-        for scenario, fault, expected in cases:
+        for scenario, fault, expected in [case for case in cases if case[0] == wanted]:
             with self.subTest(expected):
                 self.start()
                 self.source.copy_fault = fault
@@ -374,8 +392,10 @@ class SetupTests(ReplicationTestCase):
                                      created_at_utc="2026-01-01T00:00:00Z")
 
         register(f"{BUCKET}/{registry.prefix}x")
+        register(f"{BUCKET}/{registry.prefix}x", "upload")
         for name, kind in ((f"{BUCKET}/avf-other", "replicated"), (f"customer/{registry.prefix}x", "replicated"),
                            (f"{registry.prefix}b/{registry.prefix}x", "replicated"), (BUCKET, "replicated"), (BUCKET, "bucket"),
+                           (f"{BUCKET}/avf-other", "upload"), (f"{BUCKET}", "upload"),
                            (f"{BUCKET}/{registry.prefix}x", "object"), (f"{BUCKET}/{registry.prefix}x", "versions")):
             with self.subTest(name=name, kind=kind), self.assertRaises(OwnershipViolation):
                 register(name, kind)
@@ -590,7 +610,7 @@ class CleanupTests(ReplicationTestCase):
         """The process dies right after the service has applied a change, whichever it is."""
         self.start()
         self.go(scenario)
-        count = sum(o in ("PutObject", "DeleteObject", "PutObjectTagging") for s in (self.source, self.target) for o in s.operations())
+        count = sum(o in STEPS.values() for s in (self.source, self.target) for o in s.operations())
         self.assertGreater(count, 2)
         for stop_at in range(1, count + 1):
             with self.subTest(scenario=scenario, stop_at=stop_at):
@@ -601,7 +621,7 @@ class CleanupTests(ReplicationTestCase):
 
                     def dies(operation, *rest, real=real, **parameters):
                         answer = real(operation, *rest, **parameters)
-                        if operation in ("put_object", "delete_object", "put_object_tagging"):
+                        if operation in STEPS:
                             changes[0] += 1
                             if changes[0] == stop_at:
                                 raise SimulatedInterruption
@@ -622,6 +642,9 @@ class CleanupTests(ReplicationTestCase):
 
     def test_one_way_stopped_after_each_change(self):
         self.stop_after_each_change(ONE_WAY)
+
+    def test_upload_stopped_after_each_change(self):
+        self.stop_after_each_change(UPLOAD)
 
 
 class TwelfthReviewTests(ReplicationTestCase):
@@ -824,6 +847,113 @@ class TwelfthReviewTests(ReplicationTestCase):
         mixed.execution_target = "AISTOR"
         with self.assertRaisesRegex(ValueError, "both simulated"):
             self.engine(peer=mixed)
+
+
+class UploadTests(ReplicationTestCase):
+    """Uploads in parts into a bucket that no run owns, and that never goes away."""
+
+    def answer(self, operation, number, answer):
+        def replace(handler):
+            if self.source.operations().count(operation) == number:
+                return answer(handler)
+
+        self.source.answers[operation] = replace
+
+    def open_uploads(self):
+        return [upload["name"] for upload in self.source.uploads.values()]
+
+    def stored_and_dropped(self, operation):
+        def answer(handler):
+            bucket, _, key = handler.path.partition("?")[0].strip("/").partition("/")
+            getattr(self.source, operation)(_Silent(handler), bucket, key, handler.body)
+            return drop(handler)
+        return answer
+
+    def test_failed_part_leaves_no_upload(self):
+        self.answer("UploadPart", 2, drop)
+        engine, result = self.go(UPLOAD)
+        self.assertEqual((result["reason"], result["cleanup_outcome"]), ("connectivity_failure", "UNKNOWN"))  # the part could still arrive
+        self.assertEqual(self.open_uploads(), [])
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_unanswered_start_and_end(self):
+        for operation in ("CreateMultipartUpload", "CompleteMultipartUpload"):
+            for stored in (True, False):
+                with self.subTest(operation=operation, stored=stored):
+                    self.start()
+                    self.answer(operation, 1, self.stored_and_dropped(operation) if stored else drop)
+                    _, result = self.go(UPLOAD)
+                    self.assertEqual(result["reason"], "connectivity_failure")
+                    self.assertIn(result["cleanup_outcome"], ("SUCCEEDED", "UNKNOWN"))
+                    if result["cleanup_outcome"] == "UNKNOWN":
+                        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(3600)[0], "UNKNOWN")
+                        wanted = "NOT_REQUIRED" if operation == "CreateMultipartUpload" else "SUCCEEDED"
+                        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), (wanted, []))
+                    self.assert_empty()
+
+    def test_upload_is_ended_before_its_file_is_judged(self):
+        """The completion is unanswered, and takes effect only if the upload is still there by then."""
+        late = []
+
+        def later(handler):
+            late.append((_Silent(handler), *handler.path.partition("?")[0].strip("/").partition("/")[::2], handler.body))
+            return drop(handler)
+
+        def lands(handler):  # while cleanup looks at the second cluster
+            if late:
+                self.source.CompleteMultipartUpload(*late.pop())
+
+        self.answer("CompleteMultipartUpload", 1, later)
+        self.target.answers["ListObjectVersions"] = lands
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["cleanup_outcome"], late, self.source.history[BUCKET]), ("UNKNOWN", [], {}))
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0)[0], "SUCCEEDED")
+
+    def test_slow_copy_does_not_spoil_the_record_of_the_upload(self):
+        self.source.held = []
+        self.answer("CompleteMultipartUpload", 1, self.stored_and_dropped("CompleteMultipartUpload"))
+        _, result = self.go(UPLOAD)
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0)[0], "UNKNOWN")  # long after the settle period
+        self.source.deliver()
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_upload_in_a_bucket_that_lost_its_tag_is_left_alone(self):
+        def untag(handler):
+            self.source.buckets[BUCKET] = {}
+            return drop(handler)
+
+        self.answer("UploadPart", 2, untag)
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["cleanup_outcome"], result["cleanup_errors"]), ("FAILED", ["OwnershipViolation"]))
+        self.assertNotIn("AbortMultipartUpload", self.source.operations())
+
+    def test_other_names_uploads_are_left_alone(self):
+        self.source.uploads["foreign"] = {"name": (BUCKET, "avf-someone-elses.bin"), "metadata": {}, "parts": {}, "tags": {}}
+        self.answer("UploadPart", 2, drop)
+        self.go(UPLOAD)
+        self.assertEqual(self.open_uploads(), [(BUCKET, "avf-someone-elses.bin")])
+
+    def test_nothing_is_deleted_while_the_copy_is_still_being_sent(self):
+        def sending(handler):
+            key = next(iter(self.source.history[BUCKET]))
+            self.target.uploads["copy"] = {"name": (BUCKET, key), "metadata": {}, "parts": {}, "tags": {}}
+
+        self.target.answers["GetObject"] = sending
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "UNKNOWN"))
+        self.assertNotIn("DeleteObject", self.source.operations())
+        self.target.uploads.clear()
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_a_version_id_is_needed(self):
+        self.answer("CompleteMultipartUpload", 1,
+                    lambda handler: send(handler, 200, b'<R><ETag>"stub-2"</ETag></R>') or "handled")
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "product_error"))
 
 
 class _Silent:

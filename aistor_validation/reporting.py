@@ -129,7 +129,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "policies") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",

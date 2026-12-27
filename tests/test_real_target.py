@@ -752,8 +752,8 @@ class ProfileTests(RealTargetTestCase):
 
 
 
-class TwoClusterTests(RealTargetTestCase):
-    """Replication profiles. No run gets past the gate yet, because these tests are high-risk."""
+class TwoClusterTestCase(RealTargetTestCase):
+    """A real replication profile with two clusters."""
 
     def setUp(self):
         super().setUp()
@@ -779,6 +779,8 @@ class TwoClusterTests(RealTargetTestCase):
             }
         self.profile = profile
 
+
+class TwoClusterTests(TwoClusterTestCase):
     def test_both_clusters_must_be_named(self):
         for extra in ((), ("--real-peer", ALIAS), ("--real-peer", "lab-c")):
             with self.subTest(extra):

@@ -60,6 +60,18 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 | `UNKNOWN` | The framework cannot prove the final state | See below |
 | `RETAINED_INTENTIONALLY` | Kept by policy | Follow the retention plan |
 
+## Confirm a high-risk run
+
+Tests on two clusters are high-risk. On real clusters each such run needs a confirmation, which is valid for 60 minutes and for that one run. **Only the person who accepts the risk decides this.** An agent may run the command only after that person has agreed to exactly this run.
+
+```sh
+.venv/bin/python tools/no_internet.py --profile <profile> -- confirm --profile <profile> --output-dir <runs> \
+  --real-cluster <alias> --real-peer <alias> --scenario REPL-BKT-001 --run-id <new-id> \
+  --confirmed-by <label> --confirmation <new-file>
+```
+
+It only reads from the clusters. Check what it prints, then start `run` with the same scenario and run ID and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
+
 ## Stop a run
 
 Press Ctrl-C **once**. The run finishes its current request, cleans up and reports `CANCELLED`. A second Ctrl-C stops immediately and leaves cleanup to `reconcile`.

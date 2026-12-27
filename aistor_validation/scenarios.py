@@ -85,8 +85,13 @@ class Scenario:
     sources_read_on: str = SOURCES_READ_ON
     needs: str | None = None  # run-all skips this one if that one did not pass
     in_fake: bool = False
-    two_clusters: bool = False  # high-risk: it needs a profile with replication
+    two_clusters: bool = False  # it needs a profile with replication
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
+
+    @property
+    def risk(self) -> str | None:
+        """Tests on two clusters are high-risk, so a real run needs a confirmation of its own."""
+        return "high" if self.two_clusters else None
 
     @property
     def aws_reference(self) -> str | None:
@@ -885,14 +890,19 @@ _ARRIVED = Check("completed_copies_are_there", "Every copy that the first cluste
 _IN_TIME = Check("copies_arrive_in_time", "Every copy arrives within five minutes")
 _MARKED = Check("copies_are_marked_as_replicas", "The second cluster marks every copy as REPLICA", _COPY_STATUS)
 _COMPLETED = Check("source_reports_the_copies_as_completed", "The first cluster reports every copy as COMPLETED", _COPY_STATUS)
+_SAME = (
+    Check("copies_have_the_same_content", "Every copy has the content of the original", _REPLICATION),
+    Check("copies_have_the_same_metadata", "Every copy has the metadata of the original", _REPLICATED),
+    Check("copies_have_the_same_tags", "Every copy has the tags of the original", _REPLICATED),
+)
 _COPY_SETUP = ("GetBucketTagging", "GetBucketVersioning", "GetBucketReplication", "ListObjectVersions")
 _COPY_PERMISSIONS = frozenset({
     "s3:DeleteObjectVersion", "s3:GetBucketVersioning", "s3:GetObjectVersion", "s3:GetObjectVersionTagging",
     "s3:GetReplicationConfiguration", "s3:ListBucketVersions", "s3:PutObjectTagging", "s3:PutObjectVersionTagging",
 })
 _COPY_LIMITS = (
-    "It uses a few small files, one at a time, in one bucket with one rule that was set up by hand. It does not cover uploads in "
-    "parts, files that existed before the rule, filters, encryption, Object Lock, a broken connection, load, or copies in both directions."
+    "It uses few files, one at a time, in one bucket with one rule that was set up by hand. It does not cover files that existed before "
+    "the rule, filters, encryption, Object Lock, a broken connection, load, or copies in both directions."
 )
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
@@ -1332,13 +1342,11 @@ SCENARIOS = {
         "Files are copied to the other cluster",
         "Does a file written on the first cluster arrive on the second one, unchanged? It writes a small, an empty and a larger "
         "file, one of them with tags, and compares content, metadata and tags of the copies.",
-        "Each file gets five minutes. " + _COPY_LIMITS,
+        "Each file gets five minutes. Uploads in parts have a test of their own. " + _COPY_LIMITS,
         ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion"),
         (
             _ARRIVED, _IN_TIME, _MARKED,
-            Check("copies_have_the_same_content", "Every copy has the content of the original", _REPLICATION),
-            Check("copies_have_the_same_metadata", "Every copy has the metadata of the original", _REPLICATED),
-            Check("copies_have_the_same_tags", "Every copy has the tags of the original", _REPLICATED),
+            *_SAME,
             _COMPLETED,
         ),
         replication.copy_files, permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE), sources_read_on="2026-12-27",
@@ -1378,5 +1386,21 @@ SCENARIOS = {
             Check("destination_keeps_its_own_file", "That file is unchanged on the second cluster", _REPLICATION),
         ),
         replication.one_way_only, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True,
+    ),
+    "REPL-BKT-010": Scenario(
+        "A file uploaded in parts is copied",
+        "Large files are usually uploaded in parts. Does such a file arrive on the second cluster, unchanged? It uploads one file in "
+        "two parts of about 5 MiB together, with metadata and tags, and compares the copy.",
+        "Five minutes from the end of the upload. It does not compare the ETag or the number of parts of the copy, and does not cover "
+        "very large files or many parts. " + _COPY_LIMITS,
+        ("S3-REPLICATION", "S3-MULTIPART"),
+        (*_COPY_SETUP, "ListMultipartUploads", "CreateMultipartUpload", "UploadPart", "CompleteMultipartUpload", "GetObjectVersion",
+         "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion"),
+        (
+            _ARRIVED, _IN_TIME, _MARKED, *_SAME,
+            _COMPLETED,
+        ),
+        replication.copy_upload, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS | _UPLOAD_PERMISSIONS,
+        largest_object=sum(map(len, replication.PARTS)), sources_read_on="2026-12-27", two_clusters=True,
     ),
 }

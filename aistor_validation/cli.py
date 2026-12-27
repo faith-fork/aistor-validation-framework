@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, NoReturn, Sequence
 
+from . import confirmation
 from .compare import CHANGES, write_comparison
 from .config import LABEL_PATTERN, ProfileError, load_profile, profile_content_sha256, read_profile
 from .credentials import CredentialError, Credentials, load_credentials
@@ -26,6 +27,7 @@ from .fake_s3 import PersistentFakeS3Adapter
 from .package import PackageError, is_sha256, verify_package
 from .reporting import is_clean_pass
 from .runner import RunnerRefused, runner_id_sha256
+from .scenarios import SCENARIOS
 from .suite import run_all, validate_summary_id
 
 
@@ -49,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run one scenario against the profile's first cluster")
     every = commands.add_parser("run-all", help="run every allowed scenario, each as its own run, and write one summary page")
     check = commands.add_parser("check-target", help="read-only: confirm the cluster's identity and the credential's limits")
+    confirm = commands.add_parser("confirm", help="read-only on the clusters: confirm one high-risk run for 60 minutes, as a new private file")
     reconcile = commands.add_parser("reconcile", help="finish cleanup for an interrupted or uncleaned run")
     digest = commands.add_parser("profile-digest", help="print the content digest an attestation must contain")
     commands.add_parser("runner-id", help="print this host's value for environment.runner_id_sha256")
@@ -63,18 +66,24 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run-id", required=True, help="run ID to export")
     export.add_argument("--destination", type=Path, required=True, help="directory outside every tested cluster")
     export.add_argument("--exported-by", required=True, help="operator label for the receipt")
-    for command in (run, every, reconcile, digest, export, check):
+    for command in (run, every, reconcile, digest, export, check, confirm):
         command.add_argument("--profile", type=Path, required=True, help="non-secret JSON environment profile")
     for command in (run, every, reconcile, export):
         command.add_argument("--output-dir", type=Path, required=True, help="local directory for run evidence")
-    for command in (run, every, reconcile, check):
+    for command in (run, every, reconcile, check, confirm):
         command.add_argument("--real-cluster", metavar="ALIAS", help="required for a real cluster: repeat its alias")
-    for command in (run, reconcile, check):
+    for command in (run, reconcile, check, confirm):
         command.add_argument("--real-peer", metavar="ALIAS", help="required with a real replication profile: repeat the second cluster's alias")
     run.add_argument("--peer-probe-run", metavar="RUN_ID", help="passing ownership probe on the second cluster of a replication profile")
     every.add_argument("--summary-id", help="optional name of the summary and start of each run ID; generated when omitted")
     run.add_argument("--scenario", choices=sorted(RUNNABLE), default=SCENARIO_ID)
     run.add_argument("--probe-run", metavar="RUN_ID", help="passing ownership probe on this cluster; needed for other real scenarios")
+    run.add_argument("--confirmation", type=Path, metavar="FILE", help="file from the confirm command; needed for a high-risk test on real clusters")
+    confirm.add_argument("--output-dir", type=Path, required=True, help="the directory that the run will use")
+    confirm.add_argument("--scenario", choices=sorted(name for name in RUNNABLE if SCENARIOS[name].risk), required=True)
+    confirm.add_argument("--run-id", required=True, help="new ID, which the run must then use")
+    confirm.add_argument("--confirmed-by", required=True, help="label of the person who accepts the risk")
+    confirm.add_argument("--confirmation", type=Path, metavar="FILE", required=True, help="file to create")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(
         "--simulated-identity",
@@ -151,8 +160,8 @@ def _connect(args: argparse.Namespace, profile: dict[str, Any], credentials: Cre
     cluster, limits = profile["environment"]["clusters"][cluster_index], profile["environment"]["limits"]
     simulated_identity = getattr(args, "simulated_identity", None)
     if credentials is None:
-        if args.command == "check-target":
-            raise RunConflict("this profile describes a simulated cluster; there is nothing to check")
+        if args.command in ("check-target", "confirm"):
+            raise RunConflict("this profile describes a simulated cluster; there is nothing to check or confirm")
         try:
             return PersistentFakeS3Adapter(
                 args.output_dir / f"fake-cluster.{cluster['alias']}.json",
@@ -228,7 +237,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ProfileError as exc:
         output.emit({"error": "invalid_environment_profile", "reason": str(exc)})
         return 2
-    except (CredentialError, InvalidRunId, RunConflict, RunnerRefused) as exc:
+    except (CredentialError, InvalidRunId, RunConflict, RunnerRefused, confirmation.ConfirmationError) as exc:
         output.emit({"error": "run_refused", "reason": str(exc)})
         return 2
     except PackageError as exc:
@@ -276,6 +285,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
     if getattr(args, "run_id", None) is not None:
         validate_run_id(args.run_id)
     labels = {"simulated identity": getattr(args, "simulated_identity", None), "exporter": getattr(args, "exported_by", None),
+              "confirmer": getattr(args, "confirmed_by", None),
               "real cluster": getattr(args, "real_cluster", None), "second real cluster": getattr(args, "real_peer", None)}
     profile, profile_sha256 = load_profile(args.profile)
     credentials = _resolve_credentials(profile)
@@ -293,6 +303,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         raise RunConflict("run-all needs a profile with one cluster")
     if args.command == "run-all":
         return _run_all(args, output, profile, profile_sha256, credentials, tenants)
+    confirmed = confirmation.read(args.confirmation) if args.command == "run" and args.confirmation else None
     adapter = _connect(args, profile, credentials)
     if args.command == "run" and args.run_id is None:
         args.run_id = uuid.uuid4().hex
@@ -311,7 +322,13 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         peer=_connect(args, profile, peer, 1) if peer else None,
         real_peer=getattr(args, "real_peer", None),
         peer_probe_run=getattr(args, "peer_probe_run", None),
+        confirmed=confirmed,
     )
+    if args.command == "confirm":
+        document = engine.confirm(args.confirmed_by)
+        confirmation.write(args.confirmation, document)
+        output.emit({**document, "valid_minutes": confirmation.VALID_SECONDS // 60, "confirmation": str(args.confirmation)})
+        return 0
     if args.command == "check-target":
         facts = engine.check_target()
         output.emit(facts)
