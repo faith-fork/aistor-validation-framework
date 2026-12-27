@@ -810,6 +810,22 @@ class TwoClusterTests(RealTargetTestCase):
         self.assertEqual(read_json(self.output / "r2" / "run.json")["scenarios"][0]["reason"], "ownership_probe_not_passed_here")
         self.assertNotIn("PutObject", self.stub.operations())
 
+    def test_valid_probe_of_the_second_cluster_is_accepted(self):
+        both, own = self.profile, self.stub
+        self.assertEqual(self.cli("run", "--real-peer", "lab-b", run_id="p1")[0], 0)
+        self.profile = self.make_profile(cluster={
+            "alias": "lab-b", "expected_identity": "fake-deployment-b", "endpoint": self.other.url, "credentials": {"tenant": "secretref://lab-b"}})
+        self.profile["test_identity_alias"] = "secretref://lab-b"
+        target = self.profile["environment"]["clusters"][0]
+        target["disposable_attestation"]["profile_content_sha256"] = profile_content_sha256(self.profile)
+        self.assertEqual(self.cli("run", real="lab-b", run_id="p2")[0], 0)
+        self.profile = both
+        self.cli("run", "--scenario", OBJECT_ID, "--real-peer", "lab-b", "--probe-run", "p1", "--peer-probe-run", "p2", run_id="r2")
+        report = read_json(self.output / "r2" / "run.json")
+        self.assertEqual(report["scenarios"][0]["observed_test_outcome"], "PASS")
+        self.assertIn("PutObject", own.operations())
+        self.assertEqual((report["run"]["ownership_probe"]["run_id"], report["run"]["peer_ownership_probe"]["run_id"]), ("p1", "p2"))
+
     def test_each_cluster_needs_its_own_secret(self):
         self.write_tenant("lab-b", "avf-runner", SECRET)
         self.assertEqual(self.cli("check-target", "--real-peer", "lab-b")[0], 2)

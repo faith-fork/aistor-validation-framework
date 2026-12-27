@@ -232,3 +232,18 @@ An eleventh review, by a separate Claude agent, covered `82c201c..f66daf3`: the 
 | L4-L7 | Low | One wrong comment, three unclear texts | Corrected |
 
 These fixes were checked only by their author.
+
+A twelfth review, by a separate Claude agent, covered `2762fa9..b46ec1f`: the one-way replication tests. Verdict: **changes required**. It found no way to delete something that is not the run's own, and no route to a real cluster.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | High | Files were waited for one after another, and each clock started with its own wait. A copy could take 15 minutes and pass, with a recorded time that was too short | The clock starts just before the write, and all files are waited for together |
+| M1 | Medium | Late or missing copies were not compared, but the checks on content, metadata and tags passed | Late copies are compared. If a copy is missing, these checks are left out and the test fails as "not in time", not as lost data |
+| M2 | Medium | Cleanup could delete a copy while the source still had the version. No later reconcile could then finish | Nothing is deleted at the destination unless the source is empty |
+| M3 | Medium | Files that someone else had removed could be recorded as deleted by the run | Ownership and existence are checked before the record says that a delete was sent |
+| L1 | Low | Only one of three tests checked the `REPLICA` mark | All three do |
+| L2 | Low | `REPL-BKT-003` deleted before the source reported `COMPLETED` | It waits, and stops otherwise |
+| L3 | Low | The documents told the operator to delete "listed versions", but no file lists any | Corrected: the run's files name the bucket and key |
+| L4 | Low | Two removed conditions and a valid probe of the second cluster had no test | Tests added |
+
+Not changed: run IDs that start with `repl` are refused for `reconcile` and `export` too. These fixes were checked only by their author.

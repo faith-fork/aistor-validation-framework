@@ -883,6 +883,8 @@ _REPLICATION, _REPLICATED = f"{_GUIDE}replication.html", f"{_GUIDE}replication-w
 _COPY_STATUS = f"{_GUIDE}replication-status.html"
 _ARRIVED = Check("completed_copies_are_there", "Every copy that the first cluster calls complete is on the second one", _COPY_STATUS)
 _IN_TIME = Check("copies_arrive_in_time", "Every copy arrives within five minutes")
+_MARKED = Check("copies_are_marked_as_replicas", "The second cluster marks every copy as REPLICA", _COPY_STATUS)
+_COMPLETED = Check("source_reports_the_copies_as_completed", "The first cluster reports every copy as COMPLETED", _COPY_STATUS)
 _COPY_SETUP = ("GetBucketTagging", "GetBucketVersioning", "GetBucketReplication", "ListObjectVersions")
 _COPY_PERMISSIONS = frozenset({
     "s3:DeleteObjectVersion", "s3:GetBucketVersioning", "s3:GetObjectVersion", "s3:GetObjectVersionTagging",
@@ -1333,12 +1335,11 @@ SCENARIOS = {
         "Each file gets five minutes. " + _COPY_LIMITS,
         ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion"),
         (
-            _ARRIVED, _IN_TIME,
+            _ARRIVED, _IN_TIME, _MARKED,
             Check("copies_have_the_same_content", "Every copy has the content of the original", _REPLICATION),
             Check("copies_have_the_same_metadata", "Every copy has the metadata of the original", _REPLICATED),
             Check("copies_have_the_same_tags", "Every copy has the tags of the original", _REPLICATED),
-            Check("copies_are_marked_as_replicas", "The second cluster marks every copy as REPLICA", _COPY_STATUS),
-            Check("source_reports_the_copies_as_completed", "The first cluster reports every copy as COMPLETED", _COPY_STATUS),
+            _COMPLETED,
         ),
         replication.copy_files, permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE), sources_read_on="2026-12-27",
         two_clusters=True,
@@ -1351,11 +1352,12 @@ SCENARIOS = {
         + _COPY_LIMITS,
         ("S3-REPLICATION",),
         (*_COPY_SETUP, "PutObject", "PutObjectVersionTagging", "GetObjectVersionTagging", "DeleteObject", "GetObject", "GetObjectVersion",
-         "DeleteObjectVersion"),
+         "HeadObjectVersion", "DeleteObjectVersion"),
         (
-            _ARRIVED, _IN_TIME,
+            _ARRIVED, _IN_TIME, _MARKED,
             Check("versions_are_copied_in_order", "The second cluster lists all versions, the newest first", _REPLICATION),
             Check("changed_tags_are_copied", "Tags changed later arrive too", _REPLICATED),
+            _COMPLETED,
             Check("permanent_delete_is_copied", "A permanently deleted version disappears from the second cluster too (AWS keeps it there)"),
             Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
             Check("copy_is_hidden_too", "The second cluster no longer shows the deleted file", _MARKERS),
@@ -1369,9 +1371,9 @@ SCENARIOS = {
         "Does a file written directly on the second cluster stay there? A file on the first cluster is written after it. Once that "
         "one has been copied, and after a further wait, the first cluster must still not have the other.",
         "It waits ten seconds more, so a file copied back later would not be noticed. " + _COPY_LIMITS,
-        ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "DeleteObjectVersion"),
+        ("S3-REPLICATION",), (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "DeleteObjectVersion"),
         (
-            _ARRIVED, _IN_TIME,
+            _ARRIVED, _IN_TIME, _MARKED,
             Check("nothing_is_copied_back", "The file written on the second cluster does not appear on the first", _REPLICATION),
             Check("destination_keeps_its_own_file", "That file is unchanged on the second cluster", _REPLICATION),
         ),

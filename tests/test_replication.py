@@ -3,6 +3,7 @@
 import copy
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -33,7 +34,7 @@ RULE = ("<ReplicationConfiguration><Role></Role><Rule><ID>one</ID><Status>Enable
 
 class ReplicationTestCase(unittest.TestCase):
     def setUp(self):
-        for name, value in (("COPY_LIMIT_SECONDS", 0.6), ("FURTHER_WAIT_SECONDS", 0.1)):
+        for name, value in (("COPY_LIMIT_SECONDS", 0.6), ("TOLERANCE_SECONDS", 1.0), ("FURTHER_WAIT_SECONDS", 0.1)):
             patcher = patch.object(replication, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -585,33 +586,244 @@ class CleanupTests(ReplicationTestCase):
             engine.reconcile_and_cleanup(0)
         self.assertNotIn("DeleteObject", self.source.operations())
 
-    def test_stopped_after_each_change_then_reconciled(self):
+    def stop_after_each_change(self, scenario):
         """The process dies right after the service has applied a change, whichever it is."""
-        for scenario in TESTS:
+        self.start()
+        self.go(scenario)
+        count = sum(o in ("PutObject", "DeleteObject", "PutObjectTagging") for s in (self.source, self.target) for o in s.operations())
+        self.assertGreater(count, 2)
+        for stop_at in range(1, count + 1):
+            with self.subTest(scenario=scenario, stop_at=stop_at):
+                self.start()
+                engine, changes = self.engine(scenario), [0]
+                for adapter in (engine.adapter, engine.peer):
+                    real = adapter._send
+
+                    def dies(operation, *rest, real=real, **parameters):
+                        answer = real(operation, *rest, **parameters)
+                        if operation in ("put_object", "delete_object", "put_object_tagging"):
+                            changes[0] += 1
+                            if changes[0] == stop_at:
+                                raise SimulatedInterruption
+                        return answer
+
+                    adapter._send = dies
+                with self.assertRaises(SimulatedInterruption):
+                    engine.run()
+                self.assertIn(self.engine(scenario).reconcile_and_cleanup(0)[0], ("SUCCEEDED",))
+                self.assert_empty()
+
+    # One test each, so that they can run at the same time.
+    def test_copying_files_stopped_after_each_change(self):
+        self.stop_after_each_change(FILES)
+
+    def test_copying_changes_stopped_after_each_change(self):
+        self.stop_after_each_change(CHANGES)
+
+    def test_one_way_stopped_after_each_change(self):
+        self.stop_after_each_change(ONE_WAY)
+
+
+class TwelfthReviewTests(ReplicationTestCase):
+    """Each showed a defect that an independent review had found."""
+
+    def verdict(self, result):
+        """What a release comparison makes of this result if there was no earlier passing run."""
+        from aistor_validation.compare import DATA_CHECKS
+        return bool(self.failed(result) & DATA_CHECKS)
+
+    def made(self, result):
+        return {a["name"] for a in result["assertions"]}
+
+    def arrive_after(self, *seconds):
+        """Every write is copied that long after it was sent, whatever the test is doing then."""
+        self.source.held, writes = [], []
+
+        def written(handler):
+            writes.append(time.monotonic())
+
+        def deliver_due(handler):
+            for change in list(self.source.held or ()):
+                number = self.numbers.setdefault(change[3]["id"], len(self.numbers))
+                if number >= len(seconds) or time.monotonic() - writes[number] >= seconds[number]:
+                    self.source.held.remove(change)
+                    self.source.copy(*change)
+
+        self.numbers = {}
+        self.source.answers["PutObject"] = written
+        self.target.answers["ListObjectVersions"] = self.target.answers["HeadObject"] = deliver_due
+
+    def test_each_file_has_its_own_five_minutes_from_its_write(self):
+        for scenario in (FILES, CHANGES):
+            with self.subTest(scenario), patch.object(replication, "COPY_LIMIT_SECONDS", 0.8), patch.object(replication, "TOLERANCE_SECONDS", 0.1):
+                self.start()
+                self.arrive_after(0.5, 1.1, 1.7)
+                _, result = self.go(scenario)
+                self.assertIn("copies_arrive_in_time", self.failed(result))
+                late = next(a for a in result["assertions"] if a["name"] == "copies_arrive_in_time")["observed"]
+                self.assertEqual(late.count("|"), 1, late)  # two of three
+                self.assertNotIn("completed_copies_are_there", self.failed(result))
+
+    def test_measured_time_starts_with_the_write(self):
+        with patch.object(replication, "COPY_LIMIT_SECONDS", 5):
+            self.arrive_after(0.3, 0.6, 0.9)
+            _, result = self.go()
+        self.assertEqual(result["observed_test_outcome"], "PASS")
+        times = [e["elapsed_ms"] for e in self.report()["evidence"] if e["operation"] == "CopyArrived"]
+        self.assertEqual(len(times), 3)
+        for measured, least in zip(sorted(times), (300, 600, 900)):
+            self.assertGreaterEqual(measured, least)
+
+    def test_first_seen_after_the_limit_is_late(self):
+        """The look at the limit found it, but its answer took so long that nobody can tell."""
+        def slow(handler):
+            if "PutObject" in self.source.operations():
+                time.sleep(0.4)
+
+        self.target.answers["ListObjectVersions"] = slow
+        with patch.object(replication, "COPY_LIMIT_SECONDS", 0.1), patch.object(replication, "TOLERANCE_SECONDS", 0.1):
+            _, result = self.go()
+        self.assertIn("copies_arrive_in_time", self.failed(result))
+
+    def test_late_copy_is_compared(self):
+        self.source.held = []
+        self.source.copy_fault = lambda change, version: {"body": b"damaged", "metadata": {}, "tags": {"x": "y"}, "status": "none"}
+
+        def arrives(handler):
+            if self.source.held is not None:
+                self.source.deliver()
+
+        self.source.answers["HeadObject"] = arrives
+        _, result = self.go()
+        self.assertLessEqual({"copies_arrive_in_time", "copies_have_the_same_content", "copies_have_the_same_metadata",
+                              "copies_have_the_same_tags", "copies_are_marked_as_replicas"}, self.failed(result))
+        self.assertTrue(self.verdict(result))
+
+    def test_nothing_passes_about_copies_that_never_came(self):
+        compared = {"copies_have_the_same_content", "copies_have_the_same_metadata", "copies_have_the_same_tags", "copies_are_marked_as_replicas"}
+        self.source.held = []
+        _, result = self.go()
+        self.assertFalse(self.made(result) & compared)
+        self.assertEqual(result["observed_test_outcome"], "FAIL")
+        self.assertFalse(self.verdict(result))  # late, not lost
+        # One of three missing: the others say nothing about it, but a wrong one still counts.
+        for wrong in (False, True):
             self.start()
-            self.go(scenario)
-            count = sum(o in ("PutObject", "DeleteObject", "PutObjectTagging") for s in (self.source, self.target) for o in s.operations())
-            self.assertGreater(count, 2)
-            for stop_at in range(1, count + 1):
-                with self.subTest(scenario=scenario, stop_at=stop_at):
-                    self.start()
-                    engine, changes = self.engine(scenario), [0]
-                    for adapter in (engine.adapter, engine.peer):
-                        real = adapter._send
+            self.source.copy_fault = lambda change, version, wrong=wrong: (
+                None if change != "write" else "never" if version["body"] == b"" else {"body": b"other"} if wrong else None)
+            _, result = self.go()
+            self.assertEqual(self.made(result) & compared, {"copies_have_the_same_content"} if wrong else set())
+            self.assertEqual(self.verdict(result), wrong)
 
-                        def dies(operation, *rest, real=real, **parameters):
-                            answer = real(operation, *rest, **parameters)
-                            if operation in ("put_object", "delete_object", "put_object_tagging"):
-                                changes[0] += 1
-                                if changes[0] == stop_at:
-                                    raise SimulatedInterruption
-                            return answer
+    def test_absence_counts_only_if_the_control_travelled(self):
+        self.source.held = []
+        _, result = self.go(ONE_WAY)
+        self.assertNotIn("nothing_is_copied_back", self.made(result))
+        self.assertIn("destination_keeps_its_own_file", self.made(result))
+        self.assertEqual(result["reason"], "assertion_failed")
 
-                        adapter._send = dies
-                    with self.assertRaises(SimulatedInterruption):
-                        engine.run()
-                    self.assertIn(self.engine(scenario).reconcile_and_cleanup(0)[0], ("SUCCEEDED",))
-                    self.assert_empty()
+    def test_every_test_asks_for_the_replica_mark(self):
+        for scenario in TESTS:
+            with self.subTest(scenario):
+                self.start()
+                self.source.copy_fault = lambda change, version: {"status": "none"}
+                _, result = self.go(scenario)
+                self.assertEqual(self.failed(result), {"copies_are_marked_as_replicas"})
+
+    def test_the_test_itself_deletes_nothing_before_the_source_is_done(self):
+        self.source.answers["HeadObject"] = lambda handler: [
+            v.update(status="PENDING") for versions in self.source.history[BUCKET].values() for v in versions] and None
+        _, result = self.go(CHANGES)
+        self.assertEqual(self.failed(result), {"source_reports_the_copies_as_completed"})
+        self.assertNotIn("DeleteObject", self.source.operations())
+
+    def test_source_that_keeps_a_version_stops_the_delete_at_the_destination(self):
+        self.source.answers["DeleteObject"] = lambda handler: send(handler, 204) or "handled"
+        _, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("DeleteObject", self.target.operations())
+        self.source.answers.clear()
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_write_that_lands_during_the_cleanup_can_be_reconciled(self):
+        late = []
+
+        def lose_the_second(handler):
+            if self.source.operations().count("PutObject") == 2:
+                late.append((handler.path.strip("/").partition("/")[2], handler.body,
+                             {k.lower(): v for k, v in handler.headers.items() if k.lower().startswith("x-amz-meta-")}))
+                return drop(handler)
+
+        def lands(handler):
+            if late and "DeleteObject" in self.source.operations():
+                key, body, metadata = late.pop()
+                self.source.add_version(BUCKET, key, body, metadata)
+                self.source.travel("write", BUCKET, key, self.source.history[BUCKET][key][-1])
+
+        self.source.answers["PutObject"], self.target.answers["ListObjectVersions"] = lose_the_second, lands
+        _, result = self.go(CHANGES)
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertNotIn("DeleteObject", self.target.operations())
+        self.assertEqual(self.engine(CHANGES).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_nothing_is_called_deleted_without_a_delete(self):
+        real = replication._all_copied
+
+        def by_hand():
+            for stub in (self.source, self.target):
+                stub.history[BUCKET].clear()
+
+        def foreign():
+            for key in list(self.source.history[BUCKET]):
+                self.source.add_version(BUCKET, key, b"foreign", {})
+
+        for meddle, first in ((foreign, "FAILED"), (by_hand, "UNKNOWN")):
+            with self.subTest(first):
+                self.start()
+
+                def copied_and_then_changed(run, name):
+                    answer = real(run, name)
+                    if answer:
+                        meddle()
+                    return answer
+
+                with patch.object(replication, "_all_copied", copied_and_then_changed):
+                    engine, result = self.go()
+                self.assertEqual(result["cleanup_outcome"], first)
+                self.assertFalse({"DELETE_INTENT", "CLEANUP_FAILED", "DELETE_CONFIRMED"} & {state for _, state in self.states(engine)})
+                by_hand()
+                again = self.engine()
+                self.assertEqual(again.reconcile_and_cleanup(0)[0], "UNKNOWN")
+                self.assertIn(("lab-a", "MISSING"), self.states(again))
+                self.assertNotIn("DeleteObject", self.source.operations() + self.target.operations())
+
+    def test_foreign_version_at_the_destination_leaves_the_state_alone(self):
+        """It appears after the source was emptied."""
+        def appears(handler):
+            if "DeleteObject" in self.source.operations():
+                for key, versions in self.target.history[BUCKET].items():
+                    if not any(v["body"] == b"foreign" for v in versions):
+                        self.target.add_version(BUCKET, key, b"foreign", {})
+
+        self.source.copy_fault = lambda change, version: "never" if change == "delete" else None
+        self.target.answers["ListObjectVersions"] = appears
+        engine, result = self.go()
+        self.assertEqual((result["cleanup_outcome"], set(result["cleanup_errors"])), ("FAILED", {"OwnershipViolation"}))
+        self.assertNotIn("DeleteObject", self.target.operations())
+        self.assertNotIn(("lab-b", "CLEANUP_FAILED"), self.states(engine))
+
+    def test_both_adapters_are_checked(self):
+        with self.assertRaisesRegex(ValueError, "redaction"):
+            self.engine(known_secrets=CREDENTIALS.secret_values())
+        slow = S3Adapter(endpoint=self.target.url, credentials=OTHER, request_timeout_seconds=9, max_object_size_bytes=1)
+        with self.assertRaisesRegex(ValueError, "limits"):
+            self.engine(peer=slow)
+        mixed = self.engine().peer
+        mixed.execution_target = "AISTOR"
+        with self.assertRaisesRegex(ValueError, "both simulated"):
+            self.engine(peer=mixed)
 
 
 class _Silent:
@@ -640,3 +852,22 @@ class WaitTests(unittest.TestCase):
             self.assertFalse(replication.wait_for(lambda: answers.append(clock[0]), 300))
             self.assertEqual(answers[-1], 400)
             self.assertLess(len(answers) - count, 45)
+
+    def test_files_written_far_apart_keep_their_own_limits(self):
+        clock, gave_up = [0.0], {}
+
+        class File:
+            def __init__(self, name, written):
+                self.name, self.ids, self.written = name, {"one": name}, {"one": written}
+
+            def took(self, what, started, done):
+                gave_up[self.name] = (what, clock[0])
+
+        files = [(File("early", -200.0), "one"), (File("late", 0.0), "one"), (File("copied", 0.0), "one")]
+        with patch.object(replication.time, "monotonic", lambda: clock[0]), \
+                patch.object(replication.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
+                patch.object(replication, "_versions", lambda run, name, destination: {"files": ["copied"] if clock[0] >= 50 else []}):
+            seen = replication._wait_for_copies(None, files)
+        self.assertEqual({name: gave_up[name] for name in ("early", "late")}, {"early": ("CopyNotArrived", 100), "late": ("CopyNotArrived", 300)})
+        self.assertEqual([file.name for file, _ in seen], ["copied"])
+        self.assertTrue(50 <= seen[files[2]] <= 60)

@@ -1,6 +1,6 @@
 # ADR-0008: Use fixed buckets for replication without owning them
 
-- **Status:** Proposed on 2026-12-27; needs an independent review and the owner's acceptance before the first real run
+- **Status:** Proposed on 2026-12-27; reviewed by a separate Claude agent and corrected ([twelfth review](../reviews/phase-1b-safety-self-review.md)); needs the owner's acceptance before the first real run
 - **Date:** 2026-12-27
 
 ## Context
@@ -14,13 +14,13 @@ A replication rule stores the address and password of the other cluster, so the 
 3. Each file has one record per cluster, saved before the first write: one for the file and one for the expected copy.
 4. A stored version is ours if it is registered and every stored version of that name carries this run's marker. One foreign version stops the delete of all of them, on both clusters.
 5. A delete marker cannot carry our marker. If only delete markers are left under a name, the registered name decides. It contains 64 random bits of this run.
-6. Nothing is deleted before the destination lists every version and delete marker of the source, and the source reports each version as `COMPLETED`. Otherwise everything stays, and the result is `UNKNOWN`.
-7. Deletes start on the source. What the destination still has after five minutes is deleted there, after the same check. Then both are listed again.
+6. Nothing is deleted before the destination lists every version and delete marker of the source, and the source reports each version as `COMPLETED`. Otherwise everything stays: a test ends there, and the cleanup result is `UNKNOWN`.
+7. Deletes start on the source. What the destination still has after five minutes is deleted there, after the same ownership check, and only if the source has nothing left. Then both are listed again.
 
 ## Consequences
 
 - One run with unresolved files stops all later ones, because the buckets must be empty. That is intended.
-- If a copy is really lost, cleanup never finishes by itself. The operator then deletes exactly the listed versions.
+- If a copy is really lost, cleanup never finishes by itself. The run's files name the bucket and key, not the version IDs. The operator lists the versions of exactly those names on both clusters and deletes them, first on the source.
 - After an unanswered write only the settle period of five minutes helps, because the bucket never disappears.
 - Someone who writes under our random name, or changes a bucket between a check and the delete, is not detected. Only these tests may use the buckets.
 - It relies on both clusters using the same version ID for a file and its copy. AWS documents that; the AIStor pages read do not say it. If it is not so, the test fails and cleanup stays `UNKNOWN`.

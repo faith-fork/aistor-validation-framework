@@ -61,9 +61,9 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 
 ## What makes a result trustworthy
 
-1. **The copy is really on the other cluster.** AIStor can pass requests on to the other cluster ("proxying"); its pages mention this only for two-way rules and do not say which requests. A read on `cl2miniossl` could then be answered by `cl1miniossl`. So a copy counts only if `cl2miniossl` also lists the version and marks it `REPLICA`, and two-way rules are created with proxying off. In step 1, `cl2miniossl` has no rule and so no place to pass requests to.
+1. **The copy is really on the other cluster.** AIStor can pass requests on to the other cluster ("proxying"); its pages mention this only for two-way rules and do not say which requests. A read on `cl2miniossl` could then be answered by `cl1miniossl`. So a copy counts only if `cl2miniossl` also lists the version and marks it `REPLICA`, which every test checks, and two-way rules are created with proxying off. In step 1, `cl2miniossl` has no rule and so no place to pass requests to; cleanup therefore relies on its list alone.
 2. **"Not copied" needs a control.** A file that must not appear is written before one that must. Only after the second has arrived, plus a further wait, does the absence of the first count.
-3. **Late is not lost.** Each file gets up to five minutes.
+3. **Late is not lost.** Each file gets up to five minutes, counted from its own write. A late copy is still compared. If a copy is missing, checks that compare copies are left out, not passed.
 
    | After the limit | Result |
    |---|---|
@@ -77,8 +77,8 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 ## Safety
 
 - **Deletes travel.** Deleting a version on `cl1miniossl` also deletes it on `cl2miniossl`. Only versions that this run registered, and that carry its marker, may be deleted.
-- **Cleanup waits for the copies.** Otherwise a late copy could arrive after cleanup. The framework waits until every file is `COMPLETED`, deletes on the source, checks the target, deletes leftovers there with its own user, and checks both again. If a copy stays `PENDING` or `FAILED`, it can still arrive, because AIStor tries again: the result is `UNKNOWN`, and the versions are listed. A deleted version has no status left to read, so only the lists of both clusters show that its delete was copied.
-- **The fixed buckets are never deleted by a run.** They carry a tag of their own instead of a run's marker. They must be empty of other runs' files at the start; otherwise the run stops. So one unresolved cleanup stops all later runs: the operator then reconciles that run, or deletes exactly the versions that it lists, before the next one.
+- **Cleanup waits for the copies.** Otherwise a late copy could arrive after cleanup. The framework waits until every file is `COMPLETED`, deletes on the source, checks both, deletes leftovers on the target only if the source is empty, with its own user, and checks both again. If a copy stays `PENDING` or `FAILED`, it can still arrive, because AIStor tries again: the result is `UNKNOWN`, and the run's files name what is left. A deleted version has no status left to read, so only the lists of both clusters show that its delete was copied.
+- **The fixed buckets are never deleted by a run.** They carry a tag of their own instead of a run's marker. They must be empty of other runs' files at the start; otherwise the run stops. So one unresolved cleanup stops all later runs: the operator then reconciles that run, or deletes all versions of exactly the names in its registry, before the next one.
 - **Two clusters in one profile.** Each has its own attestation, deployment ID, credential and probe run. A mix-up stops the run before the first write.
 - **Confirmation for each run.** Cross-cluster tests are [high-risk](../architecture/security-and-safety.md), so each needs the 60-minute confirmation.
 - **Network.** [`no_internet.py`](../guides/operator-guide.md#block-all-other-network-traffic) already allows every cluster in the profile and nothing else. **It does not cover the copies**, which the clusters send to each other. The setup must therefore show that `cl1miniossl` reaches `cl2miniossl` under a private address. Only test data travels.
@@ -88,10 +88,10 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 | Part | Size of the change |
 |---|---|
 | Versions: register, read, list and delete each one | *Done for buckets that a run creates.* For fixed buckets see below |
-| A profile and an engine run with two clusters | *Done, not reviewed* |
-| Fixed buckets that a run uses but does not own | *Done, not reviewed*; the rule is proposed in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
-| Waiting with a limit, and measured times | *Done, not reviewed* |
-| A stand-in with two clusters that copies late, wrongly, twice or never | *Done, not reviewed* |
+| A profile and an engine run with two clusters | *Done, reviewed; fixes checked only by their author* |
+| Fixed buckets that a run uses but does not own | *Done, reviewed; fixes checked only by their author*; the rule is proposed in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
+| Waiting with a limit, and measured times | *Done, reviewed; fixes checked only by their author* |
+| A stand-in with two clusters that copies late, wrongly, twice or never | *Done, reviewed; fixes checked only by their author* |
 | [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | Small. **Until then the framework refuses these tests on a real cluster** |
 | Uploads in parts into a fixed bucket | Medium; an unfinished upload there needs an ownership rule too |
 
@@ -101,7 +101,8 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 
 - **No uploads in parts yet.** Production uses them, so they must follow.
 - The rule's setting for permanent deletes cannot be read: neither S3 nor the AIStor pages describe it in the answer. `REPL-BKT-003` shows it by what happens.
-- Times are upper bounds. The framework asks less and less often, at most ten seconds apart, and records when it first saw the copy.
+- Times are upper bounds. They start just before the write and end when the framework first sees the copy. It asks less and less often, with pauses of at most ten seconds.
+- One failed request during these long waits ends the test without a verdict, or the cleanup as `FAILED`. Both are safe: reconcile finishes the cleanup.
 - AWS gives no time for a copy, and never copies a permanent delete. Those checks cite no AWS page, so `REPL-BKT-001`, `REPL-BKT-003` and `REPL-BKT-009` are not compared with AWS as a whole.
 
 The profile has both clusters, the source first, and names what was approved:
@@ -115,14 +116,14 @@ The profile has both clusters, the source first, and names what was approved:
 
 A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run` and `--peer-probe-run`. `run-all` does not include these tests.
 
-**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, the form of the ARN and of the filter in the answer, and whether a copy of a delete marker is listed under the same ID.
+**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, the form of the ARN and of the filter in the answer, whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
 
 ## Order of work
 
 1. *Done.* The owner answers the questions below.
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
-4. Build step 1 against the stand-in (*done, except for uploads in parts and the confirmation*), then an independent review and fixes.
+4. Build step 1 against the stand-in (*done, except for uploads in parts and the confirmation*), then an independent review and fixes (*done for what is built*).
 5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
 
 Each contact with a cluster needs the owner's go-ahead.
