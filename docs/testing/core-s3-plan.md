@@ -14,6 +14,35 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Result of the fourth combined run
+
+All 18 tests ran again on `cl1miniossl` on 2026-12-27 (`cl1-all-4`, framework commit `c0ca71a`, version `0.1.0+453b3ab72d2e`), same AIStor release, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **16 passed, and `S3-OBJ-007` and `S3-MPU-006` failed exactly as in the third run**, so both count as [known differences](../operations/upgrade-regression.md#known-differences). Everything created was deleted, and each deletion was confirmed.
+
+This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `e7529fbc019654e58918191a6bdbdb7069c4f8399fb8c27f4e8c5f5c541e1bfe` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `8131551c6ca915cfc50c7ac11623a5e2b207a0fa0ce102b9b3aa3bd93bf6b3e4` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `9acc6c63c1995cdf5cd3d4795f1c6fac6c095f0a38224e01006cc8cb28d20666` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `ded10de095b1858f25588747bb9c498a5cf5b7be1773f972ffdd3f352418e697` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `bf3284c1e516c232341d572bce63a4eea6b628c0501ed56181d616df4643c325` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `033bcf6ee001f907c0b1cf90522fd98882eb8f13e4a2598fd5e303f8fb1ee5f0` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `06a82ab029b7197e856f0c4391fa82b21877c97fa3b5011f97729d40a625b844` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `30854c2b4154fa6434aec7fdcb3f3167f912648d01d1a306ee94e0ec213d7d63` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `8864aee9ae12c0ed2f498e33e78679e1df2287288fdc38a28f495962d80748b2` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `6158a7147592b5f4a2747169fc26ba116d2211447bcead0a74af65591fe07a0d` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `fb113e737250944b3a18a85bf9d1e8ed122f00ee1ec46fd918e34088a08b4d56` |
+| `S3-OBJ-005` | 3 of 3 | `SAME` | `SUCCEEDED` | `6b83fb654aba6feca47f37ff27ecdcd04fd9687b808ed8ff4ac73a3d5de4eddd` |
+| `S3-OBJ-007` | 3 of 4 | `DIFFERENT` | `SUCCEEDED` | `28bfa7de37683eab243ac1563843d881b324676e78552b43a459685c1d124fa2` |
+| `S3-OBJ-009` | 5 of 5 | `SAME` | `SUCCEEDED` | `832d61eb598e9bfdb33841110e4f860ce816556d97d71f3d55e955b876c6d1ca` |
+| `S3-OBJ-011` | 4 of 4 | `SAME` | `SUCCEEDED` | `122b7bd2a321d2aaf0f4b129c73333a8566eedd87849b78f1e0e2bd5c27d1e47` |
+| `S3-OBJ-012` | 7 of 7 | `UNKNOWN` | `SUCCEEDED` | `dc941feab02496b98c2bdcb07bbb0e3f21a737ce7ceb8c83d0f0d53b75afd31a` |
+| `S3-MPU-004` | 3 of 3 | `SAME` | `SUCCEEDED` | `63f686b7030c35cc7772650abb0114780f368eb87612156f1564ab0ef931b7ac` |
+| `S3-MPU-006` | 1 of 4 | `DIFFERENT` | `SUCCEEDED` | `b73999da34614864a137c75711729093ba82c82098a64a73aaf015a64725a525` |
+
+The packages were exported and verified, and are deleted by 3 January 2027.
+
 ## Result of the third combined run
 
 All 18 tests ran on `cl1miniossl` on 2026-12-27 (`cl1-all-3`, framework commit `9b70da8`, version `0.1.0+63d7447523b7`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **16 passed and 2 failed.** Everything created was deleted, and each deletion was confirmed. It is the first run of batch C on a cluster. No permission was missing.
