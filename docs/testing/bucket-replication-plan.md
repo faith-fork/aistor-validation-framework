@@ -94,7 +94,7 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 | Waiting with a limit, and measured times | *Done, reviewed; fixes checked only by their author* |
 | A stand-in with two clusters that copies late, wrongly, twice or never | *Done, reviewed; fixes checked only by their author* |
 | [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | *Done, not reviewed.* These tests still may not run on a real cluster: that needs a review and the owner's approval |
-| Uploads in parts into a fixed bucket | *Done, not reviewed*; its ownership rule is [proposed](../decisions/ADR-0008-fixed-replication-buckets.md) |
+| Uploads in parts into a fixed bucket | *Done, not reviewed*; its ownership rule is point 8 of [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
 
 ## What step 1 covers so far
 

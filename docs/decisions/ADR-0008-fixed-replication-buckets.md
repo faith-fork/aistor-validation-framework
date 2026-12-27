@@ -1,6 +1,6 @@
 # ADR-0008: Use fixed buckets for replication without owning them
 
-- **Status:** Accepted by the owner on 2026-12-27, as of `8820c9c`, after a separate Claude agent reviewed it and the requested changes were made ([twelfth review](../reviews/phase-1b-safety-self-review.md)). **Point 8 was added later and is only proposed**
+- **Status:** Accepted by the owner on 2026-12-27, as of `8820c9c`, after a separate Claude agent reviewed it and the requested changes were made ([twelfth review](../reviews/phase-1b-safety-self-review.md)). Point 8 was added later and accepted by the owner on 2026-12-27, as of `7d42b0e`, before an independent review
 - **Date:** 2026-12-27
 
 ## Context
@@ -16,7 +16,7 @@ A replication rule stores the address and password of the other cluster, so the 
 5. A delete marker cannot carry our marker. If only delete markers are left under a name, the registered name decides. It contains 64 random bits of this run.
 6. Nothing is deleted before the destination lists every version and delete marker of the source, and the source reports each version as `COMPLETED`. Otherwise everything stays: a test ends there, and the cleanup result is `UNKNOWN`.
 7. Deletes start on the source. What the destination still has after five minutes is deleted there, after the same ownership check, and only if the source has nothing left. Then both are listed again.
-8. *Proposed on 2026-12-27.* An unfinished upload in a fixed bucket is ours if its exact name is registered. The service shows nothing else of it, and the name contains 64 random bits of this run. The bucket must carry its tag. Cleanup ends the upload before it looks at the file, and deletes nothing while the second cluster still receives a copy of it in parts.
+8. An unfinished upload in a fixed bucket is ours if its exact name is registered. The service shows nothing else of it, and the name contains 64 random bits of this run. The bucket must carry its tag. Cleanup ends the upload before it looks at the file, and deletes nothing while the second cluster still receives a copy of it in parts.
 
 ## Consequences
 
