@@ -181,3 +181,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-27: Batch C [ran](core-s3-plan.md#result-of-the-third-combined-run) once on `cl1miniossl`. `S3-OBJ-007` and `S3-MPU-006` failed, the other five passed.
 - 2026-12-27 (`2026-12-27.1`): Built `IAM-TEN-002`, `IAM-TEN-003`, `IAM-TEN-004`, `IAM-TEN-005` and `IAM-TEN-009` with fixed users, tested only against the local stand-in and not yet allowed on a real cluster ([plan](tenant-isolation-plan.md)).
 - 2026-12-27 (`2026-12-27.2`): After a review, these five no longer count a refusal of the framework's own requests, notice a refusal that took effect anyway, and check every credential before and after.
+- 2026-12-27: These five [passed](tenant-isolation-plan.md#result) once on `cl1miniossl`.

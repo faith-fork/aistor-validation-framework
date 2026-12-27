@@ -1,6 +1,6 @@
 # Tenant isolation plan
 
-**Status:** the owner approved the four users and policies on 2026-12-27. The tests are built and have run only against the local stand-in, which enforces these policies. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. The owner allowed them on real clusters on 2026-12-27. The four users have existed on `cl1miniossl` since 2026-12-27; the tests have not run there. It details the first part of the [tenancy strategy](multi-tenancy.md).
+**Status:** the owner approved the four users and policies on 2026-12-27. **All five tests [passed](#result) once on `cl1miniossl`** on that day, on one AIStor release. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. `cl2miniossl` has no such users yet. It details the first part of the [tenancy strategy](multi-tenancy.md).
 
 ## Question
 
@@ -90,7 +90,23 @@ Local tests open each of 42 holes in the stand-in, one at a time, such as "tenan
 
 `reconcile` and `export` do not need the tenants' credentials.
 
-**To confirm on a cluster:** that AIStor answers these refusals with `AccessDenied`, and what it answers to `../`. If it checks a request before the permission, and answers "not found" or "invalid", the test reports an isolation failure that has to be looked at.
+**Confirmed on `cl1miniossl`:** AIStor answers these refusals with `AccessDenied`; see the [result](#result). If a release checks a request before the permission, and answers "not found" or "invalid", the test reports an isolation failure that has to be looked at.
+
+## Result
+
+The five tests ran once, on 2026-12-27 on `cl1miniossl`, as part of the [fifth combined run](core-s3-plan.md#result-of-the-fifth-combined-run), on AIStor release `2026-09-19T17:05:25Z`. **All passed**, and everything created was deleted.
+
+| Question | What AIStor did |
+|---|---|
+| Can a tenant work in its own bucket? | Yes, with every kind of request tried |
+| Can tenant B reach A's files or uploads? | No. Every attempt was refused with `AccessDenied`, and nothing changed |
+| Can a similar name get past the boundary? | No. The bucket of tenant `ab` and the folder named like A's bucket were refused |
+| Does `../` get past it? | No. A path with `../` was refused as an invalid name (HTTP 400, `XMinioInvalidResourceName`); its percent codes as text found no file (HTTP 404) |
+| Does an explicit `Deny` win over an `Allow`? | Yes, for a single and a multi-delete |
+| Can a tenant change bucket settings, create or delete buckets, or read server information? | No |
+| Does a tenant see the names of other tenants' buckets? | Tenant B's list of buckets did not show A's bucket |
+
+This holds for these four policies, this release and this cluster. It says nothing about [what step 1 does not cover](#not-covered-by-step-1).
 
 ## Set up the users
 
@@ -137,11 +153,11 @@ Groups, access keys, temporary credentials, withdrawn permissions, user administ
 1. *Approved on 2026-12-27.* Are these four users and their policies right?
 2. Do your production tenants get policies like these? If not, the tests should use the production ones, because isolation depends on the policy.
 3. *Answered on 2026-12-27: the agent, at the owner's request.* Who runs the setup commands?
-4. Is it acceptable that a tenant sees the names of other tenants' buckets, if AIStor shows them?
+4. *No longer needed: AIStor did not show them.* Is it acceptable that a tenant sees the names of other tenants' buckets, if AIStor shows them?
 
 ## Order of work
 
 1. *Done.* The owner approves the users and policies.
 2. *Done; the fixes after the review were checked only by their author.* Build and test everything against the stand-in, then an independent review and fixes.
-3. The users are created, and the owner attests the changed profile.
-4. All tests run on `cl1miniossl`, with the owner's approval.
+3. *Done on 2026-12-27.* The users are created, and the owner attests the changed profile.
+4. *Done on 2026-12-27.* All tests run on `cl1miniossl`, with the owner's approval.

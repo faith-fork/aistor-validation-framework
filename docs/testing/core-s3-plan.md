@@ -14,11 +14,45 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Result of the fifth combined run
+
+All 23 tests, now with the five [tenant isolation tests](tenant-isolation-plan.md#result), ran on `cl1miniossl` on 2026-12-27 (`cl1-all-5`, framework commit `7d6a19e`, version `0.1.0+f07e7e173e80`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **21 passed. `S3-OBJ-007` and `S3-MPU-006` failed only in the ways listed as [known differences](../operations/upgrade-regression.md#known-differences).** Everything created was deleted, and each deletion was confirmed.
+
+This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `ae1d27b5cb9a1ad39537a5ead9ffc828a71495716bfd404ceda1278853b38ee7` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `edcab71dee627c8dd34434e64c6299b194b29de8ee3825ec432646aa135e65fa` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `7e1bc244371d9045369b78f103a6169a280a65a96060854e0e188056d44ef451` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `2b0937f278b24d1676b318ac455b9822f202cd43cc77ba48bd210a63bac0cd44` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `57735fd65ab8d2c978d9b7715d63d75ee822529fd8eb3561b6cb3b49d5ea3ad7` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `7a7ab44121e0c2f99add0ab4e20458bda0e38d7d3c663deeec58ab4c1e1725df` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `3a33207b0996682a6370a37140b3bd3eca34c5e1e96acd6f82afe82d9a16a6b8` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `f0cf27585345d617c9fbb023d6d4efa7b9d0fdd565a7315974e26c5474809a57` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `575f0affd034a1a54a175e555e88ffdb8122935cd8b5fa7dc3e68f452675a91a` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `f9435cf446b5283971fc5841b4a0e8e3b0b84f750950a44e8c1258e16caa8f1f` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `590936262564a8fbd0fa162a48afead23017f0d25d2d7a462d969d076500267c` |
+| `S3-OBJ-005` | 3 of 3 | `SAME` | `SUCCEEDED` | `b0935d7eec3573b7f6bd4375b48c5eaae312017813e5a4faaab79f94e8a6cde0` |
+| `S3-OBJ-007` | 3 of 4 | `DIFFERENT` | `SUCCEEDED` | `474facc200b81a2bd324aff15b3462325f4992e91dab91e022a9a7f04e1f940b` |
+| `S3-OBJ-009` | 5 of 5 | `SAME` | `SUCCEEDED` | `acbed75d40af03394e84853d8f964477b9a0056544c68c53b264b19ed23e6e93` |
+| `S3-OBJ-011` | 4 of 4 | `SAME` | `SUCCEEDED` | `bfde72b54d94125cd9e204e77e843c69f7616cb14b5002377c9f4629c0f148e3` |
+| `S3-OBJ-012` | 7 of 7 | `UNKNOWN` | `SUCCEEDED` | `dc978683c5a23941897c037e8c07b60a48f3f7b6c1404d1cc5de9a61bcd7a0bb` |
+| `S3-MPU-004` | 3 of 3 | `SAME` | `SUCCEEDED` | `0dcff5f8730728923d7c0bdb79c31532ba683c6606687bcc09240db9ab04c144` |
+| `S3-MPU-006` | 1 of 4 | `DIFFERENT` | `SUCCEEDED` | `37e598ff553d8597a699e5a04395cc73a294d3c0a3b833d1af418d7151890623` |
+| `IAM-TEN-002` | 2 of 2 | `UNKNOWN` | `SUCCEEDED` | `8cb3023265d0e94745ac82b447fc6588645e4c0f10076428bac77eb3f4f005bd` |
+| `IAM-TEN-003` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `fc5821e4102c5b19c22c204fcd57fdc4261b371155c698ccd3fc99353f09b495` |
+| `IAM-TEN-004` | 4 of 4 | `UNKNOWN` | `SUCCEEDED` | `a2d848a40322a196fa3b39b340e3fbb6f647ad07b943094fae7909e111536c4f` |
+| `IAM-TEN-005` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `6c0dd380acc2cc8f73b20850305abb58f4c4b23844795d42518f182affba0cf7` |
+| `IAM-TEN-009` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `826467f0e23f4872760914384727acad0867a853d7343a724f36a8dc6f01e198` |
+
+The packages were exported and verified, and are deleted by 3 January 2027.
+
 ## Result of the fourth combined run
 
 All 18 tests ran again on `cl1miniossl` on 2026-12-27 (`cl1-all-4`, framework commit `c0ca71a`, version `0.1.0+453b3ab72d2e`), same AIStor release, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **16 passed, and `S3-OBJ-007` and `S3-MPU-006` failed exactly as in the third run**, so both count as [known differences](../operations/upgrade-regression.md#known-differences). Everything created was deleted, and each deletion was confirmed.
 
-This run can be the "before" side of a release comparison until 3 January 2027, if neither the framework code nor the profile changes.
+The framework code and the profile have changed since, so this run can no longer be the "before" side of a release comparison; the fifth run can.
 
 | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
 |---|---|---|---|---|
