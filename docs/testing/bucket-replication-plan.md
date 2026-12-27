@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far), without an independent review. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it twice; the fixes were checked only by their author. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -93,16 +93,17 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 | Fixed buckets that a run uses but does not own | *Done, reviewed; fixes checked only by their author*; the owner accepted the rule in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
 | Waiting with a limit, and measured times | *Done, reviewed; fixes checked only by their author* |
 | A stand-in with two clusters that copies late, wrongly, twice or never | *Done, reviewed; fixes checked only by their author* |
-| [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | *Done, not reviewed.* These tests still may not run on a real cluster: that needs a review and the owner's approval |
-| Uploads in parts into a fixed bucket | *Done, not reviewed*; its ownership rule is point 8 of [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
+| [Confirmation for each high-risk run](../design/execution-and-dependencies.md#high-risk-confirmation) | *Done, reviewed; fixes checked only by their author.* These tests still may not run on a real cluster: that needs the owner's approval |
+| Uploads in parts into a fixed bucket | *Done, reviewed; fixes checked only by their author*; its ownership rule is point 8 of [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md) |
 
 ## What step 1 covers so far
 
 `REPL-BKT-001`, `REPL-BKT-003`, `REPL-BKT-009` and `REPL-BKT-010` are built. Differences from the plan above:
 
-- Uploads in parts have their own test, `REPL-BKT-010`, so that a fault there does not hide the others. It uses two parts of about 5 MiB together, and does not compare the ETag or the number of parts of the copy.
+- Uploads in parts have their own test, `REPL-BKT-010`, so that a fault there does not hide the others. It uses two parts of about 5 MiB together, and does not compare the ETag or the number of parts of the copy. The profile must allow it: set `max_object_size_bytes` to at least 6291456 (6 MiB).
 - The rule's setting for permanent deletes cannot be read: neither S3 nor the AIStor pages describe it in the answer. `REPL-BKT-003` shows it by what happens.
 - Times are upper bounds. They start just before the write and end when the framework first sees the copy. It asks less and less often, with pauses of at most ten seconds.
+- A copy or change may be seen up to one second after the limit, because the last look needs time for its answer.
 - One failed request during these long waits ends the test without a verdict, or the cleanup as `FAILED`. Both are safe: reconcile finishes the cleanup.
 - AWS gives no time for a copy, and never copies a permanent delete. Those checks cite no AWS page, so none of these tests is compared with AWS as a whole.
 
@@ -124,7 +125,7 @@ A real command must name both: `--real-cluster` and `--real-peer`, with `--probe
 1. *Done.* The owner answers the questions below.
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
-4. Build step 1 against the stand-in (*done*), then an independent review and fixes (*done, except for uploads in parts and the confirmation*).
+4. Build step 1 against the stand-in (*done*), then an independent review and fixes (*done*).
 5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
 
 Each contact with a cluster needs the owner's go-ahead.

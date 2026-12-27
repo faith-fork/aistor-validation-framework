@@ -70,7 +70,7 @@ Tests on two clusters are high-risk. On real clusters each such run needs a conf
   --confirmed-by <label> --confirmation <new-file>
 ```
 
-It only reads from the clusters. Check what it prints, then start `run` with the same scenario and run ID and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
+It only reads from the clusters. It does not check the two probe runs; `run` does. Check what it prints, then start `run` with the same scenario and run ID and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
 
 ## Stop a run
 
@@ -123,6 +123,7 @@ If cleanup is `UNKNOWN`, or `FAILED` again after a reconcile:
 - **An `upload` is left:** it is an unfinished upload, which `mc ls` shows only with `--incomplete`. Reconcile first. If cleanup says `UNKNOWN`, wait five minutes and reconcile again: the bucket is kept on purpose until the upload is accounted for. If that does not help, find its ID with `aws s3api list-multipart-uploads --bucket <bucket> --prefix <key>` and abort that one with `aws s3api abort-multipart-upload --bucket <bucket> --key <key> --upload-id <id>`. The framework does not record the ID.
 - **`versions` are left:** a file in a bucket that keeps versions. Reconcile first. With `OwnershipViolation`, one version does not carry this run's marker; with `BucketNotEmpty`, the bucket holds another file, version or delete marker. Look with `aws s3api list-object-versions --bucket <bucket>` and find out where it came from before deleting anything. It can be this run's own first write, if that arrived after a reconcile had recorded it as `NOT_CREATED`; reconciling again does not help then.
 - **`replicated` files are left:** they are in a fixed bucket on two clusters. Reconcile with both aliases (`--real-cluster`, `--real-peer`). If it stays `UNKNOWN`, a copy has not arrived: repair the replication and reconcile again. Only if a copy is really lost, delete exactly the listed names, version by version, on the source and then on the destination. Keep the buckets and the rule.
+- **Replication cleanup stays `UNKNOWN` or `FAILED` after an upload in parts:** the second cluster may still hold an unfinished upload of the copy. If replication works again and it is still there later, look on the second cluster with `aws s3api list-multipart-uploads --bucket <bucket> --prefix <key>`. Abort only the one with exactly the registered key, then reconcile. The framework never aborts it, because the first cluster sends it. Whether AIStor removes it by itself is not confirmed.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
 After removing something by hand, reconcile once more. The resource usually becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not remove it. If the framework had already sent its own delete and that failed, absence counts as `DELETE_CONFIRMED`. Record the removal by hand in both cases.

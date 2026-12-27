@@ -985,6 +985,21 @@ class UploadTests(CoreTestCase):
                 _, result = self.core("S3-MPU-005")
                 self.assertEqual((result["reason"], result["assertions"]), (reason, []))
 
+    def test_abort_without_an_answer_after_a_lost_completion(self):
+        """The upload is gone because this run aborted it, so its bucket can go too."""
+        def aborted_then_drop(handler):
+            self.stub.uploads.clear()
+            return drop(handler)
+
+        self.stub.answers = {"CompleteMultipartUpload": drop, "AbortMultipartUpload": aborted_then_drop}
+        _, result = self.core("S3-MPU-001")
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.stub.answers = {}
+        self.assertEqual(self.engine().reconcile_and_cleanup(3600)[0], "UNKNOWN")  # the completion could still arrive
+        self.assertNotIn("DeleteBucket", self.stub.operations())
+        self.assertEqual(self.engine().reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertEqual((self.states()["upload"], self.stub.buckets), ("DELETE_CONFIRMED", {}))
+
     def test_unanswered_completion_is_not_called_deleted(self):
         for scenario, answer in (("S3-MPU-001", (500, "InternalError", None)), ("S3-MPU-003", drop)):
             with self.subTest(scenario):

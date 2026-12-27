@@ -247,3 +247,19 @@ A twelfth review, by a separate Claude agent, covered `2762fa9..b46ec1f`: the on
 | L4 | Low | Two removed conditions and a valid probe of the second cluster had no test | Tests added |
 
 Not changed: run IDs that start with `repl` are refused for `reconcile` and `export` too. These fixes were checked only by their author.
+
+A thirteenth review, by a separate Claude agent, covered `2762fa9..623e520`: the fixes above, the high-risk confirmation and the replication of files uploaded in parts. Verdict: **changes required**. It confirmed the earlier fixes, except that H1 and M3 each had one more path (M2 and L2 below). It found no way to delete something that is not the run's own, and no way to start a high-risk test on real clusters without a valid confirmation.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | Medium | If the answer to an upload's completion and then to its abort got lost, the upload stayed `MISSING` for ever, although the run had aborted it. Older tests with one cluster had this too, and then kept their bucket | The abort is noted before it is sent |
+| M2 | Medium | A tag change or delete seen after the five minutes still passed | It fails, like a late copy |
+| M3 | Medium | A lost or late copy, or wrong metadata and tags, was not reported if a later request failed | What was already wrong is recorded first |
+| L1 | Low | A version that appeared between the last check and the delete was deleted on the source before it was copied | Only versions just found to be copied are deleted |
+| L2 | Low | After a refused or unsent delete, files that someone else removed counted as deleted by the run | Both records keep their earlier state |
+| L3 | Low | `confirm` accepted runs that could not start: different releases, or a too small size limit | Refused; the guide says that only `run` checks the probe runs |
+| L4 | Low | Copies could be deleted on the second cluster while it was still receiving one in parts | Checked before that delete and at the end |
+| L5 | Low | Three safety conditions had no test | Tests added |
+| L6 | Low | The replication plan contradicted itself about the review | Corrected |
+
+These fixes were checked only by their author: all 630 tests passed, and each of 18 removed safeguards made a test fail. The reviewer's interruption sweeps were repeated against the local servers. All 763 single stops (`REPL-BKT-003`, and `REPL-BKT-010` with and without a lost completion) and all 552 double stops (`REPL-BKT-010`) ended correctly. A stop before the first run file exists leaves nothing to clean up, and `reconcile` then refuses.

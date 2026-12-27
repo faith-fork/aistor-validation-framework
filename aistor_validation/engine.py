@@ -284,9 +284,13 @@ class RunEngine:
             raise RunConflict("only a high-risk test on real clusters needs a confirmation")
         if self.output_dir.exists():
             raise RunConflict("run ID was already used; choose a new one")
+        if self.scenario.largest_object > self.limits["max_object_size_bytes"]:
+            raise RunConflict("the test needs a larger max_object_size_bytes in the profile")
         facts = self.check_target()
         if not all(each["identity_matches"] for each in (facts, facts.get("peer", facts))):
             raise RunConflict("a cluster is not the expected one")
+        if facts.get("peer", facts)["aistor_version"] != facts["aistor_version"]:
+            raise RunConflict("the clusters run different releases")
         document = {**self._what_is_confirmed(), "confirmed_by": confirmed_by, "confirmed_at_utc": utc_now()}
         if any(cluster["aistor_version"] in (None, "MIXED") for cluster in document["clusters"]):
             raise RunConflict("the release of a cluster is unknown, or its servers run different ones")
@@ -748,7 +752,8 @@ class RunEngine:
             return  # a bucket can be deleted with an unfinished upload in it, and then nobody could find that
         if "versioning_requested_utc" in owned and self._versions_left(name):
             raise BucketNotEmpty("the bucket still holds versions or delete markers")
-        if resource_type == "upload":
+        if resource_type == "upload":  # noted first: if it is gone later, that was us, even if no answer came
+            self.registry.set_state(resource_id, owned["state"], abort_sent_utc=utc_now())
             delete = lambda: self.adapter.abort_uploads(name, observed["upload_ids"])  # noqa: E731
         elif resource_type == "versions":
             delete = lambda: self.adapter.delete_versions(name, observed["versions"])  # noqa: E731
@@ -758,8 +763,11 @@ class RunEngine:
             self._delete_owned(resource_type, name, observed, delete, cleanup=True)
             if self._presence(resource_type, name) != "absent":
                 raise AdapterError("resource still exists after delete")
-        except Exception:
-            self.registry.set_state(resource_id, "CLEANUP_FAILED")
+        except Exception as exc:
+            fields = {}
+            if resource_type == "upload" and len(observed["upload_ids"]) == 1 and isinstance(exc, AdapterError) and exc.had_no_effect:
+                fields["abort_sent_utc"] = owned.get("abort_sent_utc")  # this one was refused or never sent
+            self.registry.set_state(resource_id, "CLEANUP_FAILED", **fields)
             raise
         self._deleted(owned, settle_seconds)
 
@@ -776,14 +784,14 @@ class RunEngine:
         return bool(listed["files"] or listed["markers"])
 
     def _conclude_completion(self, upload: dict[str, Any], settle_seconds: float) -> None:
-        """The upload is not listed and its completion got no clear answer. Only the object proves that it is over."""
+        """The upload is not listed and its completion got no clear answer. The object, or our own abort, proves that it is over."""
         files = [r for r in self.registry.ordered_records() if r["resource_type"] in ("object", "replicated") and r["name"] == upload["name"]]
         if any(r["state"] in {"DELETE_INTENT", "DELETE_CONFIRMED"} for r in files):
             self._deleted(upload, settle_seconds)
         elif any(r["resource_type"] == "replicated" and r["state"] not in {"NOT_CREATED", "MISSING"} for r in files):
             return  # its copy may take longer than the settle period, and the file must stay until then
         elif self._age_seconds(upload["completion_unanswered_utc"]) >= settle_seconds:
-            self.registry.set_state(upload["resource_id"], "MISSING")
+            self.registry.set_state(upload["resource_id"], "DELETE_CONFIRMED" if "abort_sent_utc" in upload else "MISSING")
 
     def _deleted(self, record: dict[str, Any], settle_seconds: float) -> None:
         """An unanswered change could still take effect. For an object or its versions that is ruled out once its bucket is

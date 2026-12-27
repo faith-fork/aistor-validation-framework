@@ -498,11 +498,11 @@ class CleanupTests(ReplicationTestCase):
         self.assertEqual(result["reason"], "framework_or_adapter_error")
         self.assertNotIn("DeleteObject", self.source.operations())
 
-    def test_refused_delete_is_recorded_as_failed(self):
+    def test_refused_delete_can_be_repeated(self):
         self.source.answers["DeleteObject"] = (403, "AccessDenied", None)
         engine, result = self.go(ONE_WAY)
         self.assertEqual(result["cleanup_outcome"], "FAILED")
-        self.assertIn(("lab-a", "CLEANUP_FAILED"), self.states(engine))
+        self.assertIn(("lab-a", "CREATE_CONFIRMED"), self.states(engine))  # refused, so nothing was deleted
         self.source.answers.clear()
         self.assertEqual(self.engine(ONE_WAY).reconcile_and_cleanup(0)[0], "SUCCEEDED")
         self.assert_empty()
@@ -849,7 +849,7 @@ class TwelfthReviewTests(ReplicationTestCase):
             self.engine(peer=mixed)
 
 
-class UploadTests(ReplicationTestCase):
+class UploadTestCase(ReplicationTestCase):
     """Uploads in parts into a bucket that no run owns, and that never goes away."""
 
     def answer(self, operation, number, answer):
@@ -869,6 +869,8 @@ class UploadTests(ReplicationTestCase):
             return drop(handler)
         return answer
 
+
+class UploadTests(UploadTestCase):
     def test_failed_part_leaves_no_upload(self):
         self.answer("UploadPart", 2, drop)
         engine, result = self.go(UPLOAD)
@@ -956,6 +958,188 @@ class UploadTests(ReplicationTestCase):
         self.assertEqual((result["observed_test_outcome"], result["reason"]), ("FAIL", "product_error"))
 
 
+class ThirteenthReviewTests(UploadTestCase):
+    """Defects that the second review of the replication code had found."""
+
+    def by_hand(self):
+        for stub in (self.source, self.target):
+            stub.history[BUCKET].clear()
+
+    def test_abort_whose_answer_is_lost_is_still_our_abort(self):
+        self.source.answers.update(CompleteMultipartUpload=drop, AbortMultipartUpload=self.stored_and_dropped("AbortMultipartUpload"))
+        _, result = self.go(UPLOAD)
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertEqual(self.open_uploads(), [])
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(3600)[0], "UNKNOWN")  # the completion could still arrive
+        again = self.engine(UPLOAD)
+        self.assertEqual(again.reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assertIn(("lab-a", "DELETE_CONFIRMED"), self.states(again))
+        self.report()
+        self.assert_empty()
+
+    def test_upload_that_vanished_without_our_abort_is_missing(self):
+        """Also if an abort was tried, but could not even be sent, or was clearly refused."""
+        for answer in (None, (403, "AccessDenied", None)):
+            with self.subTest(answer=answer):
+                self.start()
+
+                def lost(handler, answer=answer):
+                    if answer is None:
+                        self.source.uploads.clear()
+                    return drop(handler)
+
+                self.source.answers["CompleteMultipartUpload"] = lost
+                if answer:
+                    self.source.answers["AbortMultipartUpload"] = answer
+                self.go(UPLOAD)
+                self.source.uploads.clear()
+                again = self.engine(UPLOAD)
+                self.assertEqual(again.reconcile_and_cleanup(0)[0], "UNKNOWN")
+                self.assertIn(("lab-a", "MISSING"), self.states(again))
+
+    def test_changes_that_are_seen_too_late_fail(self):
+        checks = {"PutObjectTagging": "changed_tags_are_copied", "version": "permanent_delete_is_copied", "marker": "delete_marker_is_copied"}
+        for change, check in checks.items():
+            with self.subTest(change):
+                self.start()
+                slow = []
+
+                def changed(handler, change=change):
+                    if change == "PutObjectTagging" or ("versionId" in handler.query) == (change == "version"):
+                        slow.append(1)
+
+                def answer(handler):
+                    if slow:
+                        slow.clear()
+                        time.sleep(0.6)
+
+                self.source.answers["PutObjectTagging" if change == "PutObjectTagging" else "DeleteObject"] = changed
+                self.target.answers["GetObjectTagging"] = self.target.answers["ListObjectVersions"] = answer
+                with patch.object(replication, "COPY_LIMIT_SECONDS", 0.3), patch.object(replication, "TOLERANCE_SECONDS", 0.1):
+                    _, result = self.go(CHANGES)
+                self.assertEqual(self.failed(result), {check}, result["reason"])
+
+    def test_what_was_already_wrong_is_kept_when_a_later_request_fails(self):
+        def breaks_after(stub, operation, number):
+            def answer(handler):
+                if stub.operations().count(operation) > number:
+                    return drop(handler)
+            stub.answers[operation] = answer
+
+        # Lost, late, without its mark, and with other metadata or tags.
+        for fault, broken, expected in (
+            ("lost", ("source", "HeadObject", 1), {"completed_copies_are_there", "copies_arrive_in_time"}),
+            ("never", ("source", "HeadObject", 1), {"copies_arrive_in_time"}),
+            ({"status": "none"}, ("target", "HeadObject", 1), {"copies_are_marked_as_replicas"}),
+            ({"metadata": {}, "tags": {"x": "y"}}, ("target", "GetObjectTagging", 1), {"copies_have_the_same_metadata", "copies_have_the_same_tags"}),
+        ):
+            with self.subTest(expected):
+                self.start()
+                self.source.copy_fault = lambda change, version, fault=fault: fault if change == "write" else None
+                breaks_after(getattr(self, broken[0]), *broken[1:])
+                _, result = self.go()
+                self.assertEqual((result["observed_test_outcome"], self.failed(result)), ("FAIL", expected))
+
+    def test_late_is_kept_when_waiting_for_another_file_fails(self):
+        looks = []
+
+        def answer(handler):  # the first look finds the first file overdue; the second one breaks
+            if self.source.operations().count("PutObject") == 3:
+                looks.append(1)
+                if len(looks) > 1:
+                    return drop(handler)
+
+        def slow(handler):
+            if self.source.operations().count("PutObject") == 2:
+                time.sleep(0.6)
+
+        self.source.answers["PutObject"], self.target.answers["ListObjectVersions"] = slow, answer
+        self.source.copy_fault = lambda change, version: "never"
+        with patch.object(replication, "COPY_LIMIT_SECONDS", 0.4):
+            _, result = self.go()
+        self.assertEqual((result["observed_test_outcome"], self.failed(result)), ("FAIL", {"copies_arrive_in_time"}))
+
+    def test_version_that_appears_after_the_check_is_not_deleted_before_it_is_copied(self):
+        real, added = replication._all_copied, []
+
+        def copied_and_then_another(run, name):
+            answer = real(run, name)
+            if answer and not added:
+                key = name.partition("/")[2]
+                self.source.held = []
+                newest = self.source.history[BUCKET][key][-1]
+                added.append(self.source.add_version(BUCKET, key, b"unanswered write", newest["metadata"]))
+                self.source.travel("write", BUCKET, key, self.source.history[BUCKET][key][-1])
+            return answer
+
+        with patch.object(replication, "_all_copied", copied_and_then_another):
+            _, result = self.go(ONE_WAY)
+        self.assertEqual(result["cleanup_outcome"], "UNKNOWN")
+        self.assertIn(added[0], [v["id"] for versions in self.source.history[BUCKET].values() for v in versions])
+        self.source.deliver()
+        self.assertEqual(self.engine(ONE_WAY).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_refused_or_unsent_delete_is_not_recorded_as_sent(self):
+        self.source.answers["DeleteObject"] = (403, "AccessDenied", None)
+        engine, result = self.go()
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertFalse({"DELETE_INTENT", "CLEANUP_FAILED"} & {state for _, state in self.states(engine)})
+        self.by_hand()
+        again = self.engine()
+        self.assertEqual(again.reconcile_and_cleanup(0)[0], "UNKNOWN")
+        self.assertIn(("lab-a", "MISSING"), self.states(again))
+
+    def test_delete_that_worked_in_part_is_recorded(self):
+        def second_is_refused(handler):
+            if self.source.operations().count("DeleteObject") == 4:  # two by the test itself
+                return send(handler, 403, error("AccessDenied")) or "handled"
+
+        self.source.answers["DeleteObject"] = second_is_refused
+        engine, result = self.go(CHANGES)
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertEqual(self.states(engine), {("lab-a", "CLEANUP_FAILED"), ("lab-b", "DELETE_INTENT")})
+        self.source.answers.clear()
+        self.assertEqual(self.engine(CHANGES).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_nothing_is_deleted_at_the_destination_while_it_receives_parts(self):
+        def someone_removes_the_file(handler):
+            for key in list(self.source.history[BUCKET]):
+                self.target.uploads["copy"] = {"name": (BUCKET, key), "metadata": {}, "parts": {}, "tags": {}}
+            self.source.history[BUCKET].clear()
+
+        for empty in (False, True):
+            with self.subTest(empty=empty):
+                self.start()
+
+                def meddle(handler, empty=empty):
+                    someone_removes_the_file(handler)
+                    if empty:
+                        self.target.history[BUCKET].clear()
+
+                self.target.answers["GetObject"] = (lambda handler: None) if empty else meddle
+                self.target.answers["GetObjectTagging"] = meddle if empty else (lambda handler: None)
+                engine, result = self.go(UPLOAD)
+                self.assertEqual(result["cleanup_outcome"], "FAILED")
+                self.assertNotIn("DeleteObject", self.target.operations())
+                self.assertFalse({"DELETE_CONFIRMED", "NOT_CREATED"} & {
+                    r["state"] for r in engine.registry.ordered_records() if r["resource_type"] == "replicated"})
+                self.target.uploads.clear()
+                self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), ("UNKNOWN", []))  # the source's is missing
+                self.assert_empty()
+
+    def test_name_with_an_open_upload_is_not_used(self):
+        def appears(handler):
+            prefix = handler.query.get("prefix")
+            self.source.uploads.setdefault("foreign", {"name": (BUCKET, prefix), "metadata": {}, "parts": {}, "tags": {}})
+
+        self.source.answers["ListMultipartUploads"] = appears
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("ERROR", "NOT_REQUIRED"))
+        self.assertFalse({"CreateMultipartUpload", "AbortMultipartUpload"} & set(self.source.operations()))
+
+
 class _Silent:
     """Lets the stand-in do its work without sending the answer."""
 
@@ -997,7 +1181,8 @@ class WaitTests(unittest.TestCase):
         with patch.object(replication.time, "monotonic", lambda: clock[0]), \
                 patch.object(replication.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
                 patch.object(replication, "_versions", lambda run, name, destination: {"files": ["copied"] if clock[0] >= 50 else []}):
-            seen = replication._wait_for_copies(None, files)
+            seen = {}
+            replication._wait_for_copies(None, files, seen)
         self.assertEqual({name: gave_up[name] for name in ("early", "late")}, {"early": ("CopyNotArrived", 100), "late": ("CopyNotArrived", 300)})
-        self.assertEqual([file.name for file, _ in seen], ["copied"])
+        self.assertEqual([file.name for (file, _), after in seen.items() if after is not None], ["copied"])
         self.assertTrue(50 <= seen[files[2]] <= 60)

@@ -180,6 +180,8 @@ class ConfirmationTests(TwoClusterTestCase):
         self.assertEqual(self.confirm()[0], 2)
         self.other.deployment_id, self.other.versions = "fake-deployment-b", ["one", "two"]
         self.assertEqual(self.confirm()[0], 2)
+        self.other.versions = ["another-version"]  # the clusters must run the same one
+        self.assertEqual(self.confirm()[0], 2)
         self.other.versions = ["test-version"]
         self.assertFalse(self.file.exists())
         self.file.write_text("keep")
@@ -188,6 +190,33 @@ class ConfirmationTests(TwoClusterTestCase):
         self.file.unlink()
         (self.output / "r1").mkdir(parents=True)
         self.assertEqual(self.confirm()[0], 2)
+
+    def test_confirm_checks_the_size_limit_and_that_a_confirmation_is_needed(self):
+        code, out = self.confirm(scenario="REPL-BKT-010")  # larger than this profile allows
+        self.assertEqual(code, 2)
+        self.assertIn("max_object_size_bytes", out["reason"])
+        with patch.object(type(SCENARIOS[SCENARIO]), "risk", None):
+            from aistor_validation import engine
+            with self.assertRaisesRegex(engine.RunConflict, "only a high-risk"):
+                self.engine_for(SCENARIO).confirm("tester")
+        self.assertEqual(self.requests(), [])
+
+    def engine_for(self, scenario):
+        from aistor_validation.engine import RunEngine
+        from aistor_validation.credentials import Credentials
+        from aistor_validation.s3_adapter import S3Adapter
+        limits = self.profile["environment"]["limits"]
+        adapters = [S3Adapter(endpoint=stub.url, credentials=Credentials("avf-runner", secret), ca_bundle=str(self.profile["environment"]["clusters"][0]["ca_bundle"]),
+                              request_timeout_seconds=limits["request_timeout_seconds"], max_object_size_bytes=limits["max_object_size_bytes"])
+                    for stub, secret in ((self.stub, SECRET), (self.other, SECRET + "-b"))]
+        return RunEngine(profile=self.profile, profile_sha256="0" * 64, adapter=adapters[0], peer=adapters[1], output_root=self.output, run_id="r1",
+                         known_secrets=("avf-runner", SECRET, SECRET + "-b"), scenario_id=scenario, real_cluster=ALIAS, real_peer="lab-b")
+
+    def test_file_of_another_account(self):
+        self.assertEqual(self.confirm()[0], 0)
+        with patch.object(confirmation.os, "geteuid", return_value=os.geteuid() + 1), \
+                self.assertRaisesRegex(confirmation.ConfirmationError, "private"):
+            confirmation.read(self.file)
 
     def test_only_for_high_risk_tests_on_real_clusters(self):
         self.assertEqual(self.confirm()[0], 0)

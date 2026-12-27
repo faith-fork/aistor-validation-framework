@@ -10,8 +10,8 @@ source for its status only when that is the question.
 from __future__ import annotations
 
 import time
-from contextlib import nullcontext
-from typing import TYPE_CHECKING, Any, Callable
+from contextlib import contextmanager, nullcontext
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from .errors import AdapterError, AssertionMismatch, ProductError, ResourceNotFound, SetupNotAsApproved
 from .registry import OwnershipViolation
@@ -175,9 +175,9 @@ def _wrong(items: list[str], good: str) -> str:
     return " | ".join(items) or good
 
 
-def _wait_for_copies(run: RunEngine, files: list[tuple[_File, str]]) -> dict[tuple[_File, str], float]:
-    """Look for all of them in turn, each until its own limit, and once more then. Returns when each was first seen."""
-    seen: dict[tuple[_File, str], float] = {}
+def _wait_for_copies(run: RunEngine, files: list[tuple[_File, str]], seen: dict[tuple[_File, str], float | None]) -> None:
+    """Look for all of them in turn, each until its own limit, and once more then. ``seen`` gets how many seconds after
+    its write each was first seen, or None. The caller owns it, so that it survives a failed request."""
     waiting, pause = list(files), 0.25
     while waiting:
         for item in list(waiting):
@@ -187,42 +187,67 @@ def _wait_for_copies(run: RunEngine, files: list[tuple[_File, str]]) -> dict[tup
             if there:
                 seen[item] = time.monotonic() - written
             if there or began >= written + COPY_LIMIT_SECONDS:
+                seen.setdefault(item, None)
                 file.took("CopyArrived" if there else "CopyNotArrived", written, there)
                 waiting.remove(item)
         if waiting:
             left = min(file.written[label] for file, label in waiting) + COPY_LIMIT_SECONDS - time.monotonic()
             time.sleep(max(0.0, min(pause, left)))
             pause = min(pause * 1.5, 10)
-    return seen
+
+
+@contextmanager
+def _kept(run: RunEngine, where: str, good: str, **found: list[str]) -> Iterator[None]:
+    """What was already seen to be wrong must not get lost with a later connection problem. ``found``: check and list."""
+    try:
+        yield
+    except Exception:
+        for check, wrong in found.items():
+            _compared(run, check, where, good, wrong, False)
+        raise
 
 
 def _check_arrival(run: RunEngine, where: str, files: list[tuple[_File, str]]) -> list[tuple[_File, str]]:
     """The copies that are there, late ones too. Late is a failure, but only a copy that the source calls complete and
     that is not there is lost data. A copy counts only with its mark: without it, the answer could be the source's."""
-    seen = _wait_for_copies(run, files)
+    seen: dict[tuple[_File, str], float | None] = {}
     lost, late, marks, there = [], [], [], []
-    for item in files:
-        file, label = item
-        if item in seen:
-            there.append(item)
-            if seen[item] > COPY_LIMIT_SECONDS + TOLERANCE_SECONDS:
-                late.append(f"{file.label} {label}: first seen after {seen[item]:.1f} seconds")
-            continue
-        status = _status(run, file.name, file.ids[label])
-        # It may have arrived while we asked, so the last word is the destination's.
-        if file.ids[label] in _versions(run, file.name, destination=True)["files"]:
-            there.append(item)
-            status = "arrived only after the limit"
-        elif status == "COMPLETED":
-            lost.append(f"{file.label} {label}")
-        late.append(f"{file.label} {label}: {status}")
+    with _kept(run, where, "none missing", completed_copies_are_there=lost), _kept(run, where, "all", copies_arrive_in_time=late):
+        try:
+            _wait_for_copies(run, files, seen)
+        except Exception:
+            late += [f"{file.label} {label}: not in time" for (file, label), after in seen.items() if after is None or _too_late(after)]
+            raise
+        for item in files:
+            file, label = item
+            after = seen[item]
+            if after is not None:
+                there.append(item)
+                if _too_late(after):
+                    late.append(f"{file.label} {label}: first seen after {after:.1f} seconds")
+                continue
+            late.append(f"{file.label} {label}: not in time")  # whatever the next answers are
+            status = _status(run, file.name, file.ids[label])
+            # It may have arrived while we asked, so the last word is the destination's.
+            if file.ids[label] in _versions(run, file.name, destination=True)["files"]:
+                there.append(item)
+                status = "arrived only after the limit"
+            elif status == "COMPLETED":
+                lost.append(f"{file.label} {label}")
+            late[-1] = f"{file.label} {label}: {status}"
     run._assert("completed_copies_are_there", where, "none missing", _wrong(lost, "none missing"), stop=False)
     run._assert("copies_arrive_in_time", where, "all", _wrong(late, "all"), stop=False)
-    for file, label in there:
-        if (status := _status(run, file.name, file.ids[label], destination=True)) != "REPLICA":
-            marks.append(f"{file.label} {label}: {status}")
+    with _kept(run, where, "all", copies_are_marked_as_replicas=marks):
+        for file, label in there:
+            if (status := _status(run, file.name, file.ids[label], destination=True)) != "REPLICA":
+                marks.append(f"{file.label} {label}: {status}")
     _compared(run, "copies_are_marked_as_replicas", where, "all", marks, len(there) == len(files))
     return there
+
+
+def _too_late(seconds: float) -> bool:
+    """The answer to a look that began at the limit itself still counts, but only for a moment."""
+    return seconds > COPY_LIMIT_SECONDS + TOLERANCE_SECONDS
 
 
 def _compared(run: RunEngine, check: str, where: str, good: str, wrong: list[str], complete: bool) -> None:
@@ -233,13 +258,10 @@ def _compared(run: RunEngine, check: str, where: str, good: str, wrong: list[str
 
 def _check_contents(run: RunEngine, check: str, where: str, files: list[tuple[_File, str]], *, complete: bool = True) -> None:
     wrong: list[str] = []
-    try:
+    with _kept(run, where, "same", **{check: wrong}):
         for file, label in files:
             if file.content(label) != file.sent[label][0]:
                 wrong.append(f"{file.label} {label}: other content")
-    except Exception:
-        _compared(run, check, where, "same", wrong, False)  # wrong content must not get lost with a later connection problem
-        raise
     _compared(run, check, where, "same", wrong, complete)
 
 
@@ -279,13 +301,14 @@ def _check_copies(run: RunEngine, bucket: str, files: list[tuple[_File, str]]) -
     complete = len(arrived) == len(files)
     _check_contents(run, "copies_have_the_same_content", bucket, arrived, complete=complete)
     metadata, tags = [], []
-    for file, label in arrived:
-        with run.on_peer():
-            found = run._call("HeadObjectVersion", file.name, lambda: run.adapter.version_metadata(file.bucket, file.key, file.ids[label]))
-        if found != file.sent[label][1]:
-            metadata.append(f"{file.label}: other metadata")
-        if file.tags(label) != file.sent[label][2]:
-            tags.append(f"{file.label}: other tags")
+    with _kept(run, bucket, "same", copies_have_the_same_metadata=metadata, copies_have_the_same_tags=tags):
+        for file, label in arrived:
+            with run.on_peer():
+                found = run._call("HeadObjectVersion", file.name, lambda: run.adapter.version_metadata(file.bucket, file.key, file.ids[label]))
+            if found != file.sent[label][1]:
+                metadata.append(f"{file.label}: other metadata")
+            if file.tags(label) != file.sent[label][2]:
+                tags.append(f"{file.label}: other tags")
     _compared(run, "copies_have_the_same_metadata", bucket, "same", metadata, complete)
     _compared(run, "copies_have_the_same_tags", bucket, "same", tags, complete)
     _check_completed(run, bucket, files)
@@ -306,7 +329,10 @@ def copy_changes(run: RunEngine) -> None:
             return seen[0] == wanted
 
         done = wait_for(reached, started + COPY_LIMIT_SECONDS - time.monotonic())
+        after = time.monotonic() - started
         file.took("ChangeArrived" if done else "ChangeNotArrived", started, done)
+        if done and _too_late(after):
+            seen[0] += f" (first seen after {after:.1f} seconds)"
         run._assert(check, file.name, wanted, seen[0], stop=stop)
 
     def at_destination() -> str:
@@ -315,8 +341,8 @@ def copy_changes(run: RunEngine) -> None:
     for label in ("one", "two", "three"):
         file.put(label, f"content of version {label}\n".encode(), {"state": "first"})
     _check_arrival(run, file.name, [(file, label) for label in file.ids])
-    # The rest makes sense only if all versions are there.
-    becomes("versions_are_copied_in_order", "three, two, one", at_destination, file.written["three"], stop=True)
+    # The rest makes sense only if all versions are there. Whether they came in time was just checked.
+    becomes("versions_are_copied_in_order", "three, two, one", at_destination, time.monotonic(), stop=True)
 
     started = time.monotonic()
     run._change("replicated", file.name, "PutObjectVersionTagging",
@@ -375,15 +401,26 @@ def clean_up(run: RunEngine, name: str, settle_seconds: float) -> None:
             raise OwnershipViolation("remote resource does not carry this run's ownership marker")
 
     if seen[False]["exists"]:
-        if not wait_for(lambda: _all_copied(run, name), COPY_LIMIT_SECONDS):
+        observed = seen[False]
+
+        def ready() -> bool:
+            """The look that the delete relies on must show nothing but what was just found to be copied."""
+            nonlocal observed
+            if (copied := _all_copied(run, name)) is None:
+                return False
+            observed = _look(run, name, False)
+            # Someone else's version is never copied for us; _delete refuses it.
+            return set(observed["versions"]) <= copied or not run._ours("replicated", observed)
+
+        if not wait_for(ready, COPY_LIMIT_SECONDS):
             with run.on_peer():
                 run._mark_unknown(records[True]["resource_id"])
             return
-        observed = _look(run, name, False)
         if observed["exists"]:  # otherwise someone else removed it while we waited
             _delete(run, name, observed, False, also=records[True]["resource_id"])
     # The destination may need a moment to follow. What it still has after that is removed there.
     if not wait_for(lambda: not _any(_versions(run, name, destination=True)), COPY_LIMIT_SECONDS if seen[False]["exists"] else 0):
+        _refuse_while_receiving(run, name)
         left = _look(run, name, True)
         # After that look: if the source still has a version, or has it again, its copy must stay. Without it, no later
         # reconcile could tell whether all copies have arrived.
@@ -394,6 +431,7 @@ def clean_up(run: RunEngine, name: str, settle_seconds: float) -> None:
     for side in (False, True):
         if _any(_versions(run, name, destination=side)):
             raise AdapterError("a version still exists after the delete")
+    _refuse_while_receiving(run, name)
     _conclude(run, name, settle_seconds)
 
 
@@ -406,6 +444,16 @@ def _abort_upload(run: RunEngine, name: str, settle_seconds: float) -> None:
     record = _upload(run, name)
     if record and record["state"] not in FINAL and run._inspect("upload", name)["exists"]:
         run._cleanup_resource(record, settle_seconds)
+
+
+def _receiving(run: RunEngine, name: str) -> bool:
+    """Is a copy still being sent in parts? Only for files that were uploaded in parts themselves."""
+    return bool(_upload(run, name)) and _look(run, name, True, "upload")["exists"]
+
+
+def _refuse_while_receiving(run: RunEngine, name: str) -> None:
+    if _receiving(run, name):
+        raise AdapterError("the second cluster still has an unfinished upload of the copy")
 
 
 def _any(listed: dict[str, list[str]]) -> bool:
@@ -422,14 +470,16 @@ def _look(run: RunEngine, name: str, destination: bool, resource_type: str = "re
         return run._inspect(resource_type, name)
 
 
-def _all_copied(run: RunEngine, name: str) -> bool:
-    if _upload(run, name) and _look(run, name, True, "upload")["exists"]:
-        return False  # the source is still sending the copy, in parts too
+def _all_copied(run: RunEngine, name: str) -> set[str] | None:
+    """The versions of the source, if every one of them has been copied."""
+    if _receiving(run, name):
+        return None
     source, there = _versions(run, name), _versions(run, name, destination=True)
-    return (
+    copied = (
         set(source["files"]) <= set(there["files"]) and set(source["markers"]) <= set(there["markers"])
         and all(_status(run, name, version) in COPIED for version in source["files"])
     )
+    return {*source["files"], *source["markers"]} if copied else None
 
 
 def _delete(run: RunEngine, name: str, observed: dict[str, Any], destination: bool, also: str | None = None) -> None:
@@ -437,14 +487,25 @@ def _delete(run: RunEngine, name: str, observed: dict[str, Any], destination: bo
     if not run._ours("replicated", observed):  # before any state says that a delete was sent
         raise OwnershipViolation("remote resource does not carry this run's ownership marker")
     resource_id = _record(run, name, destination)["resource_id"]
+    before = {each: run.registry.records[each]["state"] for each in (resource_id, also) if each}
+    done: list[str] = []
+
+    def delete_each() -> None:
+        for version in observed["versions"]:
+            run.adapter.delete_versions(name, [version])
+            done.append(version)
+
     with _side(run, destination):
         if also:
             run.registry.set_state(also, "DELETE_INTENT")
         try:
-            run._delete_owned(
-                "replicated", name, observed, lambda: run.adapter.delete_versions(name, observed["versions"]), cleanup=True)
-        except Exception:
-            run.registry.set_state(resource_id, "CLEANUP_FAILED")
+            run._delete_owned("replicated", name, observed, delete_each, cleanup=True)
+        except Exception as exc:
+            if not done and isinstance(exc, AdapterError) and exc.had_no_effect:
+                for each, state in before.items():  # never sent, or refused: if the file goes now, it was not us
+                    run.registry.set_state(each, state)
+            else:
+                run.registry.set_state(resource_id, "CLEANUP_FAILED")
             raise
 
 
