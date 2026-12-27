@@ -45,11 +45,12 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Qualification plan: stages and release gate](testing/qualification-plan.md)
 - [Phase 1B entry plan](testing/phase-1b-entry-plan.md)
 - [Core S3 plan (draft)](testing/core-s3-plan.md)
-- [Tenant isolation plan (proposed)](testing/tenant-isolation-plan.md)
+- [Tenant isolation plan](testing/tenant-isolation-plan.md)
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)
 - [Cross-cluster replication](testing/replication.md)
+- [Bucket replication plan (proposed)](testing/bucket-replication-plan.md)
 - [Resilience and performance qualification](testing/resilience-and-performance.md)
 
 ## Operations and delivery

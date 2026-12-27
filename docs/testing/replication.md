@@ -1,5 +1,7 @@
 # Cross-cluster replication test strategy
 
+The first tests are proposed in the [bucket replication plan](bucket-replication-plan.md).
+
 ## 1. Replication mechanisms are separate test tracks
 
 | Mechanism | Scope | Framework treatment |

@@ -1,0 +1,112 @@
+# Bucket replication plan
+
+**Status:** proposed on 2026-12-27. Nothing here is approved, built or set up on a cluster. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+
+## Question
+
+If a file is written, changed or deleted on `cl1miniossl`, does `cl2miniossl` end up with exactly the same, and how long does it take? Later: does this also work in both directions at once? Wrong or lost data [blocks a release](qualification-plan.md#release-gate).
+
+The [stage order](qualification-plan.md#stage-order) puts replication after encryption and Keycloak. This plan covers unencrypted buckets with built-in users first. The tests are repeated once encryption is on.
+
+## Three steps
+
+| Step | What it tests | Rules |
+|---|---|---|
+| **0. Versions on one cluster** | `S3-VSN-001`, `S3-VSN-002`, `S3-VSN-003`: keep, read and delete versions | None. AIStor [requires versioning](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/) on both buckets, and today the framework refuses buckets that keep versions |
+| **1. One way** | `cl1miniossl` to `cl2miniossl` | One fixed rule, set up once by hand |
+| **2. Both ways** | The same file changed on both clusters | Two fixed rules on another pair of buckets, set up by hand |
+
+Later, each with its own plan: files that existed before the rule (`REPL-BKT-002`), filters (`REPL-BKT-004`), an interrupted connection (`REPL-BKT-006`), Object Lock (`REPL-BKT-007`), changing rules (`REPL-BKT-008`).
+
+### Why the rules are set up by hand
+
+Creating a rule also stores the address and password of the other cluster, and needs [`admin:SetBucketTarget`](https://docs.min.io/aistor/reference/cli/mc-replicate/mc-replicate-add/). AIStor's pages do not say whether that permission can be limited to some buckets, nor whether removing a rule also removes the stored password. A framework with that permission might redirect other buckets. So the buckets and rules stay in place between runs, and each run adds and removes only its own files.
+
+## What must be set up
+
+| Where | What | Who may use it |
+|---|---|---|
+| Both clusters | Bucket `avf-repl-oneway`, with versioning. Step 2 adds `avf-repl-twoway` | Only these tests |
+| `cl2miniossl` | User [`avf-replica`](../../examples/replication-policies/avf-replica.json), used by `cl1miniossl` to deliver the copies. It reaches only `avf-repl-*` buckets. Step 2 needs one on `cl1miniossl` too | Only the other cluster |
+| `cl2miniossl` | User `avf-runner`, with its own secret ([how](../operations/runner-credential.md)) | The framework |
+| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from deleting or re-tagging `avf-repl-*` buckets | The framework |
+| `cl1miniossl` | The rule, for all files. Which deletes it copies follows from [decision 1](#decisions-for-the-owner) | – |
+
+The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
+
+Exact commands are written and reviewed before anyone runs them. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
+
+**Before any of this:** `cl2miniossl` needs its own attestation, a passing `S3-BKT-PROBE-002`, and preferably one full run of the existing tests. Otherwise a fault of the cluster looks like a fault of replication. Both clusters must run the same AIStor release, as AIStor requires.
+
+## Tests
+
+| Test | What it does | Expected |
+|---|---|---|
+| `REPL-BKT-001` | Write on `cl1miniossl`: small and empty files, one uploaded in parts, metadata, tags | Same content, metadata and tags on `cl2miniossl` |
+| `REPL-BKT-003` | Overwrite a file, change its tags, delete it, and permanently delete one version | Same versions in the same order. Deletes follow the rule |
+| `REPL-BKT-003` | Write one file directly on `cl2miniossl` | It does not appear on `cl1miniossl`, because the rule is one-way |
+| `REPL-BKT-005` (step 2) | Write different files on both sides, then the same file on both at nearly the same time | Different files: both sides have both. Same file: both sides end up **equal**. Which one wins is recorded, because the AIStor pages read for this plan do not say |
+| `REPL-BKT-005` (step 2) | Wait after everything has arrived, and count versions again | No new versions, so copies do not circle between the clusters |
+
+Every test records the time until each file arrived, apart from pass or fail. AIStor documents no figure.
+
+### Known in advance: AIStor and AWS differ
+
+| Behavior | AIStor | AWS |
+|---|---|---|
+| Permanently deleting one version | Copied, [unless the rule leaves it out](https://docs.min.io/aistor/reference/cli/mc-replicate/mc-replicate-add/) | [Never copied](https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-what-is-isnot-replicated.html), as protection against malicious deletes |
+| Delete markers | Copied, unless the rule leaves it out | [Not copied by default](https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-what-is-isnot-replicated.html) if the rule has a filter |
+| Files encrypted with the client's own key (SSE-C) | [Not supported](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/) | Copied |
+| Files that existed before the rule | AIStor's pages contradict each other: [by default yes](https://docs.min.io/aistor/administration/replication/bucket-replication/), [by default no](https://docs.min.io/aistor/reference/cli/mc-replicate/mc-replicate-update/) | Only with Batch Replication |
+
+## What makes a result trustworthy
+
+1. **The copy is really on the other cluster.** AIStor can pass requests on to the other cluster ("proxying"); its pages mention this only for two-way rules and do not say which requests. A read on `cl2miniossl` could then be answered by `cl1miniossl`. So a copy counts only if `cl2miniossl` also lists the version and marks it `REPLICA`, and two-way rules are created with proxying off. In step 1, `cl2miniossl` has no rule and so no place to pass requests to.
+2. **"Not copied" needs a control.** A file that must not appear is written before one that must. Only after the second has arrived, plus a further wait, does the absence of the first count.
+3. **Late is not lost.** Each file gets up to five minutes, a proposed value.
+
+   | After the limit | Result |
+   |---|---|
+   | Content differs, or the source says `COMPLETED` but the copy is missing | Data failure; blocks a release |
+   | The source still says `PENDING` or `FAILED` | Failed check: not copied in time |
+   | One cluster did not answer | Unknown |
+
+4. **Watching changes the outcome.** AIStor [retries failed copies](https://docs.min.io/aistor/administration/replication/bucket-replication/) when someone reads or lists the file. The tests therefore look at the target first and read the source status only at the end. The report says so.
+5. **The rule is the approved one.** Before writing, the framework reads versioning and the rule on both sides and stops if anything differs from the profile.
+
+## Safety
+
+- **Deletes can travel.** Depending on the rule, deleting a version on `cl1miniossl` also deletes it on `cl2miniossl`. Only versions that this run registered, and that carry its marker, may be deleted.
+- **Cleanup waits for the copies.** Otherwise a late copy could arrive after cleanup. The framework waits until nothing is `PENDING`, deletes on the source, checks the target, deletes leftovers there with its own user, and checks both again. If a copy stays `PENDING`, the result is `UNKNOWN`, and the versions are listed.
+- **The fixed buckets are never deleted by a run.** They carry a tag of their own instead of a run's marker. They must be empty of other runs' files at the start; otherwise the run stops.
+- **Two clusters in one profile.** Each has its own attestation, deployment ID, credential and probe run. A mix-up stops the run before the first write.
+- **Confirmation for each run.** Cross-cluster tests are [high-risk](../architecture/security-and-safety.md), so each needs the 60-minute confirmation.
+- **Network.** [`no_internet.py`](../guides/operator-guide.md#block-all-other-network-traffic) already allows every cluster in the profile and nothing else. **It does not cover the copies**, which the clusters send to each other. The setup must therefore show that `cl1miniossl` reaches `cl2miniossl` under a private address. Only test data travels.
+
+## What must be built
+
+| Part | Size of the change |
+|---|---|
+| Versions: register, read, list and delete each one | Large; it touches ownership and cleanup |
+| A profile and an engine run with two clusters | Large |
+| Fixed buckets that a run uses but does not own | Medium; a new ownership rule, so it needs a decision record |
+| Waiting with a limit, and measured times | Small |
+| A stand-in with two clusters that copies late, wrongly, twice or never | Medium; every trap above needs a test that fails without its check |
+
+## Order of work
+
+1. The owner answers the questions below.
+2. Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
+3. Prepare `cl2miniossl`: user, attestation, probe, full run.
+4. Build step 1 against the stand-in, then an independent review and fixes.
+5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
+
+Each contact with a cluster needs the owner's go-ahead.
+
+## Decisions for the owner
+
+1. If someone permanently deletes a version on one production cluster, should the copy on the other disappear too? AIStor's default is yes; AWS never does it. The test rule should match production. **Recommendation:** no, so that the second cluster still protects against a mistaken or malicious delete. The policy of `avf-replica` then does not need `s3:DeleteObjectVersion`.
+2. Will production replicate one way or both ways? This decides how much step 2 matters.
+3. Are fixed buckets and rules, set up by hand, acceptable? **Recommendation:** yes.
+4. May `cl2miniossl` be used from this same host? **Recommendation:** yes; the rule of one runner host per cluster still holds.
+5. Is five minutes the right limit, or does production have a target for how old the copy may be?
