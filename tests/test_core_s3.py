@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote
 
 from aistor_validation import scenarios
 from aistor_validation.atomicio import content_sha256
-from aistor_validation.engine import RunConflict
+from aistor_validation.engine import RunCancelled, RunConflict
 from aistor_validation.errors import PermissionDenied, ResponseLost, StorageFull
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.package import PackageError, _load
@@ -434,6 +434,41 @@ class ScenarioTests(CoreTestCase):
         _, result = self.core("S3-OBJ-007")
         self.assertNotEqual(result["cleanup_outcome"], "SUCCEEDED")
         self.assertEqual(len(self.stub.buckets), 1)
+
+    def test_object_that_cannot_be_checked_stays_unknown(self):
+        """Only a refusal of the name itself says that the object is absent, not a missing permission or a fault."""
+        for status, code in ((403, "AccessDenied"), (500, "InternalError")):
+            def cannot_check(handler):
+                if "//" in handler.path:
+                    send(handler, status, error(code))
+                    return "handled"
+
+            with self.subTest(code):
+                self.in_new_directory()
+                self.stub.answers = {"PutObject": self.refuse_double_slash, "HeadObject": cannot_check,
+                                     "DeleteBucket": (409, "BucketNotEmpty", None)}
+                _, result = self.core("S3-OBJ-007")
+                self.assertNotEqual(result["cleanup_outcome"], "SUCCEEDED")
+                record = next(r for r in self.check_files()["resource_registry"] if "//" in r["name"])
+                self.assertNotEqual(record["state"], "NOT_CREATED")
+                self.stub.buckets.clear()
+
+    def test_cancel_stops_before_deleting_several(self):
+        engine, reached = self.engine(scenario_id="S3-OBJ-005"), []
+
+        def steps(run):
+            bucket, key = f"{run.registry.prefix}b", f"{run.registry.prefix}mine"
+            run._create_bucket(bucket)
+            scenarios._put(run, bucket, key, b"x", scenarios._labels(run))
+            with patch.object(run, "_checkpoint", side_effect=RunCancelled):
+                with self.assertRaises(RunCancelled):
+                    run._delete_objects(bucket, [key])
+            reached.append(key)
+
+        with patch.object(engine, "scenario", replace(engine.scenario, steps=steps)):
+            engine.run()
+        self.assertEqual(len(reached), 1)
+        self.assertNotIn("DeleteObjects", self.stub.operations())
 
     def test_command_for_a_listing_of_the_whole_bucket(self):
         record = {"operation": "ListMultipartUploads", "resource_reference": "avf-b"}

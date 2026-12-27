@@ -626,7 +626,6 @@ class RunEngine:
 
     def _delete_objects(self, bucket: str, keys: list[str], missing: str | None = None, user: str | None = None) -> dict[str, Any]:
         """Delete several objects of this run with one request, which may also name one that never existed."""
-        self._checkpoint()
         if missing is not None and (not missing.startswith(self.registry.prefix) or self._presence("object", f"{bucket}/{missing}") != "absent"):
             raise OwnershipViolation("the extra name must be this run's and must not exist")
         seen = [(f"{bucket}/{key}", self._inspect("object", f"{bucket}/{key}")) for key in keys]

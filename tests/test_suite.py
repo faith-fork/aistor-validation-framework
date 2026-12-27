@@ -266,8 +266,9 @@ class RunAllTests(test_real_target.RealTargetTestCase):
                 "failed_checks": [{"name": "<n>", "expected": "<e>", "observed": "<o>"}],
             }],
         }
-        page = render_summary(document)
-        for tag in ("<i>", "<b>", "<u>", "<s>", "<q>", "<p1>", "<em>", "<h9>", "<n>", "<e>", "<o>"):
+        with patch("aistor_validation.suite.known_note", return_value="<k>"):
+            page = render_summary(document)
+        for tag in ("<k>", "<i>", "<b>", "<u>", "<s>", "<q>", "<p1>", "<em>", "<h9>", "<n>", "<e>", "<o>"):
             self.assertNotIn(tag, page)
 
 

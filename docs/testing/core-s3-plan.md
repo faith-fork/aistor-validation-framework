@@ -1,6 +1,6 @@
 # Core S3 plan: the next tests
 
-**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and [reviewed](../reviews/phase-1b-safety-self-review.md), and ran once on `cl1miniossl`: five of its seven tests passed, and two showed [differences from AWS](#result-of-the-third-combined-run). Another run needs the owner's request.
+**Status:** the owner agreed to this order on 2026-12-26. Batches A and B are built and [reviewed](../reviews/phase-1b-safety-self-review.md). Batch [A](#result-of-batch-a) and batch [B](#result-of-batch-b) passed once on `cl1miniossl`. Batch [C](#batch-c-edge-cases) is built and ran twice on `cl1miniossl` with the same result: five of its seven tests passed, and two showed [differences from AWS](#result-of-the-third-combined-run). It was [reviewed](../reviews/phase-1b-safety-self-review.md) before the first run, but the fixes made after that review were then checked only by their author. The ninth review has since approved them. Another run needs the owner's request.
 
 ## Goal
 
@@ -218,4 +218,4 @@ Each run writes `report.html`. It shows what the test is about, the outcome, eac
 
 - Each scenario passes, or its failure is explained, on `cl1miniossl`, with nothing left behind.
 - Each scenario has local tests for a lost reply, a refused request and an interruption after each write.
-- The changes are independently reviewed before each batch runs on the cluster, and the owner authorizes each batch.
+- The changes are independently reviewed before each batch runs on the cluster, and the owner authorizes each batch. Batch C missed this in part: the fixes after its review ran before anyone else had seen them.

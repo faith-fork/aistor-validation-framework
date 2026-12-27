@@ -146,7 +146,9 @@ def _test(name: str, old: dict[str, Any] | None, new: dict[str, Any] | None, lef
     elif old and new and _fails_more(old, new):
         change = "REGRESSION"
     else:
-        change = "KNOWN_DIFFERENCE" if new and fails_only_as_known(new) else "STILL_NOT_PASSING"
+        # The old run must show it too: one that ended early or failed otherwise may hide that the check passed there.
+        known_in_both = old and new and fails_only_as_known(old) and fails_only_as_known(new)
+        change = "KNOWN_DIFFERENCE" if known_in_both else "STILL_NOT_PASSING"
     known = new or old or left_out[1].get(name) or left_out[0][name]
     return {
         "scenario_id": name, "title": known["title"], "change": change,
@@ -265,12 +267,18 @@ def render_comparison(document: dict[str, Any]) -> str:
             f"<td>{words}</td>{result(test['before'])}{result(test['after'])}{parity}</tr>"
         )
     parts.append("</table>")
+    def difference(test: dict[str, Any], when: str, check: dict[str, Any]) -> str:
+        words = note(test["scenario_id"], check)
+        failed_before = check["name"] in {c["name"] for c in test["before"]["failed_checks"]}
+        new_failure = when == "after" and test["change"] == "REGRESSION" and not failed_before
+        return f"{words}. But this check passed before." if new_failure and words != "no" else words
+
     failed = [(t, when, c) for t in document["tests"] for when in ("before", "after") for c in t[when]["failed_checks"]]
     if failed:
         parts.append("<h2>Failed checks</h2><table><tr><th>Test</th><th>Run</th><th>Check</th><th>Expected</th><th>Observed</th><th>Known difference</th></tr>")
         parts += [
             f"<tr><td>{text(test['title'])}</td><td>{when}</td><td>{text(check_text(check['name']))}</td>"
-            f"<td>{text(check['expected'])}</td><td>{text(check['observed'])}</td><td>{text(note(test['scenario_id'], check))}</td></tr>" for test, when, check in failed
+            f"<td>{text(check['expected'])}</td><td>{text(check['observed'])}</td><td>{text(difference(test, when, check))}</td></tr>" for test, when, check in failed
         ]
         parts.append("</table>")
     parts.append(

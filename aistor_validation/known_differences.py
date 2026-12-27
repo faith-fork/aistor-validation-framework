@@ -28,7 +28,7 @@ KNOWN = {
     ("S3-OBJ-007", "unusual_names_are_accepted"): Known(
         "folder//file.txt: XMinioInvalidObjectName",
         "AIStor refuses a double slash in a file name. MinIO documents that it rejects names that may cause filesystem "
-        "conflicts, but does not name the double slash.", _NAMES, **_SEEN),
+        "conflicts, but does not name the double slash for the default mode.", _NAMES, **_SEEN),
     ("S3-MPU-006", "uploads_are_found_by_start_of_name"): Known(
         "none", "AIStor finds an unfinished upload only by its full file name, as MinIO documents.", _UPLOADS, **_SEEN),
     ("S3-MPU-006", "uploads_of_a_bucket_are_listed"): Known(
@@ -53,11 +53,11 @@ def fails_only_as_known(run: dict[str, Any]) -> bool:
     return (
         run["run_status"] == "COMPLETED" and run["cleanup_outcome"] == "SUCCEEDED"
         and run["observed_test_outcome"] == "FAIL" and run["reason"] == "assertion_failed"
-        and run["checks_passed"] + len(failed) == run["checks_planned"]
+        and run["checks_passed"] + len({check["name"] for check in failed}) == run["checks_planned"]
         and bool(failed) and all(known(run["scenario_id"], check) for check in failed)
     )
 
 
 def note(scenario_id: str, check: dict[str, Any]) -> str:
     entry = known(scenario_id, check)
-    return f"{entry.meaning} Accepted on {entry.accepted_on}. See {entry.source}" if entry else "no"
+    return f"{entry.meaning} Seen on release {entry.seen_on}. Accepted on {entry.accepted_on}. See {entry.source}" if entry else "no"

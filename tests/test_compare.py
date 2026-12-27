@@ -96,13 +96,28 @@ class VerdictTests(unittest.TestCase):
             return {**run(name, outcome="FAIL"), "reason": "assertion_failed", "failed_checks": failed,
                     "checks_planned": 4, "checks_passed": 4 - len(failed), **fields}
 
-        listed, paged = "uploads_of_a_bucket_are_listed", "uploads_are_listed_in_pages"
+        by_start, listed, paged = "uploads_are_found_by_start_of_name", "uploads_of_a_bucket_are_listed", "uploads_are_listed_in_pages"
         usual, fewer = failing(), failing({listed: None})
         document = self.check(summary(usual), after(usual), "KNOWN_DIFFERENCE", "NO_REGRESSION")
-        self.assertIn("ignores the page size", compare.render_comparison(document))
+        page = compare.render_comparison(document)
+        for words in ("ignores the page size", "Seen on release 2026-09-19T17:05:25Z"):
+            self.assertIn(words, page)
+        self.assertNotIn("passed before", page)
+        blocked = compare.render_comparison(compare.compare(summary(fewer), after(usual), NOW))
+        self.assertEqual(blocked.count("But this check passed before."), 1)
+        twice = failing({listed: None})
+        twice["failed_checks"].append(twice["failed_checks"][0])
+        self.check(summary(usual), after({**twice, "checks_passed": 1}), "STILL_NOT_PASSING", "REVIEW")  # one was never made
         for old, new, change, verdict in (
             (usual, fewer, "KNOWN_DIFFERENCE", "NO_REGRESSION"),
-            (run(name, outcome="ERROR"), usual, "KNOWN_DIFFERENCE", "NO_REGRESSION"),
+            # the first run must show the same kind of failure, or the check may have passed on the old release
+            (run(name, outcome="ERROR"), usual, "STILL_NOT_PASSING", "REVIEW"),
+            (run(name, outcome="SKIPPED"), usual, "STILL_NOT_PASSING", "REVIEW"),
+            (failing(observed_test_outcome="INCONCLUSIVE", failed_checks=[], checks_passed=1), usual, "STILL_NOT_PASSING", "REVIEW"),
+            (failing(checks_passed=0), usual, "STILL_NOT_PASSING", "REVIEW"),
+            (failing({by_start: "folder/two.bin, folder/one.bin"}), usual, "STILL_NOT_PASSING", "REVIEW"),
+            # a change of the undocumented order alone
+            (usual, failing({listed: None, paged: "folder/one.bin, folder/two.bin (a page is too long)"}), "STILL_NOT_PASSING", "REVIEW"),
             (usual, run(name), "NEWLY_PASSING", "NO_REGRESSION"),
             (run(name), usual, "REGRESSION", "BLOCKED"),
             (fewer, usual, "REGRESSION", "BLOCKED"),
@@ -193,8 +208,9 @@ class VerdictTests(unittest.TestCase):
         broken = run("<s>", outcome="FAIL", failed=("<n>",))
         broken.update(title="<t>", reason="<r>")
         broken["failed_checks"][0].update(expected="<e>", observed="<o>")
-        page = compare.render_comparison(compare.compare(summary(run("<s>"), notice="<i>"), after(broken, release="<v>"), NOW))
-        for tag in ("<s>", "<n>", "<t>", "<r>", "<e>", "<o>", "<i>", "<v>"):
+        with patch.object(compare, "note", return_value="<k>"):
+            page = compare.render_comparison(compare.compare(summary(run("<s>"), notice="<i>"), after(broken, release="<v>"), NOW))
+        for tag in ("<s>", "<n>", "<t>", "<r>", "<e>", "<o>", "<i>", "<v>", "<k>"):
             self.assertNotIn(tag, page)
         self.assertIn("&lt;i&gt;", page)
 

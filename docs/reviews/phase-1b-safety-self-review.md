@@ -180,3 +180,18 @@ An eighth review, by a separate Claude agent at `929419a`, covered the fixes for
 | L6 | Low | The report showed a wrong command for bucket-wide listings | Corrected |
 
 These fixes were checked only by their author. The owner accepted L4 on 2026-12-27, and agreed to a list of [known differences](../operations/upgrade-regression.md#known-differences), so that one failing test does not keep every comparison at `REVIEW`. That list was checked only by its author.
+
+A ninth review, by a separate Claude agent, covered `929419a..987a1a8`: the fixes above, the approval of batch C for a real cluster, and the known differences. It **approved the fixes and the code of batch C**, and the known differences **after fixes**. It ran the full suite and removed 53 conditions one at a time; five went unnoticed.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | High | A comparison said "no regression" for a listed result although the check had passed on the old release, if the old run then ended early or failed otherwise | The first run must show only accepted failures too; otherwise the result needs review |
+| M1 | Medium | A change of the undocumented listing order alone can block an upgrade | [Documented](../operations/upgrade-regression.md#known-differences); the check is unchanged |
+| L1 | Low | No test noticed if any failed question, instead of a refusal, showed that an object is absent | Test added |
+| L2 | Low | The explanations did not name the release, and one was not exact | Corrected |
+| L3 | Low | A check that caused `BLOCKED` was still shown as accepted | The page adds that it passed before |
+| L4 | Low | The plan and handoff were outdated, and called later fixes reviewed | Corrected |
+| L5 | Low | A check recorded twice could stand in for one that was never made | Names are counted |
+| L6 | Low | Two more removed conditions that no test noticed | Test added for one; the other, a cancel check, was redundant and is removed. A test now covers cancelling there |
+
+`cl1-all-4` is not affected: both tests failed there exactly as listed. These fixes, and the tenant isolation tests, were checked only by their author.
