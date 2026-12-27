@@ -478,6 +478,17 @@ class RunEngine:
             raise
         self.registry.set_state(upload_id, "DELETE_INTENT", completion_unanswered_utc=None)
 
+    def _enable_versioning(self, bucket: str) -> None:
+        """Noted first: from then on, the bucket may be deleted only after a list of its versions is empty."""
+        resource_id = self._owned_in_state("bucket", bucket, "CREATE_CONFIRMED")
+        self.registry.set_state(resource_id, "CREATE_CONFIRMED", versioning_requested_utc=utc_now())
+        try:
+            self._change("bucket", bucket, "PutBucketVersioning", lambda: self.adapter.enable_versioning(bucket))
+        except AdapterError as exc:
+            if exc.had_no_effect:
+                self.registry.set_state(resource_id, "CREATE_CONFIRMED", versioning_requested_utc=None)
+            raise
+
     def _delete_version(self, name: str, version: str | None = None) -> Any:
         """Permanently delete one version, or without an ID only hide the file. The last version is left to the cleanup."""
         observed = self._inspect("versions", name)
@@ -585,7 +596,7 @@ class RunEngine:
 
         if resource_type == "bucket" and self._has_open_uploads(name):
             return  # a bucket can be deleted with an unfinished upload in it, and then nobody could find that
-        if resource_type == "bucket" and self._versions_left(name):
+        if "versioning_requested_utc" in owned and self._versions_left(name):
             raise BucketNotEmpty("the bucket still holds versions or delete markers")
         if resource_type == "upload":
             delete = lambda: self.adapter.abort_uploads(name, observed["upload_ids"])  # noqa: E731
@@ -610,9 +621,7 @@ class RunEngine:
         )
 
     def _versions_left(self, bucket: str) -> bool:
-        """Asked only if this run kept versions there. Do not rely on the service to refuse the delete of the bucket."""
-        if not any(r["resource_type"] == "versions" and r["name"].partition("/")[0] == bucket for r in self.registry.ordered_records()):
-            return False
+        """Do not rely on the service to refuse the delete of a bucket that still holds versions."""
         listed = self._call("ListObjectVersions", bucket, lambda: self.adapter.list_versions(bucket))
         return bool(listed["files"] or listed["markers"])
 
@@ -639,7 +648,7 @@ class RunEngine:
     def _delete_owned(
         self, resource_type: str, name: str, observed: dict[str, Any], action: Callable[[], Any], **fields: Any
     ) -> None:
-        """Delete one resource. This and _delete_objects are the only ways to delete."""
+        """Delete one resource. Besides this, only _delete_objects and _delete_version delete."""
         resource_id = self._intend_delete(resource_type, name, observed)
         operation = CLEANUP_ACTIONS[resource_type].removeprefix("s3:")
         try:

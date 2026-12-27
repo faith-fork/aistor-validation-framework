@@ -30,7 +30,7 @@ RECORD_FIELDS = {
     "state",
     "created_at_utc",
 }
-OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc", "unanswered_change_utc", "completion_unanswered_utc"}
+OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc", "unanswered_change_utc", "completion_unanswered_utc", "versioning_requested_utc"}
 OLD_SEEN_FIELD = "seen_unmarked_at_utc"  # its name before 00323bc
 
 

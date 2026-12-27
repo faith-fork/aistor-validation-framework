@@ -32,6 +32,7 @@ class Stub:
         self.holes = set()  # (access key, operation) that is let through although the policy forbids it
         self.resolves_paths = False  # whether "../" in a path leads elsewhere, as in a faulty server
         self.uploads = {}  # ID: bucket, key, metadata and parts
+        self.deletes_full_buckets = False
         self.uploads_block_delete = False  # whether a bucket with an unfinished upload can be deleted
         self.smallest_part = 5 * 1024 * 1024
         self.bucket_policy = None
@@ -378,6 +379,8 @@ class Stub:
         return found
 
     def ListObjectVersions(self, handler, bucket, key, body):
+        if bucket not in self.buckets:
+            return send(handler, 404, error("NoSuchBucket"))
         xml = ""
         for name, versions in sorted(self.history.get(bucket, {}).items()):
             for version in reversed(versions) if name.startswith(handler.query.get("prefix", "")) else ():
@@ -415,7 +418,7 @@ class Stub:
     def DeleteBucket(self, handler, bucket, key, body):
         if bucket not in self.buckets:
             return send(handler, 404, error("NoSuchBucket"))
-        if any(name == bucket for name, _ in [
+        if not self.deletes_full_buckets and any(name == bucket for name, _ in [
             *self.objects, *((bucket, name) for name in self.history.get(bucket, {})), *(upload["name"] for upload in self.uploads.values() if self.uploads_block_delete)
         ]):
             return send(handler, 409, error("BucketNotEmpty"))

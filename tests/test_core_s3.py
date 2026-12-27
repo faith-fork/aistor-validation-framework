@@ -27,6 +27,7 @@ from tests.test_s3_engine import LIMITS, EngineTests
 CORE = ("S3-OBJ-002", "S3-OBJ-004", "S3-OBJ-006", "S3-OBJ-008", "S3-OBJ-010")
 MULTIPART = ("S3-MPU-001", "S3-MPU-002", "S3-MPU-003", "S3-MPU-005")
 EDGE = ("S3-OBJ-005", "S3-OBJ-007", "S3-OBJ-009", "S3-OBJ-011", "S3-OBJ-012", "S3-MPU-004", "S3-MPU-006")
+VERSIONS = ("S3-VSN-001", "S3-VSN-002", "S3-VSN-003")
 TENANT = ("IAM-TEN-002", "IAM-TEN-003", "IAM-TEN-004", "IAM-TEN-005", "IAM-TEN-009")
 CHANGES = {"delete_objects", "upload_part_copy", "presigned_put", "create_multipart_upload", "upload_part", "complete_multipart_upload", "abort_multipart_upload", "create_bucket", "put_bucket_tagging", "put_object", "copy_object", "put_object_tagging",
            "delete_object_tagging", "delete_object", "delete_bucket"}
@@ -561,7 +562,7 @@ class ScenarioTests(CoreTestCase):
         self.assertNotIn("DELETE_CONFIRMED", states)
 
     def test_only_reviewed_scenarios_may_use_a_real_cluster(self):
-        self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE, *MULTIPART, *EDGE, *TENANT})
+        self.assertEqual({n for n, s in SCENARIOS.items() if s.on_real_cluster}, {"S3-BKT-PROBE-002", OBJECT_ID, *CORE, *MULTIPART, *EDGE, *TENANT, *VERSIONS})
         with self.assertRaises(RunConflict):
             new_engine(self.dir, scenario_id="S3-OBJ-002").run()  # nor in the in-process fake
         self.assertEqual(list(self.dir.iterdir()), [])

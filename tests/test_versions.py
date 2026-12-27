@@ -9,7 +9,7 @@ from unittest.mock import patch
 from aistor_validation.errors import AdapterError, BucketVersioned, RequestNotSent
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.registry import OwnershipViolation
-from aistor_validation.reporting import _command
+from aistor_validation.reporting import _command, _parity
 from aistor_validation.s3_adapter import UnexpectedAnswer
 from aistor_validation.scenarios import DATA_CHECKS, SCENARIOS, _Versions
 from tests.s3_stub import error, send
@@ -69,7 +69,6 @@ class ScenarioTests(VersionTestCase):
                 self.assertEqual(used - {"Assertion", "InspectBucket", "InspectVersions", "ReadUserPolicy", "GetBucketPolicy"},
                                  set(SCENARIOS[scenario].operations))
                 self.assertTrue(SCENARIOS[scenario].aws_reference)
-                self.assertFalse(SCENARIOS[scenario].on_real_cluster)  # needs a review and the owner's approval
                 self.assertEqual({r["resource_type"] for r in report["resource_registry"]}, {"bucket", "versions"})
                 for record in report["evidence"]:
                     if record["operation"] != "Assertion":
@@ -136,9 +135,24 @@ class ScenarioTests(VersionTestCase):
                 return send(handler, 204) or "handled"
 
         def same_metadata(handler):
+            """Every version has the metadata of the first, so also our marker."""
             if "versionId" in handler.query:
-                versions = self.file()
-                return send(handler, 200, b"", versions[0]["metadata"]) or "handled"
+                return send(handler, 200, b"", self.file()[0]["metadata"]) or "handled"
+
+        def lost_when_old(handler):
+            if "versionId" in handler.query and handler.query["versionId"] != self.file()[-1]["id"]:
+                return send(handler, 200, b"LOST", {"ETag": '"x"'}) or "handled"
+
+        def other_marker_id(handler):
+            if "versionId" not in handler.query:
+                stub.add_version(*handler.path.strip("/").split("/", 1))
+                return send(handler, 204, headers={"x-amz-delete-marker": "true", "x-amz-version-id": "bogus"}) or "handled"
+
+        def hide_the_second(handler):
+            if any(stub.history.values()) and "HeadObject" not in stub.operations() and stub.operations().count("ListObjectVersions") == 1:
+                key = next(iter(next(iter(stub.history.values()))))
+                xml = "".join(f"<Version><Key>{key}</Key><VersionId>{v['id']}</VersionId></Version>" for v in self.file()[::2])
+                return send(handler, 200, f"<R><IsTruncated>false</IsTruncated>{xml}</R>".encode()) or "handled"
 
         def hides_instead(handler):
             """A permanent delete that only adds a marker, and damages the others."""
@@ -162,11 +176,17 @@ class ScenarioTests(VersionTestCase):
         for number, (scenario, answers, expected) in enumerate((
             (one, {"GetBucketVersioning": enabled}, {"new_bucket_keeps_no_versions"}),
             (one, {"PutBucketVersioning": always(b"")}, {"versioning_can_be_enabled"}),
-            (one, {"PutObject": overwrite}, {"each_write_gets_its_own_version", "every_version_is_listed", "versions_are_listed_newest_first"}),
-            (one, {"GetObject": wrong}, {"current_version_is_the_newest"}),
+            (one, {"PutObject": overwrite}, {"each_write_gets_its_own_version", "overwritten_content_is_kept", "every_version_is_listed",
+                                           "versions_are_listed_newest_first"}),
+            (one, {"GetObject": lost_when_old}, {"overwritten_content_is_kept"}),
+            (one, {"GetObject": wrong}, {"current_version_is_the_newest", "overwritten_content_is_kept"}),
             (one, {"ListObjectVersions": oldest_first}, {"versions_are_listed_newest_first", "newest_version_is_marked"}),
             (one, {"ListObjectsV2": twice}, {"normal_listing_shows_the_file_once"}),
-            (two, {"DeleteObject": lose_the_older}, {"delete_answers_with_a_marker", "hidden_versions_keep_their_content"}),
+            (two, {"DeleteObject": lose_the_older}, {"delete_answers_with_a_marker", "hidden_versions_keep_their_content",
+                                                     "listed_marker_is_the_reported_one"}),
+            (two, {"DeleteObject": other_marker_id}, {"listed_marker_is_the_reported_one"}),
+            (two, {"HeadObject": same_metadata}, {"versions_are_complete_before_the_delete"}),
+            (three, {"ListObjectVersions": hide_the_second}, {"versions_are_complete_before_the_delete"}),
             (two, {"GetObject": no_marker_header}, {"answer_mentions_the_marker", "removing_the_marker_brings_the_file_back"}),
             (two, {"GetObject": reads_the_hidden},
              {"hidden_file_is_not_found", "answer_mentions_the_marker", "removing_the_marker_brings_the_file_back"}),
@@ -176,9 +196,9 @@ class ScenarioTests(VersionTestCase):
             (two, {"DeleteObject": marker_stays}, {"removing_the_marker_brings_the_file_back"}),
             (three, {"GetObject": wrong}, {"each_version_keeps_its_content", "deleted_version_is_gone", "permanent_delete_keeps_the_others",
                                            "previous_version_becomes_current"}),
-            (three, {"HeadObject": same_metadata}, {"each_version_keeps_its_metadata"}),
+            (three, {"HeadObject": same_metadata}, {"versions_are_complete_before_the_delete"}),
             (three, {"DeleteObject": hides_instead},
-             names(three) - {"each_version_keeps_its_content", "each_version_keeps_its_metadata"}),
+             names(three) - {"each_version_keeps_its_content", "versions_are_complete_before_the_delete"}),
             (three, {"DeleteObject": keeps_the_newest}, {"previous_version_becomes_current"}),
         )):
             with self.subTest(number, scenario=scenario):
@@ -240,6 +260,9 @@ class ScenarioTests(VersionTestCase):
         self.fresh(PutObject=first("null", "null"))  # what a bucket without versions would use
         _, result = self.core("S3-VSN-001")
         self.assertEqual({a["name"] for a in result["assertions"] if not a["passed"]}, {"each_write_gets_its_own_version"})
+        self.fresh(PutObject=lambda handler: self.write_with_id(handler, None) if self.stub.operations().count("PutObject") == 3 else None)
+        _, result = self.core("S3-VSN-001")  # reading "no version" would return the newest, which is the right content
+        self.assertIn("overwritten_content_is_kept", {a["name"] for a in result["assertions"] if not a["passed"]})
         self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
         self.assert_nothing_left()
 
@@ -251,7 +274,7 @@ class ScenarioTests(VersionTestCase):
 
         self.fresh(DeleteObject=add_two)
         _, result = self.core("S3-VSN-002")
-        self.assertEqual([a["name"] for a in result["assertions"] if not a["passed"]], ["marker_is_listed_as_the_newest"])
+        self.assertEqual([a["name"] for a in result["assertions"] if not a["passed"]], ["marker_is_listed_as_the_newest", "listed_marker_is_the_reported_one"])
         self.assertNotIn("marker_cannot_be_read", [a["name"] for a in result["assertions"]])
         self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
         self.assert_nothing_left()
@@ -264,7 +287,8 @@ class ScenarioTests(VersionTestCase):
             self.assertNotIn("PutObject", self.stub.operations())
 
     def test_missing_permission_is_not_a_fault_of_the_product(self):
-        self.fresh(PutBucketVersioning=(403, "AccessDenied", None))
+        refused = (403, "AccessDenied", None)  # as with a policy that allows nothing about versions
+        self.fresh(PutBucketVersioning=refused, ListObjectVersions=refused)
         _, result = self.core("S3-VSN-001")
         self.assertEqual((result["observed_test_outcome"], result["reason"], result["cleanup_outcome"]),
                          ("INCONCLUSIVE", "authorization_failure", "SUCCEEDED"))
@@ -370,6 +394,75 @@ class CleanupTests(VersionTestCase):
         self.assertNotIn("DeleteBucket", self.stub.operations())
         self.assertEqual(len(self.file()), 4)
 
+    def test_versions_are_ours_only_if_the_bucket_and_all_of_them_say_so(self):
+        """H1 of the eleventh review: with the bucket's mark gone, our newest version spoke for all the others."""
+        for tags in ({}, {"avf-ownership-marker": "other"}, None):
+            for foreign in ({"x-amz-meta-avf-ownership-marker": "other"}, {}):
+                with self.subTest(tags=tags, foreign=foreign):
+                    def add_foreign(handler):
+                        if self.stub.operations().count("PutObject") == 1:
+                            bucket, key = handler.path.strip("/").split("/", 1)
+                            self.stub.add_version(bucket, key, b"foreign", foreign)
+                            self.file()[0]["id"] = "foreign"
+                            if tags is not None:
+                                self.stub.buckets[bucket] = tags
+
+                    self.fresh(PutObject=add_foreign)
+                    engine, result = self.core("S3-VSN-001")
+                    self.assertEqual((result["cleanup_outcome"], self.version_states(engine)), ("FAILED", "CREATE_CONFIRMED"))
+                    self.assertFalse({"DeleteObject", "DeleteBucket"} & set(self.stub.operations()))
+                    self.assertEqual(len(self.file()), 4)
+
+    def test_foreign_delete_marker_in_a_bucket_without_our_mark(self):
+        def add_marker(handler):
+            if self.stub.operations().count("PutObject") == 1:
+                bucket, key = handler.path.strip("/").split("/", 1)
+                self.stub.add_version(bucket, key)
+                self.stub.buckets[bucket] = {}
+
+        self.fresh(PutObject=add_marker)
+        self.core("S3-VSN-001")
+        self.assertNotIn("DeleteObject", self.stub.operations())
+
+    def test_lost_first_write_beside_a_foreign_version_is_not_settled(self):
+        """Ours and someone else's under one name: neither "ours" nor "not ours", so it stays open."""
+        def store_and_drop(handler):
+            bucket, key = handler.path.strip("/").split("/", 1)
+            self.stub.add_version(bucket, key, b"foreign", {"x-amz-meta-avf-ownership-marker": "other"})
+            self.stub.add_version(bucket, key, b"ours", {k.lower(): v for k, v in handler.headers.items()})
+            return drop(handler)
+
+        self.fresh(PutObject=store_and_drop)
+        engine, result = self.core("S3-VSN-001")
+        self.assertEqual(self.version_states(engine), "STATE_UNKNOWN")
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.assertEqual(len(self.file()), 2)
+
+    def test_guard_holds_from_the_moment_versioning_was_requested(self):
+        """Also if this run stored nothing there, and if the service would delete a full bucket."""
+        self.stub.deletes_full_buckets = True
+
+        def add_other(handler):
+            self.stub.history[bucket := handler.path.strip("/").partition("?")[0].strip("/")] = {}
+            self.stub.add_version(bucket, "someone-elses.txt", b"kept", {})
+            return drop(handler)
+
+        self.fresh(PutBucketVersioning=add_other)
+        _, result = self.core("S3-VSN-001")
+        self.assertEqual((result["cleanup_outcome"], result["cleanup_errors"]), ("FAILED", ["BucketNotEmpty"]))
+        self.assertNotIn("DeleteBucket", self.stub.operations())
+        self.fresh()  # without anything in it, the same bucket is deleted
+        self.stub.answers["PutBucketVersioning"] = (503, "SlowDown", None)
+        _, result = self.core("S3-VSN-001")
+        self.assertIn("ListObjectVersions", self.stub.operations())
+        self.assertEqual(self.stub.buckets, {})
+
+    def test_bucket_that_is_already_gone(self):
+        self.fresh()
+        engine, result = self.core("S3-VSN-001")
+        self.assertEqual(self.adapter().inspect_resource("versions", "avf-gone/avf-k"),
+                         {"exists": False, "ownership_marker": None, "versions": []})
+
     def test_bucket_with_a_version_left_is_not_deleted(self):
         """Even if the service would delete it with everything in it."""
         def add_other(handler):
@@ -413,6 +506,41 @@ class CleanupTests(VersionTestCase):
         result = engine.run()
         self.assertEqual((result["run_status"], result["cleanup_outcome"]), ("CANCELLED", "SUCCEEDED"))
         self.assert_nothing_left()
+
+
+class ConnectionTests(VersionTestCase):
+    def test_short_answer_is_a_lost_connection_not_wrong_content(self):
+        """H2 of the eleventh review."""
+        def short(handler):
+            handler.send_response(200)
+            for name, value in {"x-amz-request-id": "stub", "ETag": '"x"', "Content-Length": "200"}.items():
+                handler.send_header(name, value)
+            handler.end_headers()
+            handler.wfile.write(b"short")
+            handler.wfile.flush()
+            return drop(handler)
+
+        for scenario in (*VERSIONS, "S3-OBJ-008", "S3-OBJ-012"):
+            with self.subTest(scenario):
+                operation = "PresignedGetObject" if scenario == "S3-OBJ-012" else "GetObject"
+                self.fresh(**{operation: short})
+                _, result = self.core(scenario)
+                self.assertEqual((result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "connectivity_failure"))
+                self.assertFalse([a for a in result["assertions"] if not a["passed"] and a["name"] in DATA_CHECKS])
+                self.assertEqual(result["cleanup_outcome"], "SUCCEEDED")
+
+    def test_not_found_from_something_else_says_nothing_about_the_file(self):
+        self.fresh(GetObject=lambda handler: send(handler, 404, error("NoSuchKey"), {"x-amz-request-id": None}) or "handled")
+        for scenario in VERSIONS:
+            _, result = self.core(scenario)
+            self.assertEqual((result["observed_test_outcome"], result["reason"]), ("INCONCLUSIVE", "connectivity_failure"))
+            self.fresh(**self.stub.answers)
+
+    def test_contract(self):
+        self.assertEqual([SCENARIOS[name].needs for name in VERSIONS], [None, VERSIONS[0], VERSIONS[0]])
+        state = {"scenario_id": VERSIONS[0], "execution_target": "AISTOR", "observed_test_outcome": "PASS",
+                 "reason": "scenario_assertions_passed", "run_status": "COMPLETED", "evidence_status": "COMPLETE"}
+        self.assertEqual(_parity(state)["aws_parity_reference"]["accessed_on"], "2026-12-27")
 
 
 class HelperTests(VersionTestCase):
@@ -492,7 +620,7 @@ class HelperTests(VersionTestCase):
             adapter.put_version("avf-b", "avf-k", b"", {})
 
     def test_another_name_with_the_same_start_is_left_alone(self):
-        self.stub.history["avf-b"] = {}
+        self.stub.buckets["avf-b"], self.stub.history["avf-b"] = {}, {}
         self.stub.add_version("avf-b", "avf-k", b"1", {})
         self.stub.requests.append(("x", {}))  # the stand-in numbers its versions by request
         self.stub.add_version("avf-b", "avf-k2", b"2", {})

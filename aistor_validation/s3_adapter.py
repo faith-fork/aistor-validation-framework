@@ -308,13 +308,13 @@ class S3Adapter:
         _refuse_versions(answer)
 
     def get_object(self, bucket: str, key: str) -> bytes:
-        answer = self._send("get_object", Bucket=bucket, Key=key)
-        body = self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes)
-        if len(body) != answer.get("ContentLength", len(body)):
-            raise ResponseLost("object body was not received completely")
-        return body
+        return self._content(self._send("get_object", Bucket=bucket, Key=key))
 
-    def _read_body(self, stream: Any, limit: int) -> bytes:
+    def _content(self, answer: dict[str, Any]) -> bytes:
+        return self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes, answer.get("ContentLength"))
+
+    def _read_body(self, stream: Any, limit: int, length: int | None = None) -> bytes:
+        """``length`` is what the service announced. Less than that is a lost connection, not wrong content."""
         # boto3's own read() waits for a full chunk, so a slow trickle would outlast the deadline.
         deadline = time.monotonic() + self.request_timeout_seconds
         body = b""
@@ -329,6 +329,8 @@ class S3Adapter:
             raise ResponseLost("the answer was not received completely") from None
         finally:
             stream.close()
+        if length is not None and len(body) != length:
+            raise ResponseLost("the answer was not received completely")
         return body
 
     def read_object(
@@ -348,7 +350,7 @@ class S3Adapter:
             raise UnexpectedAnswer("the object was returned without an ETag")
         return {
             "status": self.last_answer["http_status"],
-            "body": self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes),
+            "body": self._content(answer),
             "etag": answer.get("ETag"),
             "content_range": answer.get("ContentRange"),
         }
@@ -568,7 +570,7 @@ class S3Adapter:
             if status not in (404, 405):
                 raise
             return {"status": status, "body": None, "hidden": isinstance(exc, BucketVersioned)}
-        return {"status": 200, "body": self._read_body(answer["Body"]._raw_stream, self.max_object_size_bytes), "hidden": False}
+        return {"status": 200, "body": self._content(answer), "hidden": False}
 
     def version_metadata(self, bucket: str, key: str, version: str) -> dict[str, str]:
         return _metadata(self._send("head_object", Bucket=bucket, Key=key, VersionId=version))
@@ -617,7 +619,8 @@ class S3Adapter:
             response = self._http.send(request.prepare())
         metadata_out = {"HTTPStatusCode": response.status_code, "HTTPHeaders": response.headers}
         self._remember(metadata_out)
-        content = self._read_body(response.raw, self.max_object_size_bytes)
+        announced = response.headers.get("Content-Length", "")
+        content = self._read_body(response.raw, self.max_object_size_bytes, int(announced) if announced.isdecimal() else None)
         if response.status_code >= 500 or response.status_code in BUSY_STATUSES:
             raise _service_error("use_link", {"ResponseMetadata": metadata_out})
         if not _from_s3(metadata_out) or (response.status_code != 200 and response.status_code < 400):
@@ -661,17 +664,16 @@ class S3Adapter:
             upload_ids = self.list_uploads(bucket, key) if found["exists"] else []
             return {**(found if upload_ids else absent), "upload_ids": upload_ids}
         elif resource_type == "versions":
-            # Every stored version must carry the marker. A delete marker cannot, so for it the marked bucket and our key decide.
+            # The bucket and every stored version must carry the same marker; otherwise this names none, so that nobody can
+            # take one of them for all. A delete marker carries none, so for it the marked bucket and our key decide.
             bucket, _, key = name.partition("/")
             found = self.inspect_resource("bucket", bucket)
             listed = self.list_versions(bucket, key) if found["exists"] else {"files": [], "markers": []}
             versions = listed["files"] + listed["markers"]
-            for version in listed["files"]:
-                marker = self.version_metadata(bucket, key, version).get(MARKER_TAG)
-                if marker != found["ownership_marker"]:
-                    found = {"exists": True, "ownership_marker": marker}
-                    break
-            return {**(found if versions else absent), "versions": versions}
+            if not versions:
+                return {**absent, "versions": []}
+            carried = {found["ownership_marker"], *(self.version_metadata(bucket, key, v).get(MARKER_TAG) for v in listed["files"])}
+            return {"exists": True, "ownership_marker": carried.pop() if len(carried) == 1 else None, "versions": versions}
         else:
             raise ValueError("unsupported resource type")
         return {"exists": True, "ownership_marker": marker}

@@ -216,3 +216,19 @@ A tenth review, by a separate Claude agent, covered `ef1e765..2dc4d84`: the tena
 | | | Many removed conditions that no test noticed | Tests added, also for the policy files |
 
 While testing these fixes, the author found that wrong content read by a tenant was not recorded if a later request failed. That is fixed too. All of these fixes were checked only by their author.
+
+An eleventh review, by a separate Claude agent, covered `82c201c..f66daf3`: the versioning tests, their cleanup and the replication plan. Verdict: **approve after fixes**.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | High | If the bucket had lost its mark and the newest version was ours, cleanup also deleted other people's versions and delete markers of that name | The bucket and every version must carry the same mark; otherwise nothing is deleted |
+| H2 | High | A connection that broke in the middle of a file counted as wrong content, which blocks a release | The announced length is checked in every read, also in two older ones |
+| M1, M2 | Medium | `S3-VSN-001` passed although the old content was lost, and lost versions there were not a data failure | It reads all three versions, as a data check |
+| M3 | Medium | The bucket was not listed before its delete if the run had stored nothing in it yet | The request for versioning is noted first, and the list depends on that |
+| M4 | Medium | `S3-VSN-002` did not compare the delete marker in the list with the one that the delete had reported, and then deleted it | Compared before it is touched |
+| M5 | Medium | A missing version or lost metadata ended as a fault of the framework | Both tests check this before the first delete |
+| M6 | Medium | Gaps in the replication plan: `Deny`, delete markers, `FAILED` copies, way out for the operator | Added to the plan |
+| L1-L3 | Low | Four removed conditions that no test noticed; the stand-in answered for a missing bucket | Tests added; the stand-in says "not found" |
+| L4-L7 | Low | One wrong comment, three unclear texts | Corrected |
+
+These fixes were checked only by their author.

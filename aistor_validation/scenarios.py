@@ -55,7 +55,7 @@ DATA_CHECKS = frozenset({
     "multipart_content_matches", "replaced_part_is_used", LOST.name, "multi_delete_keeps_other_files",
     "unusual_names_keep_their_content", "conditional_writes_keep_the_right_content", "damaged_uploads_change_nothing",
     "linked_file_is_intact", "link_upload_stores_the_content", "copied_parts_make_the_same_file", "part_copy_leaves_the_source",
-    "tenant_reads_back_its_own_content", "current_version_is_the_newest", "hidden_versions_keep_their_content",
+    "tenant_reads_back_its_own_content", "current_version_is_the_newest", "overwritten_content_is_kept", "hidden_versions_keep_their_content",
     "removing_the_marker_brings_the_file_back", "each_version_keeps_its_content", "permanent_delete_keeps_the_others",
     "previous_version_becomes_current",
 })
@@ -727,7 +727,7 @@ class _Versions:
         return self.run._call("GetBucketVersioning", self.bucket, lambda: self.run.adapter.versioning(self.bucket))
 
     def enable(self) -> str:
-        self.run._change("bucket", self.bucket, "PutBucketVersioning", lambda: self.run.adapter.enable_versioning(self.bucket))
+        self.run._enable_versioning(self.bucket)
         return self.status()
 
     def start(self, *labels: str) -> None:
@@ -755,6 +755,8 @@ class _Versions:
 
     def found(self, label: str | None = None) -> str:
         """Which content came back."""
+        if label and not self.ids[label]:
+            return "nothing (the write named no version)"
         answer = self.read(label)
         if answer["body"] is None:
             return f"nothing (HTTP {answer['status']})"
@@ -765,6 +767,19 @@ class _Versions:
             for label in labels:
                 if (content := self.found(label)) != label:
                     wrong.append(f"{label}: {content}")
+
+    def check_complete(self) -> None:
+        """Before a delete. Stops the test, because the framework deletes nothing that does not carry its marker."""
+        listed, wrong = self.listed()["files"], []
+        for label in self.ids:
+            if label not in listed:
+                wrong.append(f"{label}: not listed")
+                continue
+            metadata = self.run._call("HeadObjectVersion", self.name, lambda: self.run.adapter.version_metadata(
+                self.bucket, self.key, self.ids[label]))
+            if not _labels(self.run, stage=label).items() <= metadata.items():
+                wrong.append(f"{label}: other metadata")
+        self.run._assert("versions_are_complete_before_the_delete", self.name, "all", " | ".join(wrong) or "all")
 
     def listed(self) -> dict[str, list[str]]:
         """Labels as the service lists them. A delete marker, or anything else that has no label, is counted by its kind."""
@@ -790,6 +805,7 @@ def _keep_versions(run: RunEngine) -> None:
     ids = {version for version in file.ids.values() if version not in (None, "null")}
     run._assert("each_write_gets_its_own_version", file.name, 3, len(ids), stop=False)
     run._assert("current_version_is_the_newest", file.name, "three", file.found(), stop=False)
+    file.check_contents("overwritten_content_is_kept", *labels)
     listed = file.listed()
     run._assert("every_version_is_listed", file.name, "one, three, two", ", ".join(sorted(listed["files"] + listed["markers"])), stop=False)
     run._assert("versions_are_listed_newest_first", file.name, "three, two, one", ", ".join(listed["files"]), stop=False)
@@ -800,10 +816,11 @@ def _keep_versions(run: RunEngine) -> None:
 def _delete_marker(run: RunEngine) -> None:
     file = _Versions(run, "marker")
     file.start("one", "two")
+    file.check_complete()
 
-    answer = run._delete_version(file.name)
+    deleted = run._delete_version(file.name)
     run._assert("delete_answers_with_a_marker", file.name, "delete marker with an ID",
-                "delete marker with an ID" if answer["marker"] and answer["version"] else "no delete marker", stop=False)
+                "delete marker with an ID" if deleted["marker"] and deleted["version"] else "no delete marker", stop=False)
     answer = file.read()
     run._assert("hidden_file_is_not_found", file.name, 404, answer["status"], stop=False)
     run._assert("answer_mentions_the_marker", file.name, True, answer["hidden"], stop=False)
@@ -815,8 +832,7 @@ def _delete_marker(run: RunEngine) -> None:
     file.check_contents("hidden_versions_keep_their_content", "one", "two")
 
     seen = run._call("ListObjectVersions", file.name, lambda: run.adapter.list_versions(file.bucket, file.key))["markers"]
-    if len(seen) != 1:
-        raise ProductError("there is not exactly one delete marker")  # which the check above has recorded
+    run._assert("listed_marker_is_the_reported_one", file.name, True, seen == [deleted["version"]])  # or it may be someone else's
     answer = run._call("GetObjectVersion", file.name, lambda: run.adapter.read_version(file.bucket, file.key, seen[0]))
     run._assert("marker_cannot_be_read", file.name, 405, answer["status"], stop=False)
     run._delete_version(file.name, seen[0])
@@ -828,9 +844,7 @@ def _single_versions(run: RunEngine) -> None:
     file.start(*labels)
 
     file.check_contents("each_version_keeps_its_content", *labels)
-    stages = [run._call("HeadObjectVersion", file.name, lambda: run.adapter.version_metadata(
-        file.bucket, file.key, file.ids[label])).get("stage", "none") for label in labels]
-    run._assert("each_version_keeps_its_metadata", file.name, ", ".join(labels), ", ".join(stages), stop=False)
+    file.check_complete()
 
     run._delete_version(file.name, file.ids["two"])
     run._assert("deleted_version_is_gone", file.name, "nothing", file.found("two").partition(" (")[0], stop=False)
@@ -856,9 +870,12 @@ _VERSION_PERMISSIONS = frozenset({
 })
 _VERSION_WORKFLOWS, _VERSION_READS = f"{_GUIDE}versioning-workflows.html", f"{_GUIDE}RetrievingObjectVersions.html"
 _VERSION_LIST, _MARKERS = f"{_API}ListObjectVersions.html", f"{_GUIDE}DeleteMarker.html"
+_COMPLETE_VERSIONS = Check(
+    "versions_are_complete_before_the_delete", "Before the delete, every version is listed and has its own metadata", _VERSION_LIST)
 _VERSION_LIMITS = (
     "It uses one small file in one bucket. It does not cover paused versioning, versions of tags, copies, uploads in parts, "
-    "deleting several files at once, long lists, Object Lock, lifecycle rules or replication."
+    "deleting several files at once, long lists, Object Lock, lifecycle rules or replication. AWS advises to wait 15 minutes "
+    "after versioning is first enabled; this test writes at once."
 )
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
@@ -1162,38 +1179,41 @@ SCENARIOS = {
         "Keep versions of a file",
         "Does a bucket keep the old content when a file is overwritten? The test switches versioning on for its own bucket, "
         "stores three different contents under the same name, and looks at the list of versions.",
-        _VERSION_LIMITS + " AWS advises to wait 15 minutes after versioning is first enabled; this test writes at once.",
-        ("S3-VERSIONING",), (*_VERSIONED, "ListObjectsV2", *_VERSION_CLEANUP),
+        _VERSION_LIMITS,
+        ("S3-VERSIONING",), (*_VERSIONED, "ListObjectsV2", "GetObjectVersion", *_VERSION_CLEANUP),
         (
             Check("new_bucket_keeps_no_versions", "A new bucket has versioning switched off", f"{_API}GetBucketVersioning.html"),
             Check("versioning_can_be_enabled", "Versioning can be switched on", f"{_API}GetBucketVersioning.html"),
             Check("each_write_gets_its_own_version", "Each of the three writes got an ID of its own", _VERSION_WORKFLOWS),
             Check("current_version_is_the_newest", "A normal read returns the newest content", _VERSION_READS),
+            Check("overwritten_content_is_kept", "All three contents can be read by their version, unchanged", _VERSION_READS),
             Check("every_version_is_listed", "The list of versions has all three and nothing else", _VERSION_LIST),
             Check("versions_are_listed_newest_first", "The newest version comes first", _VERSION_LIST),
             Check("newest_version_is_marked", "Only the newest is marked as the current one", _VERSION_LIST),
             Check("normal_listing_shows_the_file_once", "A normal listing shows the file once", _VERSION_WORKFLOWS),
         ),
-        _keep_versions, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27",
+        _keep_versions, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27", on_real_cluster=True,
     ),
     "S3-VSN-002": Scenario(
         "Delete a file in a bucket that keeps versions",
         "Can a deleted file be brought back? In a bucket that keeps versions, a normal delete only adds a delete marker. The "
         "test deletes a file with two versions, checks that it looks deleted and that both versions are still there, and then "
         "removes the marker.",
-        _VERSION_LIMITS, ("S3-VERSIONING",), (*_VERSIONED, "ListObjectsV2", "DeleteObject", "GetObjectVersion", *_VERSION_CLEANUP),
+        _VERSION_LIMITS, ("S3-VERSIONING",), (*_VERSIONED, "ListObjectsV2", "DeleteObject", "GetObjectVersion", "HeadObjectVersion", *_VERSION_CLEANUP),
         (
+            _COMPLETE_VERSIONS,
             Check("delete_answers_with_a_marker", "The delete says that it added a delete marker", f"{_API}DeleteObject.html"),
             Check("hidden_file_is_not_found", "A normal read says \"not found\"", _MARKERS),
             Check("answer_mentions_the_marker", "That answer mentions the delete marker", _MARKERS),
             Check("normal_listing_hides_the_file", "A normal listing no longer shows the file", _MARKERS),
             Check("marker_is_listed_as_the_newest", "The list of versions has both versions, and the marker as the newest", _MARKERS),
             Check("hidden_versions_keep_their_content", "Both versions can still be read, unchanged", _VERSION_WORKFLOWS),
+            Check("listed_marker_is_the_reported_one", "The marker in the list is the one that the delete reported", f"{_API}DeleteObject.html"),
             Check("marker_cannot_be_read", "Reading the marker itself is refused (HTTP 405)", _MARKERS),
             Check("removing_the_marker_brings_the_file_back", "Without the marker, the file is back with its last content",
                   f"{_GUIDE}ManagingDelMarkers.html"),
         ),
-        _delete_marker, needs=VERSIONS_ID, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27",
+        _delete_marker, needs=VERSIONS_ID, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27", on_real_cluster=True,
     ),
     "S3-VSN-003": Scenario(
         "Read and permanently delete single versions",
@@ -1203,13 +1223,13 @@ SCENARIOS = {
         ("S3-VERSIONING",), (*_VERSIONED, "GetObjectVersion", "HeadObjectVersion", *_VERSION_CLEANUP),
         (
             Check("each_version_keeps_its_content", "Each version returns its own content", _VERSION_READS),
-            Check("each_version_keeps_its_metadata", "Each version returns its own metadata", f"{_API}HeadObject.html"),
+            _COMPLETE_VERSIONS,
             Check("deleted_version_is_gone", "The deleted version is no longer returned", _VERSION_WORKFLOWS),
             Check("permanent_delete_leaves_no_marker", "The other two are listed, and no delete marker was added", _VERSION_WORKFLOWS),
             Check("permanent_delete_keeps_the_others", "The other two are unchanged", _VERSION_WORKFLOWS),
             Check("previous_version_becomes_current", "After deleting the newest, a normal read returns the one before", _VERSION_READS),
         ),
-        _single_versions, needs=VERSIONS_ID, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27",
+        _single_versions, needs=VERSIONS_ID, permissions=_VERSION_PERMISSIONS, sources_read_on="2026-12-27", on_real_cluster=True,
     ),
     "IAM-TEN-002": Scenario(
         "A tenant uses its own bucket",

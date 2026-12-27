@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and tried only locally, without an independent review. Nothing is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and tried only locally. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Nothing is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -29,7 +29,7 @@ Creating a rule also stores the address and password of the other cluster, and n
 | Both clusters | Bucket `avf-repl-oneway`, with versioning. Step 2 adds `avf-repl-twoway` | Only these tests |
 | `cl2miniossl` | User [`avf-replica`](../../examples/replication-policies/avf-replica.json), used by `cl1miniossl` to deliver the copies. It reaches only `avf-repl-*` buckets. Step 2 needs one on `cl1miniossl` too | Only the other cluster |
 | `cl2miniossl` | User `avf-runner`, with its own secret ([how](../operations/runner-credential.md)) | The framework |
-| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from deleting or re-tagging `avf-repl-*` buckets | The framework |
+| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. That `Deny` is not in the example policy yet, and must be on the cluster before those buckets exist | The framework |
 | `cl1miniossl` | The rule, for all files, including delete markers and permanent deletes | – |
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
@@ -77,8 +77,8 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 ## Safety
 
 - **Deletes travel.** Deleting a version on `cl1miniossl` also deletes it on `cl2miniossl`. Only versions that this run registered, and that carry its marker, may be deleted.
-- **Cleanup waits for the copies.** Otherwise a late copy could arrive after cleanup. The framework waits until nothing is `PENDING`, deletes on the source, checks the target, deletes leftovers there with its own user, and checks both again. If a copy stays `PENDING`, the result is `UNKNOWN`, and the versions are listed.
-- **The fixed buckets are never deleted by a run.** They carry a tag of their own instead of a run's marker. They must be empty of other runs' files at the start; otherwise the run stops.
+- **Cleanup waits for the copies.** Otherwise a late copy could arrive after cleanup. The framework waits until every file is `COMPLETED`, deletes on the source, checks the target, deletes leftovers there with its own user, and checks both again. If a copy stays `PENDING` or `FAILED`, it can still arrive, because AIStor tries again: the result is `UNKNOWN`, and the versions are listed. A deleted version has no status left to read, so only the lists of both clusters show that its delete was copied.
+- **The fixed buckets are never deleted by a run.** They carry a tag of their own instead of a run's marker. They must be empty of other runs' files at the start; otherwise the run stops. So one unresolved cleanup stops all later runs: the operator then reconciles that run, or deletes exactly the versions that it lists, before the next one.
 - **Two clusters in one profile.** Each has its own attestation, deployment ID, credential and probe run. A mix-up stops the run before the first write.
 - **Confirmation for each run.** Cross-cluster tests are [high-risk](../architecture/security-and-safety.md), so each needs the 60-minute confirmation.
 - **Network.** [`no_internet.py`](../guides/operator-guide.md#block-all-other-network-traffic) already allows every cluster in the profile and nothing else. **It does not cover the copies**, which the clusters send to each other. The setup must therefore show that `cl1miniossl` reaches `cl2miniossl` under a private address. Only test data travels.
@@ -87,9 +87,9 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 
 | Part | Size of the change |
 |---|---|
-| Versions: register, read, list and delete each one | *Done, not reviewed* |
+| Versions: register, read, list and delete each one | *Done for buckets that a run creates.* In a fixed bucket, ownership cannot rest on the bucket's mark |
 | A profile and an engine run with two clusters | Large |
-| Fixed buckets that a run uses but does not own | Medium; a new ownership rule, so it needs a decision record |
+| Fixed buckets that a run uses but does not own | Medium; a new ownership rule, so it needs a decision record. It must also settle when a delete marker, which carries no mark, is ours |
 | Waiting with a limit, and measured times | Small |
 | A stand-in with two clusters that copies late, wrongly, twice or never | Medium; every trap above needs a test that fails without its check |
 
