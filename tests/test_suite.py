@@ -7,7 +7,6 @@ import re
 import signal
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -63,11 +62,9 @@ class RunAllTests(test_real_target.RealTargetTestCase):
 
     def test_tests_on_two_clusters_are_not_included(self):
         """They need another profile and a confirmation each, so with them the combined run could never be complete."""
-        two = {name: replace(s, on_real_cluster=True) for name, s in SCENARIOS.items() if s.two_clusters}
-        before = scenarios_to_run(False)
+        two = {name for name, s in SCENARIOS.items() if s.two_clusters and s.on_real_cluster}
         self.assertTrue(two)
-        with patch.dict(SCENARIOS, two):
-            self.assertEqual(scenarios_to_run(False), before)
+        self.assertFalse(two & set(scenarios_to_run(False)))
 
     def test_everything_passes(self):
         check_schema(SCHEMA)

@@ -1350,7 +1350,7 @@ SCENARIOS = {
             _COMPLETED,
         ),
         replication.copy_files, permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE), sources_read_on="2026-12-27",
-        two_clusters=True,
+        two_clusters=True, on_real_cluster=True,
     ),
     "REPL-BKT-003": Scenario(
         "Changes and deletes are copied too",
@@ -1373,7 +1373,7 @@ SCENARIOS = {
             Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),
             Check("source_keeps_its_own_versions", "The first cluster lists the same", _VERSION_LIST),
         ),
-        replication.copy_changes, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True,
+        replication.copy_changes, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True, on_real_cluster=True,
     ),
     "REPL-BKT-009": Scenario(
         "A one-way rule copies nothing back",
@@ -1386,7 +1386,7 @@ SCENARIOS = {
             Check("nothing_is_copied_back", "The file written on the second cluster does not appear on the first", _REPLICATION),
             Check("destination_keeps_its_own_file", "That file is unchanged on the second cluster", _REPLICATION),
         ),
-        replication.one_way_only, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True,
+        replication.one_way_only, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-27", two_clusters=True, on_real_cluster=True,
     ),
     "REPL-BKT-010": Scenario(
         "A file uploaded in parts is copied",
@@ -1402,6 +1402,6 @@ SCENARIOS = {
             _COMPLETED,
         ),
         replication.copy_upload, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS | _UPLOAD_PERMISSIONS,
-        largest_object=sum(map(len, replication.PARTS)), sources_read_on="2026-12-27", two_clusters=True,
+        largest_object=sum(map(len, replication.PARTS)), sources_read_on="2026-12-27", two_clusters=True, on_real_cluster=True,
     ),
 }

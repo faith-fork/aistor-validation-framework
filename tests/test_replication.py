@@ -115,7 +115,6 @@ class PassTests(ReplicationTestCase):
                 self.assert_empty()
                 self.assertEqual([c["alias"] for c in report["clusters"]], ["lab-a", "lab-b"])
                 self.assertEqual({r["cluster_alias"] for r in report["resource_registry"]}, {"lab-a", "lab-b"})
-                self.assertFalse(SCENARIOS[scenario].on_real_cluster)
                 used = {e["operation"] for e in report["evidence"]}
                 self.assertEqual(used - {"Assertion", "InspectReplicated", "InspectUpload", "ReadUserPolicy", "CopyArrived", "ChangeArrived"} - {"HeadObjectVersion"},
                                  set(SCENARIOS[scenario].operations) - {"HeadObjectVersion"})

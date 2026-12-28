@@ -162,7 +162,7 @@ Then check both clusters, which only reads:
   --real-cluster cl1miniossl --real-peer cl2miniossl
 ```
 
-The tests still refuse to run on real clusters until the owner allows them and `on_real_cluster` is set in the code. Each run also needs a passing probe on both clusters and its own [confirmation](../guides/operator-guide.md#confirm-a-high-risk-run).
+The owner allowed the four replication tests on real clusters on 2026-12-28. Each run needs a passing probe on both clusters and its own [confirmation](../guides/operator-guide.md#confirm-a-high-risk-run).
 
 ## Remove it
 
