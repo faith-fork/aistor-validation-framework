@@ -141,7 +141,7 @@ Not tested: a broken link or a stopped cluster, many or large files, and two-way
 
 ## Outage tests
 
-**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run of each on the real clusters.
+**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run of each on the real clusters: [both passed](#result-of-the-outage-tests), but not without help.
 
 | Test | During the outage | Afterwards on `cl2miniossl` |
 |---|---|---|
@@ -160,7 +160,7 @@ Not tested: a broken link or a stopped cluster, many or large files, and two-way
 
 A change that arrives only in the second part still passes, because AIStor documents that behavior. The top of the report says which it was. **That matters for production:** files that nobody reads would then wait for the scanner. The test asks `cl1miniossl` nothing about the files before that, so it does not look at what that cluster says about the copies during the outage.
 
-**To confirm on a real cluster:** the names of the fields in the answer of `mc admin user info --json` (the tool refuses to start if they differ), how fast all servers follow the change, and whether a refused login is treated like an unreachable cluster.
+**Still open:** whether a refused login is treated like an unreachable cluster.
 
 ### Run one
 
@@ -172,6 +172,26 @@ In a first terminal, with a directory that does not exist yet:
 ```
 
 When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--outage-control <new directory>`.
+
+### Result of the outage tests
+
+On 2026-12-28, one run each, from `cl1miniossl` to `cl2miniossl`, both with AIStor `2026-09-19T17:05:25Z`, framework `0.1.0+027e02729287`. The login was disabled for 16 seconds each time. Both tests **passed**: nothing was lost, all copies were correct, and cleanup left both buckets empty. But in each run **one of the changes did not arrive within five minutes**. It was there within 0.2 seconds after the test had listed and read the files on `cl1miniossl`.
+
+| Run | Change, in the order it was made | Seen on `cl2miniossl` after the outage |
+|---|---|---|
+| `REPL-BKT-006` | Overwrite `before.txt` | **Only after asking**, at 300 s |
+| | New file `during.txt` | By itself, at 69 s |
+| | New file `larger.bin` | By itself, at 69 s |
+| `REPL-BKT-011` | New file `during.txt` | **Only after asking**, at 300 s |
+| | Changed tags | By itself, at 59 s |
+| | Permanent delete of a version | By itself, at 59 s |
+| | Delete marker | By itself, at 79 s |
+
+The times are when the test first saw the change; it looks about every ten seconds.
+
+- **What it means.** After a short outage the second cluster can stay behind for longer than five minutes, without an error on the client's side, until something reads or lists the file on the first cluster or the scanner finds it. How long that takes without help is not known. AIStor documents the retry on access, but gives no time.
+- **What it does not prove.** Both times it was the first change made during the outage. Two runs are too few to call that a rule, and the cause is not known.
+- **To do before production relies on it:** repeat both tests, and measure once how long a change waits if nobody asks for the file.
 
 ## Order of work
 
