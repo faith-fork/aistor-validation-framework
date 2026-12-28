@@ -7,7 +7,9 @@
 It disables the user avf-replica, with which the first cluster delivers its copies, and enables it again. It can touch
 no other user. ``--cluster`` is an administrator's mc alias. Start it first, then the test with --outage-control and the
 same directory. The interruption ends when the test asks, after --max-seconds, or when this tool is stopped, also by a
-closed terminal. Only kill -9, kill -STOP or a crash of this host can leave the user disabled without a word.
+closed terminal. Only kill -9, kill -STOP or a crash of this host can leave the user disabled without a word. If the
+request to disable got no clear answer, the tool watches the user for three more minutes and says that the state must be
+checked again later, because the cluster could still carry the request out.
 """
 
 from __future__ import annotations
@@ -16,10 +18,12 @@ import argparse
 import fcntl
 import json
 import os
+import queue
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -29,9 +33,9 @@ from aistor_validation.outage import EARLY, READY, create  # noqa: E402
 
 USER = "avf-replica"
 ATTEMPTS = 5
-LATE_SECONDS = 15  # a request to disable that got no clear answer could still take effect
 _stopped = False  # a signal only sets this, so that it can never skip the step that enables the user again
 _answer_seconds = 20
+_messages: queue.Queue[tuple[str, threading.Event]] = queue.Queue()
 
 
 class Failed(Exception):
@@ -86,12 +90,21 @@ def enable(cluster: str, watch_seconds: float) -> bool:
         time.sleep(1 if good else min(2 ** failures, 10))
 
 
-def say(text: str) -> None:
-    """The terminal may be gone. That must never stop this tool."""
-    try:
-        print(text, file=sys.stderr, flush=True)
-    except (OSError, ValueError):
-        sys.stderr = open(os.devnull, "w")
+def say(text: str, seconds: float = 1) -> None:
+    """The terminal may be gone, or stopped with Ctrl-S. Neither may ever hold up this tool, so another thread writes."""
+    shown = threading.Event()
+    _messages.put((text, shown))
+    shown.wait(seconds)
+
+
+def _write() -> None:
+    while True:
+        text, shown = _messages.get()
+        try:
+            os.write(2, f"{text}\n".encode())
+        except OSError:
+            pass
+        shown.set()
 
 
 def wait(path: Path, seconds: float) -> bool:
@@ -108,8 +121,8 @@ def stop(*_: object) -> None:
     _stopped = True
 
 
-def interrupt(cluster: str, control: Path, max_seconds: int) -> int:
-    unclear, asked, enabled = True, False, False
+def interrupt(cluster: str, control: Path, max_seconds: int, late_seconds: int) -> int:
+    unclear, asked, enabled, told = True, False, False, True
     try:
         switch(cluster, "disable")
         unclear = False
@@ -122,21 +135,25 @@ def interrupt(cluster: str, control: Path, max_seconds: int) -> int:
         say(f"failed: {exc if isinstance(exc, Failed) else 'the control directory cannot be used'}")
     finally:
         if not asked:
-            _note(control / EARLY)  # before the user is enabled, so that the test cannot miss it
-        enabled = enable(cluster, LATE_SECONDS if unclear else 0)
+            told = _note(control / EARLY)  # before the user is enabled, so that the test cannot miss it
+        enabled = enable(cluster, late_seconds if unclear else 0)
     if not enabled:
-        say(f"{USER} MAY STILL BE DISABLED. Run: mc admin user enable {cluster} {USER}")
+        say(f"{USER} MAY STILL BE DISABLED. Run: mc admin user enable {cluster} {USER}", seconds=60)
         return 3
-    _note(control / "up.done")
+    if told:  # otherwise the test would believe that all went as planned; without an answer it does not
+        _note(control / "up.done")
     say(f"{USER} is enabled again")
+    if unclear:
+        say(f"The request to disable it got no clear answer. Check the user again later: mc admin user info {cluster} {USER}", seconds=60)
     return 0
 
 
-def _note(path: Path) -> None:
+def _note(path: Path) -> bool:
     try:
         create(path)
+        return True
     except OSError:
-        pass
+        return False
 
 
 def main() -> int:
@@ -147,9 +164,11 @@ def main() -> int:
     parser.add_argument("--max-seconds", type=int, default=180, help="longest interruption")
     parser.add_argument("--wait-seconds", type=int, default=1200, help="how long to wait for the request")
     parser.add_argument("--answer-seconds", type=int, default=20, help="how long each mc command may take")
+    parser.add_argument("--late-seconds", type=int, default=180, help="how long to watch the user after an unclear request to disable")
     args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", args.cluster) or not 1 <= args.max_seconds <= 600:
-        say("refused: --cluster must be a plain alias, and --max-seconds between 1 and 600")
+    threading.Thread(target=_write, daemon=True).start()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", args.cluster) or not 1 <= args.max_seconds <= 600 or not 1 <= args.answer_seconds <= 60:
+        say("refused: --cluster must be a plain alias, --max-seconds between 1 and 600, and --answer-seconds between 1 and 60")
         return 2
     _answer_seconds = args.answer_seconds
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
@@ -170,7 +189,7 @@ def main() -> int:
     if not wait(args.control / "down.wanted", args.wait_seconds):
         say("stopped or nobody asked; nothing was changed")
         return 1
-    return interrupt(args.cluster, args.control, args.max_seconds)
+    return interrupt(args.cluster, args.control, args.max_seconds, args.late_seconds)
 
 
 if __name__ == "__main__":

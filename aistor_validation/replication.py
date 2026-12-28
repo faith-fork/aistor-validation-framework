@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .errors import AdapterError, AssertionMismatch, ProductError, RequestNotSent, RequestTimeout, ResourceNotFound, ResponseLost, SetupNotAsApproved
+from .errors import AdapterError, AssertionMismatch, ProductError, ResourceNotFound, SetupNotAsApproved
 from .outage import OutageNotAsPlanned
 from .registry import OwnershipViolation
 
@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 COPY_LIMIT_SECONDS = 300.0  # the owner's limit for one file, 2026-12-27
 FURTHER_WAIT_SECONDS = 10.0  # before "it did not appear" counts
 WATCH_SECONDS = 24 * 3600.0  # how long the longest test waits for a change that nobody asks for
-FAILED_LOOKS = 30  # so many in a row end that wait; later on that is half an hour
+NO_ANSWER_SECONDS = 1800.0  # so long without one good answer ends that wait
+LAST_LOOK_SECONDS = 300.0  # if the look at its end fails, it is repeated for so long
 OUTAGE_SETTLE_SECONDS = 5.0  # until every server has heard of the interruption
 TOLERANCE_SECONDS = 1.0  # for the answer to the look at the limit itself
 LARGE = bytes(range(256)) * 400
@@ -49,22 +50,26 @@ def wait_for(look: Callable[[], bool], limit: float) -> bool:
 
 
 def watch(run: RunEngine, look: Callable[[], bool], limit: float) -> bool:
-    """Like wait_for, but for hours: a request to stop is noticed at once, and a short network problem ends nothing."""
-    started, pause, failed = time.monotonic(), 0.25, 0
+    """Like wait_for, but for hours: a request to stop is noticed at once, and a while without good answers ends nothing.
+
+    A restart of the other cluster can bring any kind of error, so all are treated alike.
+    """
+    started = good = time.monotonic()
+    end, pause = started + limit, 0.25
     while True:
-        last = time.monotonic() >= started + limit
+        began = time.monotonic()
         try:
             if look():
                 return True
-            failed = 0
-        except (RequestNotSent, RequestTimeout, ResponseLost):
-            failed += 1
-            if last or failed >= FAILED_LOOKS:
+            good = time.monotonic()
+            if began >= end:
+                return False
+        except AdapterError:
+            now = time.monotonic()
+            if now >= good + NO_ANSWER_SECONDS or now >= end + LAST_LOOK_SECONDS:
                 raise
-        if last:
-            return False
         now = time.monotonic()
-        until = min(now + pause, started + limit)
+        until = min(now + pause, end) if now < end else now + pause
         while (left := until - time.monotonic()) > 0:
             run._checkpoint()
             time.sleep(min(left, 1))
@@ -502,12 +507,10 @@ def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tup
         ])
 
     def arrived(asked: bool = False) -> bool:
-        before = [change.seen_after for change in changes]
         try:
             return all([change.arrived(started, asked) for change in changes])  # a list, so that each is looked at
         finally:
-            if before != [change.seen_after for change in changes]:
-                note()  # at once, because the run may be stopped long before the end
+            note()  # every time, because the run may be killed long before the end
 
     def asked_and_arrived() -> bool:
         for name in {file.name for file, _ in files}:
@@ -517,10 +520,7 @@ def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tup
         return arrived(asked=True)
 
     lost: list[str] = []
-    try:
-        alone = wait(arrived) if wait else wait_for(arrived, COPY_LIMIT_SECONDS)
-    finally:
-        note()
+    alone = wait(arrived) if wait else wait_for(arrived, COPY_LIMIT_SECONDS)
     recovery = "BY_ITSELF" if alone else "INCOMPLETE"
     run._evidence("RecoveredByItself", where, "SUCCESS" if recovery == "BY_ITSELF" else "ERROR",
                   elapsed_ms=round((time.monotonic() - started) * 1000, 3))
@@ -530,7 +530,6 @@ def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tup
             run._persist_state(replication_recovery="AFTER_ASKING")
         else:
             lost += [f"{file.label} {label}" for file, label in files if _only_called_complete(run, file, label)]
-        note()
     run._assert("completed_copies_are_there", where, "none missing", _wrong(lost, "none missing"), stop=False)
 
 

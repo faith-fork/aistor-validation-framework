@@ -148,7 +148,7 @@ Not tested: a broken link or a stopped cluster, many or large files, and two-way
 | `REPL-BKT-006` | Overwrite a file that was copied before, and write two new ones | All arrive, unchanged and in the right order |
 | `REPL-BKT-011` | Permanently delete a version, delete a file normally, change tags, write a new file | All of it is followed |
 
-**How the outage is made.** [`tools/replication_outage.py`](../../tools/replication_outage.py) disables the user `avf-replica` on `cl2miniossl` when the test asks for it, and enables it again afterwards. Only our own rule uses that login, so no other traffic is affected, and the network stays as it is. The framework gets no administrator permission: the tool is a separate program that uses the administrator's `mc` alias, and the two talk through empty files in one private directory. The interruption also ends after three minutes, or when the tool is stopped or its terminal closes. Only `kill -9`, `kill -STOP` or a crash of the host can leave the user disabled without a message; then run `mc admin user enable cl2miniossl avf-replica`.
+**How the outage is made.** [`tools/replication_outage.py`](../../tools/replication_outage.py) disables the user `avf-replica` on `cl2miniossl` when the test asks for it, and enables it again afterwards. Only our own rule uses that login, so no other traffic is affected, and the network stays as it is. The framework gets no administrator permission: the tool is a separate program that uses the administrator's `mc` alias, and the two talk through empty files in one private directory. The interruption also ends after three minutes, or when the tool is stopped or its terminal closes. Only `kill -9`, `kill -STOP` or a crash of the host can leave the user disabled without a message. If the request to disable gets no clear answer, the tool watches the user for three more minutes and then asks you to check it again later. In all these cases, look with `mc admin user info cl2miniossl avf-replica`; then run `mc admin user enable cl2miniossl avf-replica`.
 
 **What it does not show.** `cl1miniossl` is refused, but still reaches `cl2miniossl`. A broken network, a stopped cluster and an outage of hours may behave differently.
 
@@ -195,16 +195,16 @@ The times are when the test first saw the change; it looks about every ten secon
 
 ### The longer test
 
-**Status:** `REPL-BKT-012` was built on 2026-12-28 and tried only locally. It needs an independent review and the owner's approval before it may run on real clusters.
+**Status:** `REPL-BKT-012` was built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run on the real clusters.
 
 It answers the open question above: how long does a change wait if nobody asks for it?
 
 1. It checks that a copy arrives quickly, as the other outage tests do.
 2. During an outage of less than a minute it writes six new files, one after another. That also shows whether it is again the first one that waits.
-3. It then watches only `cl2miniossl`, for up to **24 hours**, and stops as soon as all six are there. It looks at least every ten seconds in the first ten minutes, and every minute after that. Short network problems do not end the wait; about half an hour without any answer does.
+3. It then watches only `cl2miniossl`, for up to **24 hours**, and stops as soon as all six are there. It looks at least every ten seconds in the first ten minutes, and every minute after that. Errors of the second cluster, for example during a restart, do not end the wait; half an hour without one good answer does. If the last look fails, it is repeated for five minutes.
 4. If something is still missing, it asks `cl1miniossl` about the files, as the other tests do, and then compares all copies.
 
-The top of the report has a table with the time of every file: when it was last found missing, when it was first seen, and whether `cl1miniossl` had been asked before. The times are stored as they become known, so a stopped run keeps them. `REPL-BKT-006` and `REPL-BKT-011` now have this table too.
+The top of the report has a table with the time of every file: when it was last found missing, when it was first seen, and whether `cl1miniossl` had been asked before. The times are stored after every look, so a stopped or killed run keeps them. `REPL-BKT-006` and `REPL-BKT-011` now have this table too.
 
 **A pass does not mean "fast".** The test passes if everything arrives in the end, even after asking, because AIStor documents no time. The table is the result.
 
@@ -212,7 +212,7 @@ The top of the report has a table with the time of every file: when it was last 
 
 - Nothing else may list or read `avf-repl-oneway` on `cl1miniossl` during the wait: no `mc ls`, no other test, no browser console. That would trigger the copy and make the result worthless, and the test cannot notice it.
 - No other test can use the two clusters from this framework in the meantime.
-- Start it in `tmux`, or with `nohup`, so that it does not depend on a login. One stop signal (`kill <pid>`) ends the wait within about a second; the test then cleans up, which can take a few minutes. After a crash or a second signal, `reconcile` cleans up.
+- Start it in `tmux`, or with `nohup`, so that it does not depend on a login. One stop signal (`kill <pid>`) ends the wait within about a second; the test then cleans up. That can take up to five minutes for each file that has not arrived, so half an hour for all six. After a crash or a second signal, `reconcile` cleans up.
 - The outage tool is needed only for the first minutes and then ends by itself.
 
 ## Order of work

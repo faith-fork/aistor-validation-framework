@@ -1469,6 +1469,6 @@ SCENARIOS = {
             Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
         ),
         replication.wait_without_asking, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
-        two_clusters=True, outage=True,
+        two_clusters=True, outage=True, on_real_cluster=True,
     ),
 }

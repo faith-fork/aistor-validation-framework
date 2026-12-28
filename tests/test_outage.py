@@ -10,6 +10,7 @@ import tempfile
 import termios
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +52,9 @@ else:
 """
 
 
+TOOL = ROOT / "tools/replication_outage.py"
+
+
 class ToolTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -78,7 +82,7 @@ class ToolTests(unittest.TestCase):
             fcntl.ioctl(stderr, termios.TIOCSCTTY, 0)
 
         tool = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "tools/replication_outage.py"), "--cluster", "lab-b", "--control", str(self.control), *extra],
+            [sys.executable, "-B", str(TOOL), "--cluster", "lab-b", "--control", str(self.control), "--late-seconds", "6", *extra],
             env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}, stdout=subprocess.DEVNULL, stderr=stderr, text=True,
             **({"preexec_fn": own_terminal} if terminal else {"start_new_session": True} if new_session else {"process_group": 0}))
         self.addCleanup(lambda: tool.poll() is None and tool.kill())
@@ -194,8 +198,55 @@ class ToolTests(unittest.TestCase):
         self.set("late-disable")
         tool, _ = self.start()
         outage.create(self.control / "down.wanted")
-        self.assertEqual((self.finish(tool)[0], self.state()), (0, "enabled"))
+        code, said = self.finish(tool)
+        self.assertEqual((code, self.state()), (0, "enabled"))
         self.assertGreater((self.bin / "calls").read_text().count("user enable"), 1)
+        self.assertIn("Check the user again later", said)
+
+    def test_unclear_disable_is_watched_for_minutes(self):
+        self.assertRegex(TOOL.read_text(), r'"--late-seconds", type=int, default=180')
+
+    def test_stopped_terminal_or_full_pipe_holds_up_nothing(self):
+        """Ctrl-S, or a reader that does not read: writing then blocks instead of failing."""
+        for how in ("terminal", "pipe"):
+            for end in ("time", "signal", "request"):
+                with self.subTest(how=how, end=end):
+                    self.control = self.dir / f"control-{how}-{end}"
+                    ours, theirs = pty.openpty() if how == "terminal" else os.pipe()
+                    tool, control = self.start("--max-seconds", "2" if end == "time" else "60", stderr=theirs, terminal=how == "terminal")
+                    if how == "terminal":
+                        termios.tcflow(theirs, termios.TCOOFF)
+                    else:
+                        os.set_blocking(theirs, False)
+                        with suppress(BlockingIOError):
+                            while True:
+                                os.write(theirs, b"x" * 4096)
+                        os.set_blocking(theirs, True)  # the tool shares this setting
+                    control.begin()
+                    self.assertEqual(self.state(), "disabled")
+                    if end == "signal":
+                        tool.send_signal(signal.SIGTERM)
+                    elif end == "request":
+                        control.end()
+                    self.assertEqual((tool.wait(15), self.state()), (0, "enabled"))
+                    os.close(ours)
+                    os.close(theirs)
+
+    def test_end_that_could_not_be_announced_is_not_called_as_planned(self):
+        """The disk is full just when the tool ends the interruption by itself."""
+        tool, control = self.start("--max-seconds", "2")
+        control.begin()
+        self.control.chmod(0o700)
+        (self.control / "ended.early").symlink_to(self.dir / "nowhere")  # so that it cannot be created
+        self.assertEqual((self.finish(tool)[0], self.state()), (0, "enabled"))
+        self.assertFalse((self.control / "up.done").exists())
+        with patch.object(outage, "ANSWER_SECONDS", 0.5), self.assertRaises(OutageNotAsPlanned):
+            control.end()
+
+    def test_limit_for_each_answer_is_checked(self):
+        for seconds in ("0", "61"):
+            tool, _ = self.start("--answer-seconds", seconds, ready=False)
+            self.assertEqual(self.finish(tool)[0], 2)
 
     def test_answer_about_another_user_is_refused(self):
         self.set("other")

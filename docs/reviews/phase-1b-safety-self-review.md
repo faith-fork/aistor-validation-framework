@@ -296,3 +296,19 @@ A fifteenth review, by a separate Claude agent, covered `5c0e3f7` (the two outag
 Not taken over from finding 2: the status that the first cluster reports during the outage is not recorded, because asking for it can cause a new try.
 
 These fixes were checked only by their author: all 683 tests passed, and each of 30 removed safeguards made a test fail. A run was stopped once at each of 1,234 points (545 for `REPL-BKT-006`, 689 for `REPL-BKT-011`); apart from the stop before the first run file, which leaves nothing, all ended correctly.
+
+A sixteenth review, by a separate Claude agent, covered `1813a61` (the fixes above), `593abbf`, `e09f202` and `a0cdaad` (`REPL-BKT-012`). Verdict: **the tool must not be used again before finding 1 is fixed; `REPL-BKT-012` may run on the real clusters after findings 1 and 2**. Of the eleven fixes above it found 1 incomplete, 6 and 7 with a gap each, and the others fixed, some of them only by reading. It found no way to delete something that is not the run's own, or a version on the first cluster before its copy is proved, and no request to the first cluster during the wait.
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | A terminal stopped with Ctrl-S, or a full pipe, froze the tool while the login was disabled, without a time limit | Another thread writes the messages, and the tool waits for it for one second at most |
+| 2 | Medium | One server error or refusal within 24 hours ended the wait, and a 500 counted as a failure of the product | No single error ends it |
+| 3 | Medium | A request to disable that took effect after more than 15 seconds went unnoticed | The tool watches for three minutes, and says that the user must be checked again later |
+| 4 | Medium | After a crash, the time when a file was last found missing was lost | Stored after every look |
+| 5 | Low | The limit was a number of failed looks, so in the first minutes a short absence ended the wait | Half an hour since the last good answer |
+| 6 | Low | If the tool could not announce that it ends the outage by itself, the test believed that all went as planned | It then does not confirm the end either |
+| 7 | Low | If only the last look failed, the first cluster was never asked | The last look is repeated for five minutes |
+| 8 | Low | Two safeguards had no test | Tests added |
+| 9 | Low | A lost tool did not lead to a warning about the login, the time for each `mc` answer had no upper limit, and the plan gave a too short time for cleanup | The report and the command say what to check; at most 60 seconds; corrected |
+
+These fixes were checked only by their author: all 699 tests passed, and each of 16 removed safeguards made a test fail. The three outage tests were stopped once at every point, 2,131 stops in all; apart from the stop before the first run file, which leaves nothing, all ended correctly.

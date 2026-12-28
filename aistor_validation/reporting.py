@@ -338,6 +338,7 @@ def check_text(name: str) -> str:
     return CHECKS[name].text if name in CHECKS else str(name).replace("_", " ")
 
 
+CHECK_LOGIN = "Make sure that the login avf-replica is enabled on the second cluster. The tool that disables it may have been stopped."
 RECOVERY = {
     "BY_ITSELF": "the replication recovered by itself",
     "AFTER_ASKING": "the changes arrived only after the first cluster was asked about the files. Files that nobody reads may wait much longer",
@@ -379,6 +380,8 @@ def render_html(report: dict[str, Any]) -> str:
             f"<p>Test: {outcome_html(scenario.get('observed_test_outcome'))} ({html.escape(check_text(str(scenario.get('reason'))))}). "
             f"Cleanup: {outcome_html(scenario.get('cleanup_outcome'))}.</p>"
         )
+        if scenario.get("reason") == "outage_not_as_planned":
+            parts.append(f"<p><strong>{html.escape(CHECK_LOGIN)}</strong></p>")
         known = SCENARIOS.get(scenario["scenario_id"])
         if known:
             parts.append(f"<h3>What this test is about</h3><p>{html.escape(known.about)}</p><p>{html.escape(known.limits)}</p>")

@@ -12,14 +12,16 @@ from unittest.mock import Mock, patch
 from aistor_validation import replication
 from aistor_validation.config import ProfileError, validate_profile
 from aistor_validation.credentials import Credentials
-from aistor_validation.errors import ResourceNotFound, ResponseLost
+from aistor_validation.errors import (
+    PermissionDenied, ProductError, RequestNotSent, RequestTimeout, ResourceNotFound, ResponseLost,
+)
 from aistor_validation.engine import InvalidRunId, RunConflict, validate_run_id
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.outage import OutageControl, OutageNotAsPlanned
 from aistor_validation.registry import OwnershipViolation, ResourceRegistry
 from aistor_validation.reporting import _command
 from aistor_validation.runner import cluster_locks, lock_directory
-from aistor_validation.s3_adapter import S3Adapter
+from aistor_validation.s3_adapter import S3Adapter, ServiceBusy, UnexpectedAnswer
 from aistor_validation.scenarios import SCENARIOS
 from tests.s3_stub import Stub, error, send
 from tests.schema_check import errors
@@ -297,6 +299,7 @@ class OutageTests(ReplicationTestCase):
                 _, result = self.interrupt(scenario, works=False)
                 self.assertEqual((result["observed_test_outcome"], result["reason"], result["cleanup_outcome"]),
                                  ("INCONCLUSIVE", "outage_not_as_planned", "SUCCEEDED"))
+                self.assertIn("avf-replica is enabled", (self.dir / RUN_ID / "report.html").read_text())
                 self.assertEqual(self.outage.calls, ["begin", "end"])
                 self.assert_empty()
 
@@ -345,6 +348,20 @@ class OutageTests(ReplicationTestCase):
                     version["body"] = b"other"
 
         self.assertEqual(self.failed(self.after_begin(self.WRITES, damage)), {"earlier_copies_stay_readable"})
+
+    def test_file_that_disappears_again_is_noticed(self):
+        for scenario in (self.WRITES, self.LONG):
+            with self.subTest(scenario):
+                self.start()
+
+                def compare_and_lose(*args, real=replication._compare_with_marks):
+                    real(*args)
+                    for versions in self.target.history[BUCKET].values():
+                        versions.clear()
+
+                with patch.object(replication, "_compare_with_marks", compare_and_lose):
+                    _, result = self.interrupt(scenario)
+                self.assertEqual(self.failed(result), {"changes_arrive_after_the_outage"})
 
     def test_change_that_is_undone_later_is_noticed(self):
         """A permanently deleted version comes back after it was seen gone."""
@@ -434,6 +451,7 @@ class LongWaitTests(ReplicationTestCase):
     def one_stays(self, then=lambda looks: None):
         """All but the first file arrive at once. ``then`` is called at each later look at the destination."""
         outage, looks = _Outage(self.source, "never"), []
+        self.then = None  # may be set later, and then gets the request too
         end = outage.end
 
         def end_and_deliver(**options):
@@ -444,7 +462,7 @@ class LongWaitTests(ReplicationTestCase):
 
             def look(handler):
                 looks.append(time.monotonic())
-                return then(looks)
+                return self.then(looks, handler) if self.then else then(looks)
 
             self.target.answers["ListObjectVersions"] = look
 
@@ -464,6 +482,7 @@ class LongWaitTests(ReplicationTestCase):
         on_disk = {}
         result = self.one_stays(then).run()
         self.assertEqual([name for name, a in on_disk.items() if a["seen_after_seconds"] is None], ["change-1.txt"])
+        self.assertGreater(on_disk["change-1.txt"]["missing_after_seconds"], 0.5)  # from the look before, not from the first
         self.assertEqual((result["observed_test_outcome"], result["replication_recovery"]), ("PASS", "BY_ITSELF"), self.failed(result))
         arrivals = self.arrivals(result)
         self.assertEqual(list(arrivals), [f"change-{n}.txt" for n in range(1, 7)])
@@ -501,6 +520,21 @@ class LongWaitTests(ReplicationTestCase):
         with patch.object(S3Adapter, "list_versions", flaky):
             result = engine.run()
         self.assertEqual((result["observed_test_outcome"], result["replication_recovery"], result["cleanup_outcome"]), ("PASS", "BY_ITSELF", "SUCCEEDED"))
+
+    def test_server_errors_and_refusals_do_not_end_the_wait(self):
+        faults = iter([(500, "InternalError"), (503, "SlowDown"), (403, "AccessDenied")])
+
+        def then(looks, handler=None):
+            if len(looks) in (8, 9, 10):
+                status, code = next(faults)
+                return send(handler, status, error(code)) or "handled"
+            return self.source.deliver() if len(looks) == 14 else None
+
+        engine = self.one_stays()
+        self.then = then
+        result = engine.run()
+        self.assertEqual((result["observed_test_outcome"], result["replication_recovery"]), ("PASS", "BY_ITSELF"), result["reason"])
+        self.assertEqual(sum(e["status"] == "ERROR" for e in self.report()["evidence"]), 3)
 
     def test_run_that_is_stopped_while_it_waits_keeps_the_times_and_cleans_up(self):
         def then(looks):
@@ -1608,12 +1642,13 @@ class WaitTests(unittest.TestCase):
 
         why, when = self.watch(gone, 86400)
         self.assertIs(why, ResponseLost)
-        self.assertTrue(7200 + 25 * 60 < when < 7200 + 35 * 60, when)
+        self.assertTrue(7200 - 61 + 1800 <= when <= 7200 + 1900, when)  # counted from the last good look
+        self.assertEqual(self.watch(lambda now: gone(now + 7201), 86400)[1] // 60, 30)  # also from the start, when it looks often
 
-        def sometimes(now, looks=[]):
-            looks.append(now)
-            if len(looks) % 30:
+        def sometimes(now, good=[0.0]):
+            if now < good[0] + 1500:
                 raise ResponseLost("no answer")
+            good[0] = now
 
         self.assertEqual(self.watch(sometimes, 7200, stop_at=7000)[0], KeyError)  # single answers in between are enough
 
@@ -1622,7 +1657,38 @@ class WaitTests(unittest.TestCase):
             if now >= 100:
                 raise ResponseLost("no answer")
 
-        self.assertIs(self.watch(last, 100)[0], ResponseLost)
+        why, when = self.watch(last, 100)
+        self.assertIs(why, ResponseLost)
+        self.assertTrue(400 <= when <= 420, when)  # it tries again for five minutes
+
+        def recovers(now):
+            if 100 <= now < 300:
+                raise ResponseLost("no answer")
+
+        self.assertIs(self.watch(recovers, 100)[0], False)
+
+    def test_kinds_of_errors_that_a_restart_can_bring(self):
+        for kind in (ResponseLost, RequestTimeout, RequestNotSent, ServiceBusy, UnexpectedAnswer, PermissionDenied, ProductError, ResourceNotFound):
+            def look(now, kind=kind):
+                if 100 < now < 1000:
+                    raise kind("synthetic")
+                return now >= 1000
+
+            with self.subTest(kind=kind.__name__):
+                self.assertIs(self.watch(look, 86400)[0], True)
+
+    def test_times_are_never_better_than_what_was_seen(self):
+        clock, answers = [10.0], ["nothing", "one"]
+
+        def look():
+            clock[0] += 5  # a slow answer
+            return answers.pop(0)
+
+        change = replication._Change("", "a.txt", look, "nothing", "one")
+        with patch.object(replication.time, "monotonic", lambda: clock[0]):
+            change.arrived(0, False)
+            change.arrived(0, False)
+        self.assertEqual((change.missing_after, change.seen_after), (10.0, 20.0))
 
     def test_files_written_far_apart_keep_their_own_limits(self):
         clock, gave_up = [0.0], {}

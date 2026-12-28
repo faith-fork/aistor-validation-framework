@@ -26,7 +26,7 @@ from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
 from .outage import OutageControl
 from .package import PackageError, is_sha256, verify_package
-from .reporting import is_clean_pass
+from .reporting import CHECK_LOGIN, is_clean_pass
 from .runner import RunnerRefused, runner_id_sha256
 from .scenarios import SCENARIOS
 from .suite import run_all, validate_summary_id
@@ -357,6 +357,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
             result = engine.run()
         code = 130 if result["run_status"] == "CANCELLED" else 0 if is_clean_pass(result) else 1
         extra = {key: result[key] for key in ("replication_recovery",) if key in result}
+        if result["reason"] == "outage_not_as_planned":
+            extra["check_now"] = CHECK_LOGIN
     output.emit(
         {
             "run_id": engine.run_id,
