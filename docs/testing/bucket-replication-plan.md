@@ -225,10 +225,24 @@ On 2026-12-29 (local time), one run, `cl1miniossl` to `cl2miniossl`, both with A
 | `change-2.txt` | 50 s | 60 s |
 | `change-1.txt`, `change-4.txt`, `change-5.txt`, `change-6.txt` | 191 s | 201 s |
 
-With the two runs of 28 December that makes three short outages with 13 changes: 11 arrived by themselves within 201 seconds, and two had not arrived after 300 seconds.
+Five more runs followed at once, all within six minutes, with the same releases and framework version. All **passed** and cleaned up. All 30 files arrived by themselves within 50 seconds. When each file was first seen, in seconds after the outage:
 
-- **What it shows.** Changes do recover without help, but at very different times within one outage, and not in the order in which they were made. It is not simply the first change that waits.
-- **What stays open.** This run did not repeat a wait of more than five minutes, so the longest possible wait is still not known. The cause of the different times is not known either.
+| Run | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| First | 201 | 60 | 6 | 201 | 201 | 201 |
+| Second | 6 | 6 | 4 | 29 | 29 | 4 |
+| Third | 39 | 40 | 20 | 40 | 20 | 20 |
+| Fourth | 20 | 29 | 29 | 29 | 20 | 20 |
+| Fifth | 29 | 40 | 40 | 50 | 29 | 30 |
+| Sixth | 29 | 39 | 29 | 29 | 39 | 40 |
+
+The pause between two looks grows to ten seconds, so a file can have been there up to ten seconds earlier.
+
+With the two runs of 28 December that makes eight short outages with 43 changes: 41 arrived by themselves, 30 of these in the last five runs within 50 seconds and the others within 201, and two had not arrived after 300 seconds.
+
+- **What it shows.** After a short outage, changes recover without help, usually within a minute, but at very different times and not in the order in which they were made. It is not simply the first change that waits.
+- **What stays open.** The longest possible wait. The two long waits did not happen again, and their cause is not known. The five runs were made directly after each other, so they say little about other times of the day, load, larger files, a longer outage or a broken network.
+- **For production.** Do not take the second cluster as complete after a fixed time. Before a planned switch, compare the two clusters or list the files on the first one, which also makes it try again.
 
 ## Order of work
 
