@@ -1,6 +1,6 @@
 # Set up one-way replication by hand
 
-**Status:** written for the owner's review on 2026-12-28. **Only part 1 has been done**, on the same day; the commands of the other parts were not tried on a cluster. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
+**Status:** written for the owner's review on 2026-12-28. **Parts 1 to 4 were done** on the same day, and every check in them gave the expected result. Parts 5 to 7 and the removal were not tried. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
 
 These commands prepare what the [replication tests](../testing/bucket-replication-plan.md) need. Each part changes a cluster, so each needs the owner's go-ahead. Run the parts in this order, **one block at a time**, as root on the runner host and from the repository. The aliases `cl1miniossl` and `cl2miniossl` are the administrator's.
 

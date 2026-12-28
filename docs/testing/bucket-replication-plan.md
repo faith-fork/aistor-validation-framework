@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it twice; the fixes were checked only by their author. Nothing for replication is set up on a cluster, and each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it twice; the fixes were checked only by their author. The buckets and users [are set up](../operations/replication-setup.md) on both clusters since 2026-12-28, but there is no rule yet, so nothing is copied. Each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -29,12 +29,12 @@ Creating a rule also stores the address and password of the other cluster, and n
 | Both clusters | Bucket `avf-repl-oneway`, with versioning and the tag `avf-fixed-bucket=replication`. An administrator sets both, because `avf-runner` may not. Step 2 adds `avf-repl-twoway` | Only these tests |
 | `cl2miniossl` | User [`avf-replica`](../../examples/replication-policies/avf-replica.json), used by `cl1miniossl` to deliver the copies. It reaches only `avf-repl-*` buckets. Step 2 needs one on `cl1miniossl` too | Only the other cluster |
 | `cl2miniossl` | User `avf-runner`, with its own secret ([how](../operations/runner-credential.md)) | The framework |
-| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from creating, deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. [The example policy](../../examples/runner-policy.json) has all this. `cl2miniossl` has it, `cl1miniossl` not yet; it must be there before those buckets exist | The framework |
+| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from creating, deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. [The example policy](../../examples/runner-policy.json) has all this. Both clusters have it since 2026-12-28; it had to be there before those buckets exist | The framework |
 | `cl1miniossl` | The rule, for all files, including delete markers and permanent deletes | – |
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
 
-[The exact commands](../operations/replication-setup.md) are written, but the owner has not reviewed them and nobody has run them. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
+[The exact commands](../operations/replication-setup.md) are written; parts 1 to 4 have been run. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
 
 **Before any of this:** `cl2miniossl` needs its own attestation, a passing `S3-BKT-PROBE-002`, and preferably one full run of the existing tests. Otherwise a fault of the cluster looks like a fault of replication. Both clusters must run the same AIStor release, as AIStor requires.
 
