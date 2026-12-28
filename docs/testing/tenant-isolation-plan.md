@@ -1,6 +1,6 @@
 # Tenant isolation plan
 
-**Status:** the owner approved the four users and policies on 2026-12-27. **All five tests [passed](#result) once on `cl1miniossl`** on that day, on one AIStor release. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. `cl2miniossl` has no such users yet. It details the first part of the [tenancy strategy](multi-tenancy.md).
+**Status:** the owner approved the four users and policies on 2026-12-27. **All five tests [passed](#result) once on `cl1miniossl`** on that day, and [on `cl2miniossl`](core-s3-plan.md#result-on-the-second-cluster) on 2026-12-28, on one AIStor release. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) them; the fixes were checked only by their author. `cl2miniossl` has no such users yet. It details the first part of the [tenancy strategy](multi-tenancy.md).
 
 ## Question
 

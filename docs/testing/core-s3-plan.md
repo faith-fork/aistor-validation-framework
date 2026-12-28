@@ -14,6 +14,41 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Result on the second cluster
+
+All 26 tests ran on `cl2miniossl` for the first time on 2026-12-28 (`cl2-all-1`, framework commit `2be9f8b`, version `0.1.0+f6dfac3c4304`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **24 passed. `S3-OBJ-007` and `S3-MPU-006` failed with exactly the same answers as in the [sixth run](#result-of-the-sixth-combined-run) on `cl1miniossl`**, which are the [known differences](../operations/upgrade-regression.md#known-differences). Everything created was deleted, and each deletion was confirmed. Afterwards the cluster listed the same four other buckets as before.
+
+This run can be the "before" side of a release comparison for `cl2miniossl` until 4 January 2027, if the run after the upgrade uses the same profile and the same framework code.
+
+| Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
+|---|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `UNKNOWN` | `SUCCEEDED` | `a3ba65da31c5847f2a53cd90bc72103826dbbd4f90e6cd3bde1c02289738cea2` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `UNKNOWN` | `SUCCEEDED` | `0a4789e9a6ed053bbb3c44184feb246b9c0c3137dd4733a672e86c479cbe3135` |
+| `S3-MPU-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `a66b7b47be634407b9471825eae88ea50579e7be58ae593eb63565a96bf7fc03` |
+| `S3-OBJ-002` | 4 of 4 | `SAME` | `SUCCEEDED` | `c42f8f06a8849c995a3e656019f06cf4ad05323c02eea7af2ea6e4762c676a96` |
+| `S3-OBJ-006` | 9 of 9 | `SAME` | `SUCCEEDED` | `daa89c84837f9af161f1d828b98dd96735d9ec1540007b064295d4a8f5df1235` |
+| `S3-OBJ-004` | 7 of 7 | `SAME` | `SUCCEEDED` | `a064403eddc6a60f1928e74fec50843839ad2a0564d44f76f8c9fe7484d48cbc` |
+| `S3-OBJ-008` | 8 of 8 | `SAME` | `SUCCEEDED` | `846acc26ecd2789efbb1ede257538437b4d75dab5411295d8498cf0d792768ed` |
+| `S3-OBJ-010` | 3 of 3 | `SAME` | `SUCCEEDED` | `a0b7ae6e254b78071a2a74377d40df74c6cf0fc474deaea8fead437f67b8f28e` |
+| `S3-MPU-001` | 4 of 4 | `SAME` | `SUCCEEDED` | `8fcc314005017c77620ff9ffc39bdd7dbf15bbfdcb44c86b81cfed2d85c73c05` |
+| `S3-MPU-003` | 2 of 2 | `SAME` | `SUCCEEDED` | `86aef4f5bb9d117f32c6729fc0db306941d3d009b95222baacae7f5cc1c76ec0` |
+| `S3-MPU-005` | 4 of 4 | `SAME` | `SUCCEEDED` | `2e5c442725ee71205c00c248dbe572ae5d2b9495ee9049b95bd64ffe82628e34` |
+| `S3-OBJ-005` | 3 of 3 | `SAME` | `SUCCEEDED` | `5f9f202d4a2be9fb1533977e7cd9eeca04f821bad07b34f4cb3e58aca45120ec` |
+| `S3-OBJ-007` | 3 of 4 | `DIFFERENT` | `SUCCEEDED` | `8edcae82d467432a5c1ec1bba878ee54cfef60256ff56fa2c19d04a87e4a65d8` |
+| `S3-OBJ-009` | 5 of 5 | `SAME` | `SUCCEEDED` | `86e57d601ad6b9d25c48d44b5698c2a94e856cc5b83c7c980f13e23b8ed5773d` |
+| `S3-OBJ-011` | 4 of 4 | `SAME` | `SUCCEEDED` | `053e375f04e1e99b51b0893e9276fee39f989dbb02d25bf239cb6286d59c6240` |
+| `S3-OBJ-012` | 7 of 7 | `UNKNOWN` | `SUCCEEDED` | `7bada32ee0e7d008a9c3ab171d712a7ee234b388d2ec6f604fa5548750f2e6f1` |
+| `S3-MPU-004` | 3 of 3 | `SAME` | `SUCCEEDED` | `1db1eade468430c2ee8cb98c62b8ba4dbd518e066cd3fcffecc9ba535c25af75` |
+| `S3-MPU-006` | 1 of 4 | `DIFFERENT` | `SUCCEEDED` | `f5490fdac1409c0d878a545594679d8f5b255ac88c17ed6d2bf29b3052e2cc8d` |
+| `S3-VSN-001` | 9 of 9 | `SAME` | `SUCCEEDED` | `2210ebac18f33e17de773708c81da332e088d33bb55a3dc0cb9136c5035f533e` |
+| `S3-VSN-002` | 10 of 10 | `SAME` | `SUCCEEDED` | `cfe8d05b66a9290e011dda4234620bbb7bf42c65aa4c5476df5dfa933aeddcef` |
+| `S3-VSN-003` | 6 of 6 | `SAME` | `SUCCEEDED` | `2697d6ebe5aa8f123fcaf2656057c2d7e383fd9ba7ee88b2de929af8102cbf4c` |
+| `IAM-TEN-002` | 2 of 2 | `UNKNOWN` | `SUCCEEDED` | `cd4389dfb1d78194ded999cef38868a7119078d3c447100e8cdd033d5c7d7ce9` |
+| `IAM-TEN-003` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `1ddeb23b10c7d720bfc1dd2ad8444ee6b01057c2adc03f88bbed0254e06a7de0` |
+| `IAM-TEN-004` | 4 of 4 | `UNKNOWN` | `SUCCEEDED` | `5f4605cbd3fd357f00808f9e682b2be795936c50bd6c0708efc8530fdb2676d5` |
+| `IAM-TEN-005` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `34fe10bd738dd65c272c27acfde123060fa754df3d11b25c252eed676a77dd3c` |
+| `IAM-TEN-009` | 6 of 6 | `UNKNOWN` | `SUCCEEDED` | `fd5f5c1e7899f93c3931df42e92ce5e1105cc1fb4a0d469d40aec262b858baee` |
+
 ## Result of the sixth combined run
 
 All 26 tests, now with the three versioning tests `S3-VSN-001` to `S3-VSN-003`, ran on `cl1miniossl` on 2026-12-27 (`cl1-all-6`, framework commit `ee8305a`, version `0.1.0+d7124ce4f766`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **24 passed. `S3-OBJ-007` and `S3-MPU-006` failed only in the ways listed as [known differences](../operations/upgrade-regression.md#known-differences).** Everything created was deleted, and each deletion was confirmed.

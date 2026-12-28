@@ -29,7 +29,7 @@ Creating a rule also stores the address and password of the other cluster, and n
 | Both clusters | Bucket `avf-repl-oneway`, with versioning and the tag `avf-fixed-bucket=replication`. An administrator sets both, because `avf-runner` may not. Step 2 adds `avf-repl-twoway` | Only these tests |
 | `cl2miniossl` | User [`avf-replica`](../../examples/replication-policies/avf-replica.json), used by `cl1miniossl` to deliver the copies. It reaches only `avf-repl-*` buckets. Step 2 needs one on `cl1miniossl` too | Only the other cluster |
 | `cl2miniossl` | User `avf-runner`, with its own secret ([how](../operations/runner-credential.md)) | The framework |
-| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from creating, deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. [The example policy](../../examples/runner-policy.json) has all this, but no cluster has it yet; it must be there before those buckets exist | The framework |
+| Both clusters | More permissions for `avf-runner`, on `avf-*` buckets only: see, read and delete versions, switch versioning on, read the replication rule. A `Deny` keeps it from creating, deleting or re-tagging `avf-repl-*` buckets and from changing their versioning. [The example policy](../../examples/runner-policy.json) has all this. `cl2miniossl` has it, `cl1miniossl` not yet; it must be there before those buckets exist | The framework |
 | `cl1miniossl` | The rule, for all files, including delete markers and permanent deletes | – |
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
@@ -124,7 +124,7 @@ A real command must name both: `--real-cluster` and `--real-peer`, with `--probe
 
 1. *Done.* The owner answers the questions below.
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
-3. Prepare `cl2miniossl`: user, attestation, probe, full run.
+3. *Done.* Prepare `cl2miniossl`: user, attestation, probe, [full run](core-s3-plan.md#result-on-the-second-cluster).
 4. Build step 1 against the stand-in (*done*), then an independent review and fixes (*done*).
 5. Set up the buckets, user and rule ([commands](../operations/replication-setup.md)); run step 1. Then step 2 in the same way.
 
