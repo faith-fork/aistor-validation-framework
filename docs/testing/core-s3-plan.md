@@ -14,11 +14,46 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 4. *Done for batch A.* Each check names the AWS page it is compared with ([ADR-0005](../decisions/ADR-0005-aws-parity-model.md)).
 5. *Done on `cl1miniossl`.* The policy of the runner's user also allows `s3:GetBucketPolicy`, `s3:GetObjectTagging`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`.
 
+## Baseline of 28 December 2026
+
+All 26 tests ran again on both clusters (`cl1-all-7`, `cl2-all-2`), one cluster after the other, because the framework's code had changed. Framework version `0.1.0+650393328892` (unchanged from commit `7461927` on), AIStor release `2026-09-19T17:05:25Z`, inside the network block. **On each cluster 24 passed, and `S3-OBJ-007` and `S3-MPU-006` showed exactly the known differences.** Every cleanup is `SUCCEEDED`.
+
+These runs are the "before" side for the next upgrade until 4 January 2027, if the runs after it use the same profiles and the same framework code. The [replication tests](bucket-replication-plan.md#result-of-step-1) are not part of them.
+
+| Test | Checks passed on each | Manifest SHA-256 on `cl1miniossl` | Manifest SHA-256 on `cl2miniossl` |
+|---|---|---|---|
+| `S3-BKT-PROBE-002` | 3 of 3 | `77f10878f1f1d0235623d6294df779c86c555cee3e4c05cadb3f7b30220fdf2c` | `cc935c8dfab08588be59dea60605fa3edfa3a7a25f27e278c9a6fedbcfed2077` |
+| `S3-OBJ-CRUD-001` | 5 of 5 | `bd046392878890a4f5b5cc3b849101d0c97d93bd1e7a8c1c4b3bd44274c8bff4` | `d08129eee40643ae77ea003ee62374e6dc8ac9a9b59bdadd5ed77517ebe83be7` |
+| `S3-MPU-002` | 4 of 4 | `88557a1bafce1ad89e9aefb81e4ea81950d4d85dfe5c70e89efbd60f3ab2b738` | `e5703641be4e572c562835cc68785e9a5ea43c1f0a33164f36b3e8cf0967dec0` |
+| `S3-OBJ-002` | 4 of 4 | `75d67847a55a2b90f90ffa78b6a765f0444ddb4995ed423c0221e90fa86d9c27` | `d51aa99ed1966814da176ef20f2f95da9bb773740b26ef511bc0a5ecda72dc4e` |
+| `S3-OBJ-006` | 9 of 9 | `88513617ce9836875f716c4edf359d1202b7d1d7b10c2af8187476fea8e1d47a` | `625ecf81e67c26d48381df85dffd73e072a6856856c4ed95eed5af3ca04ef8a5` |
+| `S3-OBJ-004` | 7 of 7 | `11e5abadbc112f729a725c7aebbc3a6da048e6e752ebd468b3a1e15433526a17` | `fed3116dac11409782d5303b311c5262b5e9eeb36dc61e51e403705b5505fa1d` |
+| `S3-OBJ-008` | 8 of 8 | `25474dc1c62f596e3524f6ec3929183e6d5dfe2775333e5a0fe27617545ebd57` | `8772494fa3b38623d6e6786afc78396e226090028d6ed34503bb8faf744a0f0a` |
+| `S3-OBJ-010` | 3 of 3 | `6229696630a42e94fc62e92ff003fa45e019c90e761e2a6422217b307f157ba7` | `6742e1ee0ad6a2006d340c5e757df35f5a3160a6339becc659bcac9891a41eea` |
+| `S3-MPU-001` | 4 of 4 | `fe5c58ed658b63d56ee4397f64def24453f30e4c6f8282453b7accd48a8b3c6e` | `845bd8eaa0f4d6a5c66fb381a357ecc1017b5201f1318a8ba54186a79e1f818c` |
+| `S3-MPU-003` | 2 of 2 | `f462c9e5bc2f910f6cb3ecef92dc20cbb16402e04e4bb8cf109ce65d0403694c` | `b39f5e81ba8e0e2592b65e5e4a8b361b3e03410e92da1336d850333f77dee16c` |
+| `S3-MPU-005` | 4 of 4 | `07507046101fb03844164d1526e7a224f9fdf4270100e5f55b3f46a528edfb94` | `264ea086355037c7e5a2b97ff6c42170a959de2296318140e43e4544a79f1fce` |
+| `S3-OBJ-005` | 3 of 3 | `cb8798611dabc9cf2b5516c390db4fd7b875d2a56c61f522f1df1176f17e6db9` | `a9e6736331ec8331cef8c0a4a96ac870375c2c31ebca03202515e3d04374e14f` |
+| `S3-OBJ-007` | 3 of 4 | `da0cc4eadb843a6df5ef58dcf56e122fb27a1fa624eec54897166e8e1e65542f` | `ee4adb14ff8838274f54252270d0d4d3c8903ee13338ee00f24a5e5861bf2969` |
+| `S3-OBJ-009` | 5 of 5 | `1cab86d389d58865eb2831659e83d4177901d04d6e739dc3ce92afcbd577aa5d` | `c161768b7f1bee72ba344ff62ea1c157092c3d4ad13cd75dafdafdbb668dd61d` |
+| `S3-OBJ-011` | 4 of 4 | `930bc39b7343f1850b3931eb11131aff1d37b9ad185dd98f35e8c476ff79574e` | `236d7404f260bc0c56f6e92a84b762ff1ac359969495e6de2aebd730f98f569b` |
+| `S3-OBJ-012` | 7 of 7 | `e11daf4fa6c2aba51fb2952e16420fb54f3aaf5837279358ef6786f04c5d5508` | `b324ffa4944405b504876ca6d98ab4c7c83700a9e267d2f5d03a48b19d1c1865` |
+| `S3-MPU-004` | 3 of 3 | `091247d446654e7523da704aae961aa89ca2bbe21ef13e31bcd4aa901535fa9c` | `a5a42ba4c5896213d9b9bdadd4ceb2351bd9716c46d36782358e2ec918fd00c4` |
+| `S3-MPU-006` | 1 of 4 | `2932753190909d8bd597a03263938cfa172a1a8a5f9183fa7165af50cffc9cba` | `7405482d1908fad5ed23f3054f8841b78a9d012b2d9e2a21f2ac67b00b11174b` |
+| `S3-VSN-001` | 9 of 9 | `21e269e8f958bd084e627b2607d3de1ba46afbe01458c2b81dbed59ad31a60f7` | `7c3b2a2e6ad1d9dda85365c680091cc6c667f36d8a063dc156a2c8ca6f1967e4` |
+| `S3-VSN-002` | 10 of 10 | `08169e679bc4272f1594fb90835fcf55a186d29027bb503d78b0330cbf04e50f` | `3fdb8dfd6701483890d87fd5b05190571a60c2ea67596ed5b947587a0a91f788` |
+| `S3-VSN-003` | 6 of 6 | `d301dca633309da8ab48846d76c8a374667766a60b1142a6bc46c86020d605a4` | `014a657a148a634a77eb769fab1ddc88281d4a6907db006ff740c1d3517241fd` |
+| `IAM-TEN-002` | 2 of 2 | `acf879992cfb04c35ca62b82c41309e2b47425291efcff7cd7c52faee22139b1` | `dd44a69687298738f964519d97ccdac0165a9cbdeade2dabb65a57820c45b412` |
+| `IAM-TEN-003` | 6 of 6 | `63c99e7413562d578962c2c50c0e9311eb591dd5af3dcd2cf66baad6edce2008` | `ad07f69733a964ad67e721ddad2fe5d8245224c0d3f7b3357ccf4c5e6cd0e28b` |
+| `IAM-TEN-004` | 4 of 4 | `fc009345c25156553ececa90af6458089c7de577e682e906ac585d31bff48e26` | `a294f6b723b160f971bbf87c70fedfa597cf2d4843b548f7356db848dd97bff1` |
+| `IAM-TEN-005` | 6 of 6 | `813960d56b7afe0e2e26bb64c07458b07cf98a58c22cb077ec8e4b8df5dd0609` | `86bdda18a61e8e8053a8db547dc2a2b1193fdc4bdaf63ac68a9275ce1b78d2e9` |
+| `IAM-TEN-009` | 6 of 6 | `7ce04335ebe17cd5234e3b8257e4c41903d728cd4da27586b7940785f8d4b5ce` | `36719102c22ad0acb0d65b6eb2f1a38c8b81bd49283aaec11cd4965a59bc8473` |
+
 ## Result on the second cluster
 
 All 26 tests ran on `cl2miniossl` for the first time on 2026-12-28 (`cl2-all-1`, framework commit `2be9f8b`, version `0.1.0+f6dfac3c4304`), AIStor release `2026-09-19T17:05:25Z`, inside the [network block](../guides/operator-guide.md#block-all-other-network-traffic). **24 passed. `S3-OBJ-007` and `S3-MPU-006` failed with exactly the same answers as in the [sixth run](#result-of-the-sixth-combined-run) on `cl1miniossl`**, which are the [known differences](../operations/upgrade-regression.md#known-differences). Everything created was deleted, and each deletion was confirmed. Afterwards the cluster listed the same four other buckets as before.
 
-This run can be the "before" side of a release comparison for `cl2miniossl` until 4 January 2027, if the run after the upgrade uses the same profile and the same framework code.
+The [baseline of 28 December](#baseline-of-28-december-2026) replaces this run for release comparisons.
 
 | Test | Checks passed | Compared with AWS documentation | Cleanup | Manifest SHA-256 |
 |---|---|---|---|---|
