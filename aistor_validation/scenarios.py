@@ -1453,4 +1453,22 @@ SCENARIOS = {
         replication.change_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
         two_clusters=True, outage=True, on_real_cluster=True,
     ),
+    "REPL-BKT-012": Scenario(
+        "How long a change made during an outage waits if nobody asks for it",
+        "After a short outage a change can stay missing on the second cluster until something reads or lists the file on the first one. How "
+        "long does that take if nobody does? Six new files are written during an outage. After it only the second cluster is watched, until "
+        "all are there, for up to 24 hours. The top of the report says when each file arrived.",
+        "It passes even if a file arrives only after the first cluster was asked, because AIStor documents no time. The times are those of "
+        "one run, and are exact only to the pause between two looks: ten seconds at first, a minute later on. Anything else that reads or "
+        "lists the bucket on the first cluster during the wait makes the result worthless, and the test cannot notice it. The "
+        "login that delivers the copies is disabled for less than a minute; a broken network may behave differently.",
+        ("S3-REPLICATION",),
+        (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion", *_OUTAGE_STEPS),
+        (
+            _BEFORE, _ARRIVED, _MARKED, *_SAME, _COMPLETED,
+            Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
+        ),
+        replication.wait_without_asking, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
+        two_clusters=True, outage=True,
+    ),
 }

@@ -191,7 +191,29 @@ The times are when the test first saw the change; it looks about every ten secon
 
 - **What it means.** After a short outage the second cluster can stay behind for longer than five minutes, without an error on the client's side, until something reads or lists the file on the first cluster or the scanner finds it. How long that takes without help is not known. AIStor documents the retry on access, but gives no time.
 - **What it does not prove.** Both times it was the first change made during the outage. Two runs are too few to call that a rule, and the cause is not known.
-- **To do before production relies on it:** repeat both tests, and measure once how long a change waits if nobody asks for the file.
+- **To do before production relies on it:** repeat both tests, and measure once how long a change waits if nobody asks for the file ([test built](#the-longer-test)).
+
+### The longer test
+
+**Status:** `REPL-BKT-012` was built on 2026-12-28 and tried only locally. It needs an independent review and the owner's approval before it may run on real clusters.
+
+It answers the open question above: how long does a change wait if nobody asks for it?
+
+1. It checks that a copy arrives quickly, as the other outage tests do.
+2. During an outage of less than a minute it writes six new files, one after another. That also shows whether it is again the first one that waits.
+3. It then watches only `cl2miniossl`, for up to **24 hours**, and stops as soon as all six are there. It looks at least every ten seconds in the first ten minutes, and every minute after that. Short network problems do not end the wait; about half an hour without any answer does.
+4. If something is still missing, it asks `cl1miniossl` about the files, as the other tests do, and then compares all copies.
+
+The top of the report has a table with the time of every file: when it was last found missing, when it was first seen, and whether `cl1miniossl` had been asked before. The times are stored as they become known, so a stopped run keeps them. `REPL-BKT-006` and `REPL-BKT-011` now have this table too.
+
+**A pass does not mean "fast".** The test passes if everything arrives in the end, even after asking, because AIStor documents no time. The table is the result.
+
+**Before a run:**
+
+- Nothing else may list or read `avf-repl-oneway` on `cl1miniossl` during the wait: no `mc ls`, no other test, no browser console. That would trigger the copy and make the result worthless, and the test cannot notice it.
+- No other test can use the two clusters from this framework in the meantime.
+- Start it in `tmux`, or with `nohup`, so that it does not depend on a login. One stop signal (`kill <pid>`) ends the wait within about a second; the test then cleans up, which can take a few minutes. After a crash or a second signal, `reconcile` cleans up.
+- The outage tool is needed only for the first minutes and then ends by itself.
 
 ## Order of work
 

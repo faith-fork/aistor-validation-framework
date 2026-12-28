@@ -109,6 +109,7 @@ IAM setup uses the administrative adapter. All data-plane assertions use tenant-
 | REPL-BKT-009 | One-way rule copies nothing back | Destination PUT; verify it stays absent on the source | full | high |
 | REPL-BKT-010 | Replication of a file uploaded in parts | Source multipart upload; verify content, metadata and tags at the destination | full | high |
 | REPL-BKT-011 | Changes and deletes while replication is interrupted | As `REPL-BKT-006`, with a version delete, a delete marker and changed tags | extended | critical |
+| REPL-BKT-012 | How long a change waits after an outage if nobody asks for it | As `REPL-BKT-006`, with six new files; then watch only the destination for up to 24 hours | extended | critical |
 
 Replication tests must use dedicated buckets on both clusters, matching version prerequisites and documented compatibility. Active-active conflict tests require deterministic unique keys and must not assume last-writer-wins unless the applicable product behavior is documented. Network fault tests are extended-only and require explicit approval.
 
@@ -194,3 +195,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-28: `REPL-BKT-001`, `REPL-BKT-003`, `REPL-BKT-009` and `REPL-BKT-010` [passed](bucket-replication-plan.md#result-of-step-1) once, from `cl1miniossl` to `cl2miniossl`.
 - 2026-12-28 (`2026-12-28.2`): Built `REPL-BKT-006` and the new `REPL-BKT-011`, tested only with two local stand-ins and [not allowed on a real cluster at first](bucket-replication-plan.md#outage-tests). `REPL-BKT-006` disables a login instead of interrupting the network.
 - 2026-12-28 (`2026-12-28.3`): After a review, both outage tests need fast copies before the outage, ask the first cluster nothing before the five minutes are over, and report at the top how the copies arrived. `REPL-BKT-011` also compares the new file and looks at every change once more at the end. The owner then allowed both on real clusters. Both [passed](bucket-replication-plan.md#result-of-the-outage-tests) once, but one change in each arrived only after the first cluster was asked about the files.
+- 2026-12-28 (`2026-12-28.4`): Built the new `REPL-BKT-012`, tested only with two local stand-ins and [not allowed on a real cluster yet](bucket-replication-plan.md#the-longer-test). The reports of all outage tests now say when each change arrived.

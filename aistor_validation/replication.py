@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .errors import AdapterError, AssertionMismatch, ProductError, ResourceNotFound, SetupNotAsApproved
+from .errors import AdapterError, AssertionMismatch, ProductError, RequestNotSent, RequestTimeout, ResourceNotFound, ResponseLost, SetupNotAsApproved
 from .outage import OutageNotAsPlanned
 from .registry import OwnershipViolation
 
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
 COPY_LIMIT_SECONDS = 300.0  # the owner's limit for one file, 2026-12-27
 FURTHER_WAIT_SECONDS = 10.0  # before "it did not appear" counts
+WATCH_SECONDS = 24 * 3600.0  # how long the longest test waits for a change that nobody asks for
+FAILED_LOOKS = 30  # so many in a row end that wait; later on that is half an hour
 OUTAGE_SETTLE_SECONDS = 5.0  # until every server has heard of the interruption
 TOLERANCE_SECONDS = 1.0  # for the answer to the look at the limit itself
 LARGE = bytes(range(256)) * 400
@@ -44,6 +46,29 @@ def wait_for(look: Callable[[], bool], limit: float) -> bool:
         time.sleep(min(pause, left))
         pause = min(pause * 1.5, 10)
     return True
+
+
+def watch(run: RunEngine, look: Callable[[], bool], limit: float) -> bool:
+    """Like wait_for, but for hours: a request to stop is noticed at once, and a short network problem ends nothing."""
+    started, pause, failed = time.monotonic(), 0.25, 0
+    while True:
+        last = time.monotonic() >= started + limit
+        try:
+            if look():
+                return True
+            failed = 0
+        except (RequestNotSent, RequestTimeout, ResponseLost):
+            failed += 1
+            if last or failed >= FAILED_LOOKS:
+                raise
+        if last:
+            return False
+        now = time.monotonic()
+        until = min(now + pause, started + limit)
+        while (left := until - time.monotonic()) > 0:
+            run._checkpoint()
+            time.sleep(min(left, 1))
+        pause = min(pause * 1.5, 10 if now < started + 600 else 60)
 
 
 def _side(run: RunEngine, destination: bool) -> Any:
@@ -412,10 +437,18 @@ class _Change:
     before: str
     after: str
     seen: str = "not looked at"
+    missing_after: float | None = None  # seconds since the end of the outage: when it was last found missing,
+    seen_after: float | None = None  # and when it was first found
+    asked: bool = False  # the source had been asked about the files by then
 
-    def arrived(self) -> bool:
+    def arrived(self, started: float, asked: bool) -> bool:
         if self.seen != self.after:  # _look_once_more notices if it goes back
+            began = time.monotonic()
             self.seen = self.look()
+            if self.seen == self.after:
+                self.seen_after, self.asked = round(time.monotonic() - started, 1), asked
+            else:
+                self.missing_after = round(began - started, 1)
         return self.seen == self.after
 
 
@@ -458,22 +491,37 @@ def _only_called_complete(run: RunEngine, file: _File, label: str) -> bool:
             and file.ids[label] not in _versions(run, file.name, destination=True)["files"])
 
 
-def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tuple[_File, str]]) -> None:
+def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tuple[_File, str]],
+             wait: Callable[[Callable[[], bool]], bool] | None = None) -> None:
     """First only watch the destination. Then ask the source too, as a client would, which makes AIStor try again."""
     started = time.monotonic()
 
-    def arrived() -> bool:
-        return all([change.arrived() for change in changes])  # a list, so that each is looked at
+    def note() -> None:
+        run._persist_state(replication_arrivals=[
+            {"change": c.label, "missing_after_seconds": c.missing_after, "seen_after_seconds": c.seen_after, "asked": c.asked} for c in changes
+        ])
+
+    def arrived(asked: bool = False) -> bool:
+        before = [change.seen_after for change in changes]
+        try:
+            return all([change.arrived(started, asked) for change in changes])  # a list, so that each is looked at
+        finally:
+            if before != [change.seen_after for change in changes]:
+                note()  # at once, because the run may be stopped long before the end
 
     def asked_and_arrived() -> bool:
         for name in {file.name for file, _ in files}:
             _versions(run, name)
         for file, label in files:
             _status(run, file.name, file.ids[label])
-        return arrived()
+        return arrived(asked=True)
 
     lost: list[str] = []
-    recovery = "BY_ITSELF" if wait_for(arrived, COPY_LIMIT_SECONDS) else "INCOMPLETE"
+    try:
+        alone = wait(arrived) if wait else wait_for(arrived, COPY_LIMIT_SECONDS)
+    finally:
+        note()
+    recovery = "BY_ITSELF" if alone else "INCOMPLETE"
     run._evidence("RecoveredByItself", where, "SUCCESS" if recovery == "BY_ITSELF" else "ERROR",
                   elapsed_ms=round((time.monotonic() - started) * 1000, 3))
     run._persist_state(replication_recovery=recovery)
@@ -482,6 +530,7 @@ def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tup
             run._persist_state(replication_recovery="AFTER_ASKING")
         else:
             lost += [f"{file.label} {label}" for file, label in files if _only_called_complete(run, file, label)]
+        note()
     run._assert("completed_copies_are_there", where, "none missing", _wrong(lost, "none missing"), stop=False)
 
 
@@ -502,10 +551,30 @@ def write_during_outage(run: RunEngine) -> None:
         _nothing_gets_through(changes)
         _check_contents(run, "earlier_copies_stay_readable", bucket, [(old, "one")])
     _recover(run, bucket, changes, files)
+    _all_arrived(run, bucket, changes, files)
+
+
+def _all_arrived(run: RunEngine, bucket: str, changes: list[_Change], files: list[tuple[_File, str]]) -> None:
     _compare_with_marks(run, bucket, files, [item for item, change in zip(files, changes, strict=True) if change.seen == change.after])
     _look_once_more(changes)
     missing = [f"{change.label}: {change.seen}" for change in changes if change.seen != change.after]
     run._assert("changes_arrive_after_the_outage", bucket, "all", _wrong(missing, "all"))
+
+
+def wait_without_asking(run: RunEngine) -> None:
+    """How long does a change wait if nobody asks the source for it? In earlier runs the first one waited longest."""
+    bucket = check_setup(run)
+    before = _File(run, bucket, "before.txt")
+    before.put("one", b"written before the outage\n")
+    _copied_first(run, bucket, [(before, "one")])
+    with _outage(run):
+        files = [(_File(run, bucket, f"change-{number}.txt"), "one") for number in range(1, 7)]
+        for file, label in files:
+            file.put(label, f"{file.label}, written during the outage\n".encode())
+        changes = [_Change("", file.label, partial(file.listed, destination=True), "nothing", "one") for file, _ in files]
+        _nothing_gets_through(changes)
+    _recover(run, bucket, changes, files, lambda look: watch(run, look, WATCH_SECONDS))
+    _all_arrived(run, bucket, changes, files)
 
 
 def _compare_with_marks(run: RunEngine, bucket: str, files: list[tuple[_File, str]], arrived: list[tuple[_File, str]]) -> None:

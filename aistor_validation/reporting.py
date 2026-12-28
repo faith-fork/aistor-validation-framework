@@ -129,7 +129,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery", "replication_arrivals") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -365,6 +365,14 @@ def render_html(report: dict[str, Any]) -> str:
     recovery = RECOVERY.get(report["run"].get("replication_recovery"))
     if recovery:
         parts.append(f"<p>After the outage: <strong>{html.escape(recovery)}</strong></p>")
+    if arrivals := report["run"].get("replication_arrivals"):
+        parts.append("<h2>When the changes arrived, in seconds after the outage</h2>")
+        parts.append(_table(
+            ("Change", "Last found missing", "First seen", "Was the first cluster asked before?"),
+            [(a["change"], "never" if a["missing_after_seconds"] is None else a["missing_after_seconds"],
+              "not seen" if a["seen_after_seconds"] is None else a["seen_after_seconds"],
+              "" if a["seen_after_seconds"] is None else "yes" if a["asked"] else "no") for a in arrivals],
+        ))
     for scenario in report["scenarios"]:
         parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
         parts.append(

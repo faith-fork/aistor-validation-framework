@@ -389,6 +389,43 @@
         "AFTER_ASKING",
         "INCOMPLETE"
       ]
+    },
+    "replication_arrivals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change",
+          "missing_after_seconds",
+          "seen_after_seconds",
+          "asked"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "minLength": 1
+          },
+          "missing_after_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "seen_after_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "asked": {
+            "type": "boolean"
+          }
+        }
+      }
     }
   },
   "allOf": [

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from aistor_validation import replication
 from aistor_validation.config import ProfileError, validate_profile
 from aistor_validation.credentials import Credentials
-from aistor_validation.errors import ResourceNotFound
+from aistor_validation.errors import ResourceNotFound, ResponseLost
 from aistor_validation.engine import InvalidRunId, RunConflict, validate_run_id
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.outage import OutageControl, OutageNotAsPlanned
@@ -154,11 +154,11 @@ class _Outage:
 
 
 class OutageTests(ReplicationTestCase):
-    WRITES, CHANGED = OUTAGES = ("REPL-BKT-006", "REPL-BKT-011")
+    WRITES, CHANGED, LONG = OUTAGES = ("REPL-BKT-006", "REPL-BKT-011", "REPL-BKT-012")
 
     def setUp(self):
         super().setUp()
-        for name, value in (("OUTAGE_SETTLE_SECONDS", 0), ("FURTHER_WAIT_SECONDS", 2.4)):
+        for name, value in (("OUTAGE_SETTLE_SECONDS", 0), ("FURTHER_WAIT_SECONDS", 2.4), ("WATCH_SECONDS", 0.6)):
             patcher = patch.object(replication, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -182,6 +182,11 @@ class OutageTests(ReplicationTestCase):
                     self.assertEqual((self.recovered(), self.outage.calls), (status, ["begin", "end"]))
                     recovery = "BY_ITSELF" if after == "alone" else "AFTER_ASKING"
                     self.assertEqual(self.report()["run"]["replication_recovery"], recovery)
+                    self.assertEqual(errors(read_json(self.dir / RUN_ID / "run-state.json"), read_json(ROOT / "schemas/run-state-v1.schema.json")), [])
+                    for arrival in self.report()["run"]["replication_arrivals"]:
+                        self.assertEqual(arrival["asked"], after != "alone")
+                        self.assertGreaterEqual(arrival["seen_after_seconds"], arrival["missing_after_seconds"] or 0)
+                        self.assertEqual(arrival["missing_after_seconds"] is None, after == "alone")
                     self.assertIn("recovered by itself" if after == "alone" else "only after the first cluster was asked",
                                   (self.dir / RUN_ID / "report.html").read_text().split("<h2>")[0])
                     used = {e["operation"] for e in self.report()["evidence"]} - {"Assertion", "InspectReplicated", "ReadUserPolicy", "CopyArrived"}
@@ -190,6 +195,7 @@ class OutageTests(ReplicationTestCase):
 
     def test_changes_that_never_arrive_fail_and_stay(self):
         expected = {self.WRITES: {"changes_arrive_after_the_outage", "source_reports_the_copies_as_completed"},
+                    self.LONG: {"changes_arrive_after_the_outage", "source_reports_the_copies_as_completed"},
                     self.CHANGED: {"new_file_is_copied", "changed_tags_are_copied", "permanent_delete_is_copied", "delete_marker_is_copied",
                                    "source_reports_the_copies_as_completed"}}
         for scenario, checks in expected.items():
@@ -199,6 +205,9 @@ class OutageTests(ReplicationTestCase):
                 self.assertEqual((result["observed_test_outcome"], self.failed(result), result["cleanup_outcome"]), ("FAIL", checks, "UNKNOWN"))
                 self.assertTrue(any(self.source.history[BUCKET].values()))
                 self.assertEqual(result["replication_recovery"], "INCOMPLETE")
+                self.assertEqual({(a["seen_after_seconds"], a["asked"]) for a in result["replication_arrivals"]}, {(None, False)})
+                self.assertGreater(min(a["missing_after_seconds"] for a in result["replication_arrivals"]), 0.9)  # both waits
+                self.assertIn("not seen", (self.dir / RUN_ID / "report.html").read_text())
                 self.source.deliver()
                 self.assertEqual(self.engine(scenario).reconcile_and_cleanup(0), ("SUCCEEDED", []))
                 self.assert_empty()
@@ -410,6 +419,104 @@ class OutageTests(ReplicationTestCase):
             with self.subTest(scenario=scenario), self.assertRaises(RunConflict):
                 self.engine(scenario, outage=outage).run()
         self.assertEqual((self.source.requests, self.target.requests), ([], []))
+
+
+class LongWaitTests(ReplicationTestCase):
+    LONG = OutageTests.LONG
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("OUTAGE_SETTLE_SECONDS", 0), ("FURTHER_WAIT_SECONDS", 2.4), ("WATCH_SECONDS", 20)):
+            patcher = patch.object(replication, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def one_stays(self, then=lambda looks: None):
+        """All but the first file arrive at once. ``then`` is called at each later look at the destination."""
+        outage, looks = _Outage(self.source, "never"), []
+        end = outage.end
+
+        def end_and_deliver(**options):
+            end(**options)
+            self.source.held, waiting = self.source.held[:1], self.source.held[1:]
+            for change in waiting:
+                self.source.copy(*change)
+
+            def look(handler):
+                looks.append(time.monotonic())
+                return then(looks)
+
+            self.target.answers["ListObjectVersions"] = look
+
+        outage.end = end_and_deliver
+        self.looks = looks
+        return self.engine(self.LONG, outage=outage)
+
+    def arrivals(self, result):
+        return {a["change"]: a for a in result["replication_arrivals"]}
+
+    def test_time_of_each_file_is_recorded(self):
+        def then(looks):
+            if len(looks) == 11:  # a run that is killed now must not lose the times it already knows
+                on_disk.update(self.arrivals(read_json(self.dir / RUN_ID / "run-state.json")))
+            return self.source.deliver() if len(looks) == 12 else None
+
+        on_disk = {}
+        result = self.one_stays(then).run()
+        self.assertEqual([name for name, a in on_disk.items() if a["seen_after_seconds"] is None], ["change-1.txt"])
+        self.assertEqual((result["observed_test_outcome"], result["replication_recovery"]), ("PASS", "BY_ITSELF"), self.failed(result))
+        arrivals = self.arrivals(result)
+        self.assertEqual(list(arrivals), [f"change-{n}.txt" for n in range(1, 7)])
+        late = arrivals.pop("change-1.txt")
+        self.assertTrue(0 < late["missing_after_seconds"] <= late["seen_after_seconds"], late)
+        self.assertGreater(late["seen_after_seconds"], 1)
+        self.assertTrue(all(a["missing_after_seconds"] is None and a["seen_after_seconds"] < 1 for a in arrivals.values()), arrivals)
+        self.assertIn("change-1.txt", (self.dir / RUN_ID / "report.html").read_text().split("<h2>")[1])
+        self.assert_empty()
+
+    def test_source_is_left_alone_while_it_waits(self):
+        asked = []
+
+        def then(looks):
+            asked.append(len(self.source.requests))
+            if len(looks) == 14:
+                self.source.deliver()
+
+        self.assertEqual(self.one_stays(then).run()["replication_recovery"], "BY_ITSELF")
+        self.assertEqual(len(set(asked[:14])), 1)
+
+    def test_short_network_problem_does_not_end_the_wait(self):
+        engine = self.one_stays()
+        real, calls = S3Adapter.list_versions, []
+
+        def flaky(adapter, *args):
+            if self.looks and adapter is engine.peer:
+                calls.append(1)
+                if 8 <= len(calls) <= 10:
+                    raise ResponseLost("no answer")
+                if len(calls) == 13:
+                    self.source.deliver()
+            return real(adapter, *args)
+
+        with patch.object(S3Adapter, "list_versions", flaky):
+            result = engine.run()
+        self.assertEqual((result["observed_test_outcome"], result["replication_recovery"], result["cleanup_outcome"]), ("PASS", "BY_ITSELF", "SUCCEEDED"))
+
+    def test_run_that_is_stopped_while_it_waits_keeps_the_times_and_cleans_up(self):
+        def then(looks):
+            if len(looks) == 9:
+                engine.request_cancel()
+                self.source.answers["ListObjectVersions"] = lambda handler: self.source.deliver() if self.source.held is not None else None
+
+        engine = self.one_stays(then)
+        result = engine.run()
+        self.assertEqual((result["run_status"], result["cleanup_outcome"]), ("CANCELLED", "SUCCEEDED"))
+        arrivals = self.arrivals(result)
+        self.assertEqual({name for name, a in arrivals.items() if a["seen_after_seconds"] is None}, {"change-1.txt"})
+        self.assertGreater(arrivals["change-1.txt"]["missing_after_seconds"], 0.2)  # from the last look, not from the first
+        self.assertNotIn("replication_recovery", result)
+        self.assertIn("not seen", (self.dir / RUN_ID / "report.html").read_text())
+        self.assert_empty()
 
 
 class CheckTests(ReplicationTestCase):
@@ -1465,6 +1572,57 @@ class WaitTests(unittest.TestCase):
             self.assertFalse(replication.wait_for(lambda: answers.append(clock[0]), 300))
             self.assertEqual(answers[-1], 400)
             self.assertLess(len(answers) - count, 45)
+
+    def watch(self, look, limit, stop_at=float("inf")):
+        clock = [0.0]
+
+        def checkpoint():
+            if clock[0] >= stop_at:
+                raise KeyError
+
+        with patch.object(replication.time, "monotonic", lambda: clock[0]), \
+                patch.object(replication.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            try:
+                return replication.watch(Mock(_checkpoint=checkpoint), lambda: look(clock[0]), limit), clock[0]
+            except (ResponseLost, KeyError) as exc:
+                return type(exc), clock[0]
+
+    def test_long_wait_looks_until_the_end_but_seldom(self):
+        looks = []
+        self.assertEqual(self.watch(looks.append, replication.WATCH_SECONDS), (False, 86400))
+        self.assertEqual(looks[-1], 86400)
+        self.assertLess(len(looks), 1600)
+        gaps = [b - a for a, b in zip(looks, looks[1:])]
+        self.assertLessEqual(max(gap for gap, at in zip(gaps, looks) if at < 600), 10.01)
+        self.assertLessEqual(max(gaps), 60.01)
+
+    def test_long_wait_can_be_stopped_between_two_looks(self):
+        self.assertEqual(self.watch(lambda now: None, 86400, stop_at=5000)[0], KeyError)
+        for second in range(5000, 5060, 7):
+            self.assertLessEqual(self.watch(lambda now: None, 86400, stop_at=second)[1], second + 1)
+
+    def test_long_wait_ends_if_the_other_cluster_stays_away(self):
+        def gone(now):
+            if now > 7200:
+                raise ResponseLost("no answer")
+
+        why, when = self.watch(gone, 86400)
+        self.assertIs(why, ResponseLost)
+        self.assertTrue(7200 + 25 * 60 < when < 7200 + 35 * 60, when)
+
+        def sometimes(now, looks=[]):
+            looks.append(now)
+            if len(looks) % 30:
+                raise ResponseLost("no answer")
+
+        self.assertEqual(self.watch(sometimes, 7200, stop_at=7000)[0], KeyError)  # single answers in between are enough
+
+    def test_long_wait_whose_last_look_fails_does_not_say_missing(self):
+        def last(now):
+            if now >= 100:
+                raise ResponseLost("no answer")
+
+        self.assertIs(self.watch(last, 100)[0], ResponseLost)
 
     def test_files_written_far_apart_keep_their_own_limits(self):
         clock, gave_up = [0.0], {}

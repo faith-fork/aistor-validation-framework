@@ -72,7 +72,7 @@ Tests on two clusters are high-risk. On real clusters each such run needs a conf
 
 It only reads from the clusters. It does not check the two probe runs; `run` does. Check what it prints, then start `run` with the same scenario, run ID and output directory and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
 
-The two critical tests with an [outage](../testing/bucket-replication-plan.md#run-one) also need `tools/replication_outage.py` and `--outage-control`.
+The critical tests with an [outage](../testing/bucket-replication-plan.md#run-one) also need `tools/replication_outage.py` and `--outage-control`.
 
 ## Stop a run
 
