@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it three times; the fixes were checked only by their author. The buckets, users and the rule [are set up](../operations/replication-setup.md) since 2026-12-28, but nothing has been copied yet and no replication test has run on a real cluster. Each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built](#what-step-1-covers-so-far); of its four tests, `REPL-BKT-001` [passed](#result-of-the-first-copy-test) once on the real clusters, and the other three were tried only locally. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it three times; the fixes were checked only by their author. The buckets, users and the rule [are set up](../operations/replication-setup.md) since 2026-12-28. Each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -119,7 +119,16 @@ The profile has both clusters, the source first, and names what was approved:
 
 A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run`, `--peer-probe-run` and [`--confirmation`](../guides/operator-guide.md#confirm-a-high-risk-run). `run-all` does not include these tests.
 
-**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
+**Still to confirm on a real cluster:** whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
+
+## Result of the first copy test
+
+`REPL-BKT-001` ran once on 2026-12-28 (`copy-1-repl-bkt-001`, framework commit `7461927`, version `0.1.0+650393328892`), from `cl1miniossl` to `cl2miniossl`, both with AIStor `2026-09-19T17:05:25Z`, inside the network block and with the owner's confirmation. **It passed: 7 of 7 checks, cleanup `SUCCEEDED`.** Manifest SHA-256: `25022aacc204c7bf47af3796bcdc701fb0fca999ecebf4a397a279ad2636c3e4`.
+
+- Three files (11 bytes, empty, 100 KiB) arrived with the same version ID, content, metadata and tags, and were marked `REPLICA`.
+- Each copy was first seen 0.1 to 0.2 seconds after its write began. This is an upper bound for three small files on idle clusters, not a performance figure.
+- The cleanup deleted the versions only on `cl1miniossl`, and they disappeared from `cl2miniossl` too. So AIStor copied permanent deletes; `REPL-BKT-003` tests this with other versions present.
+- AWS gives no time for a copy, so the test as a whole is not compared with AWS (`UNKNOWN`).
 
 ## Order of work
 

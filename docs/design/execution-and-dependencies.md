@@ -189,5 +189,5 @@ If the process or host exits unexpectedly, the next invocation marks in-flight o
 | Real S3 adapter | `s3_adapter.py`. Approved at `2aadf25`; later changes were [reviewed](../reviews/phase-1b-safety-self-review.md) up to `35851dd` | Owner's decision on the later changes |
 | Gate in front of real clusters | Implemented and tested against a local https server: attested `DISPOSABLE` profile, named host, `--real-cluster`, deployment ID, limited credential, and only scenarios with `on_real_cluster` set, after the probe has passed there. Used by all real runs | Owner's decision on the later changes |
 | Retained resources | Not implemented. No code sets `RETAINED_INTENTIONALLY` | First scenario that retains a resource |
-| High-risk confirmation | Implemented in `confirmation.py`, tested against two local https servers and [reviewed](../reviews/phase-1b-safety-self-review.md). Never used on a real cluster | Owner's approval of the first high-risk run |
+| High-risk confirmation | Implemented in `confirmation.py`, tested against two local https servers and [reviewed](../reviews/phase-1b-safety-self-review.md). [Used once](../testing/bucket-replication-plan.md#result-of-the-first-copy-test) on the real clusters | Owner's approval of each high-risk run |
 | Changing existing configuration | Deferred; no code does it | First phase that needs it |

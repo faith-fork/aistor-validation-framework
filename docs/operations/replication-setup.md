@@ -141,7 +141,7 @@ Do not write a file by hand to try it: the tests refuse a bucket that is not emp
 ### What part 6 showed
 
 - The rule has `ReplicaModifications: Enabled`, although `metadata-sync` was not asked for. It concerns changes made on a copy, and `cl2miniossl` has no rule that would send them back. It was left as it is.
-- `mc replicate status --targets` lists no target while nothing has been copied. So **it is not shown yet that a copy arrives**; the first replication test will show it.
+- `mc replicate status --targets` lists no target while nothing has been copied. The [first replication test](../testing/bucket-replication-plan.md#result-of-the-first-copy-test) then showed that copies arrive.
 - `avf-runner` can read the rule, and is still refused when it tries to switch on versioning.
 
 ## 7. Write the profile
