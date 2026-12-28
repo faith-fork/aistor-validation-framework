@@ -14,6 +14,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Any, Iterator
 from urllib.parse import quote, urlencode
+from xml.etree import ElementTree
 
 import boto3
 import botocore.session
@@ -181,6 +182,7 @@ class S3Adapter:
         events.register_first("before-call.s3", _never_redirect)
         # Wildcards run before "before-parse.s3.*", where boto3 rewrites the status.
         events.register_first("before-parse.*.*", self._note_status)
+        events.register("before-parse.s3.GetBucketReplication", self._note_permanent_deletes)
 
     def missing_permissions(self) -> None:
         """S3 cannot list its own permissions; None means unknown."""
@@ -568,7 +570,8 @@ class S3Adapter:
         return status if re.fullmatch(r"[A-Za-z-]{1,20}", status) else "unclear"
 
     def replication_rules(self, bucket: str) -> list[dict[str, Any]]:
-        """What S3 documents about each rule. Whether permanent deletes are copied is not among it."""
+        """What matters about each rule. A role that names a target could send the copies elsewhere."""
+        self._permanent_deletes: list[bool] = []
         try:
             found = self._send("get_bucket_replication", Bucket=bucket)
         except ProductError as exc:
@@ -580,11 +583,12 @@ class S3Adapter:
                 {
                     "enabled": rule["Status"] == "Enabled", "all_files": _empty(rule.get("Prefix")) and _empty(rule.get("Filter")),
                     "delete_markers": rule.get("DeleteMarkerReplication", {}).get("Status") == "Enabled",
+                    "permanent_deletes": permanent, "other_target": not _empty(found["ReplicationConfiguration"].get("Role")),
                     "destination": rule["Destination"]["Bucket"],
                 }
-                for rule in found["ReplicationConfiguration"]["Rules"]
+                for rule, permanent in zip(found["ReplicationConfiguration"]["Rules"], self._permanent_deletes, strict=True)
             ]
-        except (KeyError, TypeError, AttributeError):
+        except (KeyError, TypeError, AttributeError, ValueError):
             raise UnexpectedAnswer("the replication rules could not be understood") from None
 
     def is_fixed_bucket(self, name: str) -> bool:
@@ -815,6 +819,14 @@ class S3Adapter:
     def _note_status(self, response_dict: dict[str, Any], **_: Any) -> None:
         """The status as sent. S3 can answer 200 with an error in the body, and boto3 then reports 500."""
         self._sent_status = response_dict["status_code"]
+
+    def _note_permanent_deletes(self, response_dict: dict[str, Any], **_: Any) -> None:
+        """AIStor's own setting DeleteReplication, for each rule. S3 does not have it, so boto3 drops it."""
+        try:
+            rules = ElementTree.fromstring(response_dict["body"]).findall("{*}Rule")
+        except ElementTree.ParseError:
+            return  # boto3 reports it
+        self._permanent_deletes = [rule.findtext("{*}DeleteReplication/{*}Status") == "Enabled" for rule in rules]
 
     def _remember(self, metadata: dict[str, Any]) -> None:
         """Facts about the last answer, for evidence. The server controls the ID, so check its form."""

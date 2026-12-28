@@ -70,7 +70,7 @@ Tests on two clusters are high-risk. On real clusters each such run needs a conf
   --confirmed-by <label> --confirmation <new-file>
 ```
 
-It only reads from the clusters. It does not check the two probe runs; `run` does. Check what it prints, then start `run` with the same scenario and run ID and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
+It only reads from the clusters. It does not check the two probe runs; `run` does. Check what it prints, then start `run` with the same scenario, run ID and output directory and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
 
 ## Stop a run
 
@@ -126,7 +126,7 @@ If cleanup is `UNKNOWN`, or `FAILED` again after a reconcile:
 - **Replication cleanup stays `UNKNOWN` or `FAILED` after an upload in parts:** the second cluster may still hold an unfinished upload of the copy. If replication works again and it is still there later, look on the second cluster with `aws s3api list-multipart-uploads --bucket <bucket> --prefix <key>`. Abort only the one with exactly the registered key, then reconcile. The framework never aborts it, because the first cluster sends it. Whether AIStor removes it by itself is not confirmed.
 - **`ResourceRegistryUntrusted`:** the registry is missing or altered. Nothing was deleted. Identify leftovers manually by the `avf-` prefix **and** the run's `ownership_marker` in `run-state.json`.
 
-After removing something by hand, reconcile once more. The resource usually becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not remove it. If the framework had already sent its own delete and that failed, absence counts as `DELETE_CONFIRMED`. Record the removal by hand in both cases.
+After removing something by hand, reconcile once more. The resource usually becomes `MISSING`, and cleanup stays `UNKNOWN`, because the framework did not remove it. If the framework had already sent its own delete and that failed, absence counts as `DELETE_CONFIRMED`; but not for `replicated` files and uploads if the delete was clearly refused or never sent. Record the removal by hand in both cases.
 
 ## Attest a disposable environment
 

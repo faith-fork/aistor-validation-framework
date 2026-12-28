@@ -80,7 +80,7 @@ An environment marked `DISPOSABLE` requires a recorded operator attestation that
 
 ### High-risk confirmation
 
-A confirmation records who confirmed, the UTC time, run ID, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels. It is a JSON file, mode 0600, in the exact form of the [schema](../../schemas/high-risk-confirmation-v1.schema.json) ([example](../../examples/high-risk-confirmation.json)). Its path is given when the run starts; the runner reads it once and keeps a copy in the run directory.
+A confirmation records who confirmed, the UTC time, run ID, a digest of the output directory's path, profile content digest, cluster identities, AIStor version/build of each cluster, catalogue revision, and the exact scenario IDs and risk levels. It is a JSON file, mode 0600, in the exact form of the [schema](../../schemas/high-risk-confirmation-v1.schema.json) ([example](../../examples/high-risk-confirmation.json)). Its path is given when the run starts; the runner reads it once and keeps a copy in the run directory.
 
 The [`confirm` command](../guides/operator-guide.md#confirm-a-high-risk-run) writes it from what the clusters report. One run holds one scenario, so each high-risk run needs its own file. The runner checks it twice: before the first request, without the releases, and again with them just before the test starts. This finds mistakes, not forgery by someone who can write as the runner.
 
@@ -88,7 +88,7 @@ The [`confirm` command](../guides/operator-guide.md#confirm-a-high-risk-run) wri
 |---|---|
 | Age | Valid for 60 minutes from the confirmation time (owner decision, 2026-12-26). Checked immediately before **each** high-risk scenario starts; a scenario already running may finish |
 | Clock difference | A time more than five minutes ahead is refused |
-| Single use | Bound to one run ID. Its use is saved before the first high-risk request, and run IDs cannot be reused |
+| Single use | Bound to one run ID in one output directory. Its use is saved before the first high-risk request, and run IDs cannot be reused there. If someone deletes the run directory, the file could be used again within its 60 minutes |
 | Invalidated by | Any change to a recorded value, cancellation, or interruption |
 | After it expires or is invalidated | Remaining high-risk scenarios are `SKIPPED` with reason `confirmation_not_valid`. Continuing needs a new run and a new confirmation |
 | Cleanup | Never needs a confirmation and is never blocked by an expired one. It still needs proven ownership |

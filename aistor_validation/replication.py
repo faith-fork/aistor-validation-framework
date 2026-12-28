@@ -78,7 +78,8 @@ def check_setup(run: RunEngine) -> str:
                 raise SetupNotAsApproved("a replication bucket does not keep versions")
             rules = run._call("GetBucketReplication", bucket, lambda: adapter.replication_rules(bucket))
             wanted = [] if destination else [
-                {"enabled": True, "all_files": True, "delete_markers": True, "destination": approved["rule_destination"]}]
+                {"enabled": True, "all_files": True, "delete_markers": True, "permanent_deletes": True, "other_target": False,
+                 "destination": approved["rule_destination"]}]
             if rules != wanted:
                 raise SetupNotAsApproved("the replication rules are not the approved ones")
             listed = run._call("ListObjectVersions", bucket, lambda: adapter.list_versions(bucket))
@@ -354,6 +355,9 @@ def copy_changes(run: RunEngine) -> None:
     started = time.monotonic()
     run._delete_version(file.name, file.ids["two"], resource_type="replicated")
     becomes("permanent_delete_is_copied", "three, one", at_destination, started)
+    # The source may go on listing it until its delete was copied, without answering for it. The next delete looks at each
+    # version, so it must wait. The time starts here, or a slow second cluster would be blamed on the source as well.
+    becomes("source_finishes_the_permanent_delete", "three, one", file.listed, time.monotonic(), stop=True)
 
     started = time.monotonic()
     marker = run._delete_version(file.name, resource_type="replicated")
@@ -428,8 +432,9 @@ def clean_up(run: RunEngine, name: str, settle_seconds: float) -> None:
             raise AdapterError("the source still has a version, so the copies are kept")
         if left["exists"]:  # otherwise it has just gone
             _delete(run, name, left, True)
+    # So may the source: it can go on listing a version until its delete was copied.
     for side in (False, True):
-        if _any(_versions(run, name, destination=side)):
+        if not wait_for(lambda: not _any(_versions(run, name, destination=side)), COPY_LIMIT_SECONDS if seen[side]["exists"] else 0):
             raise AdapterError("a version still exists after the delete")
     _refuse_while_receiving(run, name)
     _conclude(run, name, settle_seconds)

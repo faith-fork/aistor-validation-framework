@@ -269,6 +269,16 @@ class CheckTests(ReplicationTestCase):
 
 
 class SetupTests(ReplicationTestCase):
+    def test_rule_as_aistor_returns_it_is_accepted(self):
+        self.source.rules[BUCKET] = (
+            '<ReplicationConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Role></Role><Rule><ID>avf-oneway</ID>'
+            "<Status>Enabled</Status><Priority>1</Priority><DeleteMarkerReplication><Status>Enabled</Status></DeleteMarkerReplication>"
+            f"<DeleteReplication><Status>Enabled</Status></DeleteReplication><Destination><Bucket>{ARN}</Bucket></Destination>"
+            "<Filter><And></And><Tag></Tag></Filter><SourceSelectionCriteria><ReplicaModifications><Status>Enabled</Status>"
+            "</ReplicaModifications></SourceSelectionCriteria><ExistingObjectReplication><Status>Disabled</Status>"
+            "</ExistingObjectReplication></Rule></ReplicationConfiguration>")
+        self.assertEqual(self.go()[1]["observed_test_outcome"], "PASS")
+
     def test_nothing_is_written_if_the_setup_is_not_the_approved_one(self):
         def change(text, new):
             return lambda: self.source.rules.update({BUCKET: RULE.replace(text, new)})
@@ -283,6 +293,9 @@ class SetupTests(ReplicationTestCase):
             "filter": change("<Filter><Prefix></Prefix>", "<Filter><Prefix>a/</Prefix>"),
             "tag filter": change("<Filter><Prefix></Prefix>", "<Filter><Tag><Key>a</Key><Value>b</Value></Tag>"),
             "old prefix": change("<Priority>", "<Prefix>a/</Prefix><Priority>"),
+            "permanent deletes off": change("<DeleteReplication><Status>Enabled", "<DeleteReplication><Status>Disabled"),
+            "permanent deletes not mentioned": change("<DeleteReplication><Status>Enabled</Status></DeleteReplication>", ""),
+            "another target as role": change("<Role></Role>", "<Role>arn:minio:replication::other:elsewhere</Role>"),
             "no markers": change("<DeleteMarkerReplication><Status>Enabled", "<DeleteMarkerReplication><Status>Disabled"),
             "two rules": lambda: self.source.rules.update(
                 {BUCKET: RULE.replace("</Rule>", "</Rule>" + RULE[RULE.index("<Rule>"):RULE.index("</Rule>") + 7], 1)}),
@@ -1186,3 +1199,107 @@ class WaitTests(unittest.TestCase):
         self.assertEqual({name: gave_up[name] for name in ("early", "late")}, {"early": ("CopyNotArrived", 100), "late": ("CopyNotArrived", 300)})
         self.assertEqual([file.name for (file, _), after in seen.items() if after is not None], ["copied"])
         self.assertTrue(50 <= seen[files[2]] <= 60)
+
+
+class FourteenthReviewTests(UploadTestCase):
+    """Defects that the third review of the replication code had found."""
+
+    def purge_slowly(self, seconds, status):
+        """The source goes on listing a permanently deleted version for a while, but no longer answers for it."""
+        waiting = {}
+
+        def delete(handler):
+            version = handler.query.get("versionId")
+            if not version:
+                return None
+            key = handler.path.partition("?")[0].strip("/").partition("/")[2]
+            for entry in self.source.history[BUCKET].get(key, []):
+                if entry["id"] == version:
+                    waiting[version] = (time.monotonic() + seconds, key)
+                    self.source.travel("delete", BUCKET, key, entry)
+            return send(handler, 204, headers={"x-amz-version-id": version}) or "handled"
+
+        def finish(handler=None):
+            for version, (when, key) in list(waiting.items()):
+                if time.monotonic() >= when:
+                    versions = self.source.history[BUCKET][key]
+                    versions[:] = [entry for entry in versions if entry["id"] != version]
+                    self.source.show_current(BUCKET, key)
+                    del waiting[version]
+
+        def head(handler):
+            finish()
+            if handler.query.get("versionId") in waiting:
+                return send(handler, status) or "handled"
+
+        self.source.answers.update(DeleteObject=delete, ListObjectVersions=finish, HeadObject=head)
+
+    def test_source_may_take_a_moment_for_its_own_permanent_delete(self):
+        for scenario in TESTS:
+            for status in (405, 404) if scenario == CHANGES else (405,):
+                with self.subTest(scenario=scenario, status=status):
+                    self.start()
+                    self.purge_slowly(0.3, status)
+                    with patch.object(replication, "COPY_LIMIT_SECONDS", 3):
+                        _, result = self.go(scenario)
+                    self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"),
+                                     (result["reason"], result["cleanup_errors"]))
+                    self.assert_empty()
+
+    def test_source_that_never_finishes_its_permanent_delete_is_named(self):
+        self.purge_slowly(3600, 405)
+        _, result = self.go(CHANGES)
+        self.assertEqual((result["observed_test_outcome"], self.failed(result)), ("FAIL", {"source_finishes_the_permanent_delete"}))
+        self.assertNotEqual(result["cleanup_outcome"], "SUCCEEDED")
+
+    def test_cleanup_does_not_succeed_while_the_source_lists_a_version(self):
+        self.purge_slowly(3600, 405)
+        engine, result = self.go(FILES)
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
+        self.assertNotIn("DELETE_CONFIRMED", {state for _, state in self.states(engine)})
+
+    def test_first_delete_whose_answer_is_lost_is_ours(self):
+        self.answer("DeleteObject", 1, self.stored_and_dropped("DeleteObject"))
+        _, result = self.go(ONE_WAY)
+        self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
+        again = self.engine(ONE_WAY)
+        self.assertEqual(again.reconcile_and_cleanup(0), ("SUCCEEDED", []))
+        self.assert_empty()
+
+    def test_upload_that_someone_else_ended_after_a_refused_abort_is_missing(self):
+        self.answer("UploadPart", 2, lambda handler: send(handler, 403, error("AccessDenied")) or "handled")
+        self.source.answers["AbortMultipartUpload"] = (403, "AccessDenied", None)
+        _, result = self.go(UPLOAD)
+        self.assertEqual(result["cleanup_outcome"], "FAILED")
+        self.source.uploads.clear()
+        again = self.engine(UPLOAD)
+        self.assertEqual(again.reconcile_and_cleanup(0)[0], "UNKNOWN")
+        self.assertIn(("lab-a", "MISSING"), self.states(again))
+
+    def test_abort_that_worked_is_ours_even_if_the_look_after_it_is_refused(self):
+        self.answer("UploadPart", 2, lambda handler: send(handler, 403, error("AccessDenied")) or "handled")
+
+        def refused(handler):
+            if "AbortMultipartUpload" in self.source.operations():
+                return send(handler, 403, error("AccessDenied")) or "handled"
+
+        self.source.answers["ListMultipartUploads"] = refused
+        _, result = self.go(UPLOAD)
+        self.assertEqual((result["cleanup_outcome"], self.open_uploads()), ("FAILED", []))
+        self.source.answers.clear()
+        self.assertEqual(self.engine(UPLOAD).reconcile_and_cleanup(0), ("SUCCEEDED", []))
+
+    def test_second_of_two_aborts_is_refused(self):
+        """The first one worked, so the note that an abort was sent must stay."""
+        def another(handler):
+            upload = next(iter(self.source.uploads.values()))
+            self.source.uploads["another"] = {**upload, "parts": {}}
+            return send(handler, 403, error("AccessDenied")) or "handled"
+
+        self.answer("UploadPart", 2, another)
+        self.answer("AbortMultipartUpload", 2, lambda handler: send(handler, 403, error("AccessDenied")) or "handled")
+        engine, result = self.go(UPLOAD)
+        self.assertEqual((result["cleanup_outcome"], len(self.open_uploads())), ("FAILED", 1))
+        record = next(r for r in engine.registry.ordered_records() if r["resource_type"] == "upload")
+        self.assertIn("abort_sent_utc", record)
+        self.assertEqual(record["state"], "CLEANUP_FAILED")

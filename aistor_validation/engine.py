@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-27.6"
+CATALOGUE_REVISION = "2026-12-28.1"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -273,6 +273,8 @@ class RunEngine:
         return {
             "schema_version": 1, "run_id": self.run_id, "catalogue_revision": CATALOGUE_REVISION,
             "profile_content_sha256": profile_content_sha256(self.profile),
+            # Used run IDs are known only within one output directory.
+            "output_root_sha256": hashlib.sha256(os.fsencode(self.output_dir.parent.resolve())).hexdigest(),
             "clusters": [{"cluster_identity": c["expected_identity"], "aistor_version": a.aistor_version} for c, a in both],
             "scenarios": [{"scenario_id": self.scenario_id, "risk": self.scenario.risk}],
         }
@@ -759,15 +761,19 @@ class RunEngine:
             delete = lambda: self.adapter.delete_versions(name, observed["versions"])  # noqa: E731
         else:
             delete = lambda: self.adapter.delete_resource(resource_type, name)  # noqa: E731
+        sent = False
         try:
             self._delete_owned(resource_type, name, observed, delete, cleanup=True)
+            sent = True
             if self._presence(resource_type, name) != "absent":
                 raise AdapterError("resource still exists after delete")
         except Exception as exc:
-            fields = {}
-            if resource_type == "upload" and len(observed["upload_ids"]) == 1 and isinstance(exc, AdapterError) and exc.had_no_effect:
-                fields["abort_sent_utc"] = owned.get("abort_sent_utc")  # this one was refused or never sent
-            self.registry.set_state(resource_id, "CLEANUP_FAILED", **fields)
+            if (resource_type == "upload" and not sent and len(observed["upload_ids"]) == 1
+                    and isinstance(exc, AdapterError) and exc.had_no_effect):
+                # Refused, or never sent: if the upload goes now, it was not us.
+                self.registry.set_state(resource_id, owned["state"], abort_sent_utc=owned.get("abort_sent_utc"))
+            else:
+                self.registry.set_state(resource_id, "CLEANUP_FAILED")
             raise
         self._deleted(owned, settle_seconds)
 

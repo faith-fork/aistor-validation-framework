@@ -70,6 +70,14 @@ class ConfirmationTests(TwoClusterTestCase):
         self.assertEqual(self.run_it()[0], 2)
         self.assertEqual(self.run_it(run_id="r2")[0], 2)
 
+    def test_used_file_is_refused_with_another_output_directory(self):
+        self.assertEqual(self.confirm()[0], 0)
+        self.assertEqual(self.run_it()[0], 0)
+        before = len(self.requests())
+        with patch.object(self, "output", self.dir / "elsewhere"):
+            code, out = self.run_it()
+        self.assertEqual((code, out["error"], len(self.requests())), (2, "run_refused", before))
+
     def test_file_for_something_else_is_refused_before_any_request(self):
         now = datetime.now(timezone.utc)
 
@@ -88,7 +96,7 @@ class ConfirmationTests(TwoClusterTestCase):
             {"confirmed_by": ""}, {"confirmed_by": ...}, {"confirmed_by": 5}, {"confirmed_by": "two words"}, {"confirmed_by": SECRET},
             {"confirmed_at_utc": at(minutes=60, seconds=5)}, {"confirmed_at_utc": at(minutes=-6)}, {"confirmed_at_utc": ...},
             {"confirmed_at_utc": "2026-13-40T00:00:00Z"}, {"confirmed_at_utc": now.isoformat()}, {"confirmed_at_utc": 7},
-            {"run_id": ...}, {"clusters": ...}, {"note": "x"},
+            {"run_id": ...}, {"clusters": ...}, {"note": "x"}, {"output_root_sha256": "0" * 64}, {"output_root_sha256": ...},
         ):
             with self.subTest(fields=str(fields)):
                 self.file.write_text(original)

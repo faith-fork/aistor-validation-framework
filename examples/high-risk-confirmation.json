@@ -4,6 +4,7 @@
   "confirmed_by": "operator-label",
   "confirmed_at_utc": "2026-01-01T00:00:00Z",
   "profile_content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "output_root_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "catalogue_revision": "example-revision",
   "clusters": [
     {

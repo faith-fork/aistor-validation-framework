@@ -7,6 +7,7 @@ import re
 import signal
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -60,13 +61,21 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         self.assertEqual(sorted(everything), sorted(scenarios_to_run(False)))  # nothing is silently missing
         return document
 
+    def test_tests_on_two_clusters_are_not_included(self):
+        """They need another profile and a confirmation each, so with them the combined run could never be complete."""
+        two = {name: replace(s, on_real_cluster=True) for name, s in SCENARIOS.items() if s.two_clusters}
+        before = scenarios_to_run(False)
+        self.assertTrue(two)
+        with patch.dict(SCENARIOS, two):
+            self.assertEqual(scenarios_to_run(False), before)
+
     def test_everything_passes(self):
         check_schema(SCHEMA)
         code, output = self.run_all()
         summary = self.summary()
         self.assertEqual((code, output["all_passed"], summary["complete"], summary["not_run"]), (0, True, True, []))
         self.assertEqual([run["scenario_id"] for run in summary["runs"]][:3], [PROBE_ID, OBJECT_ID, CANCEL_ID])
-        self.assertEqual({run["scenario_id"] for run in summary["runs"]}, {n for n, s in SCENARIOS.items() if s.on_real_cluster})
+        self.assertEqual({run["scenario_id"] for run in summary["runs"]}, {n for n, s in SCENARIOS.items() if s.on_real_cluster and not s.two_clusters})
         self.assertEqual((self.stub.buckets, self.stub.objects, self.stub.uploads), ({}, {}, {}))
         for run in summary["runs"]:
             self.assertEqual(self.report(run["run_id"])["run"]["run_id"], run["run_id"])

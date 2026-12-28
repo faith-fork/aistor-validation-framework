@@ -263,3 +263,16 @@ A thirteenth review, by a separate Claude agent, covered `2762fa9..623e520`: the
 | L6 | Low | The replication plan contradicted itself about the review | Corrected |
 
 These fixes were checked only by their author: all 630 tests passed, and each of 18 removed safeguards made a test fail. The reviewer's interruption sweeps were repeated against the local servers. All 763 single stops (`REPL-BKT-003`, and `REPL-BKT-010` with and without a lost completion) and all 552 double stops (`REPL-BKT-010`) ended correctly. A stop before the first run file exists leaves nothing to clean up, and `reconcile` then refuses.
+
+A fourteenth review, by a separate Claude agent, covered `7027c47` and the whole path of the four replication tests on real clusters. Verdict: **fit after the first two fixes below**. It confirmed eight of the nine earlier fixes, L2 only for replicated files, and did not match the tests of L5 to their conditions. It found no way to delete something that is not the run's own, or a version on the first cluster before its copy is proved, and no way to start such a test without a matching confirmation.
+
+| ID | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | Medium | If the first cluster goes on listing a permanently deleted version until its delete was copied, `REPL-BKT-003` failed as a product error and every cleanup failed. Whether AIStor does this is not known | Both wait for it, and `REPL-BKT-003` has its own check |
+| M2 | Medium | Once replication tests are allowed on real clusters, `run-all` would have included them and never been complete | They are left out |
+| L1 | Low | A used confirmation worked again with another output directory | Bound to the output directory. Deleting the run directory still frees it, which the design now says |
+| L2 | Low | The setup check accepted a rule without permanent deletes, or with a `Role` that names another target | Both are refused |
+| L3 | Low | After a refused abort, an upload that someone else ended counted as deleted by the run | The record keeps its earlier state |
+| L4 | Low | Two safety conditions had no test | Tests added |
+
+These fixes were checked only by their author: all 640 tests passed, and each of 12 removed safeguards made a test fail. A run was stopped once at each of 884 points (`REPL-BKT-003`, with and without a slow first cluster, and `REPL-BKT-010` with a lost completion). Apart from the stop before the first run file, which leaves nothing, all ended correctly.

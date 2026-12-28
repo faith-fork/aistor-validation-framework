@@ -1367,6 +1367,7 @@ SCENARIOS = {
             Check("changed_tags_are_copied", "Tags changed later arrive too", _REPLICATED),
             _COMPLETED,
             Check("permanent_delete_is_copied", "A permanently deleted version disappears from the second cluster too (AWS keeps it there)"),
+            Check("source_finishes_the_permanent_delete", "The first cluster no longer lists that version either"),
             Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
             Check("copy_is_hidden_too", "The second cluster no longer shows the deleted file", _MARKERS),
             Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),

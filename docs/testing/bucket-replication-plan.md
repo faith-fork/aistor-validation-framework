@@ -1,6 +1,6 @@
 # Bucket replication plan
 
-**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it twice; the fixes were checked only by their author. The buckets, users and the rule [are set up](../operations/replication-setup.md) since 2026-12-28, but nothing has been copied yet and no replication test has run on a real cluster. Each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
+**Status:** the owner answered the [questions](#decisions-for-the-owner) on 2026-12-27. Step 0 is built and [passed](core-s3-plan.md#result-of-the-sixth-combined-run) once on `cl1miniossl`. A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it; the fixes were checked only by their author. Step 1 is [built and tried only locally](#what-step-1-covers-so-far). A separate Claude agent [reviewed](../reviews/phase-1b-safety-self-review.md) it three times; the fixes were checked only by their author. The buckets, users and the rule [are set up](../operations/replication-setup.md) since 2026-12-28, but nothing has been copied yet and no replication test has run on a real cluster. Each contact with one still needs the owner's go-ahead. It details the bucket part of the [replication strategy](replication.md). AIStor and AWS pages were read on 2026-12-27.
 
 ## Question
 
@@ -34,7 +34,7 @@ Creating a rule also stores the address and password of the other cluster, and n
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
 
-[The exact commands](../operations/replication-setup.md) are written; parts 1 to 6 have been done. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
+[The exact commands](../operations/replication-setup.md) are written; all seven have been done. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
 
 **Before any of this:** `cl2miniossl` needs its own attestation, a passing `S3-BKT-PROBE-002`, and preferably one full run of the existing tests. Otherwise a fault of the cluster looks like a fault of replication. Both clusters must run the same AIStor release, as AIStor requires.
 
@@ -101,7 +101,8 @@ Every test records the time until each file arrived, apart from pass or fail. AI
 `REPL-BKT-001`, `REPL-BKT-003`, `REPL-BKT-009` and `REPL-BKT-010` are built. Differences from the plan above:
 
 - Uploads in parts have their own test, `REPL-BKT-010`, so that a fault there does not hide the others. It uses two parts of about 5 MiB together, and does not compare the ETag or the number of parts of the copy. The profile must allow it: set `max_object_size_bytes` to at least 6291456 (6 MiB).
-- The rule's setting for permanent deletes cannot be read: neither S3 nor the AIStor pages describe it in the answer. `REPL-BKT-003` shows it by what happens.
+- S3 has no setting for copying permanent deletes. AIStor returns its own, `DeleteReplication`, which the tests read and require to be on. They also refuse a rule whose `Role` is not empty, because it could name another target.
+- The first cluster may go on listing a permanently deleted version until its delete was copied. The tests and the cleanup wait for that, up to five more minutes; `REPL-BKT-003` has a check of its own for it.
 - Times are upper bounds. They start just before the write and end when the framework first sees the copy. It asks less and less often, with pauses of at most ten seconds.
 - A copy or change may be seen up to one second after the limit, because the last look needs time for its answer.
 - One failed request during these long waits ends the test without a verdict, or the cleanup as `FAILED`. Both are safe: reconcile finishes the cleanup.
@@ -118,7 +119,7 @@ The profile has both clusters, the source first, and names what was approved:
 
 A real command must name both: `--real-cluster` and `--real-peer`, with `--probe-run`, `--peer-probe-run` and [`--confirmation`](../guides/operator-guide.md#confirm-a-high-risk-run). `run-all` does not include these tests.
 
-**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, the form of the ARN and of the filter in the answer, whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
+**To confirm on a real cluster:** the same version ID on both sides, the error code of a bucket without a rule, whether a copy of a delete marker is listed under the same ID, and whether the source still lists a version while its permanent delete is being copied.
 
 ## Order of work
 

@@ -1,6 +1,6 @@
 # Set up one-way replication by hand
 
-**Status:** written for the owner's review on 2026-12-28. **Parts 1 to 6 were done** on the same day; the owner did part 5. Every check gave the expected result, except for [two things in part 6](#what-part-6-showed). Part 7 and the removal were not tried. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
+**Status:** written for the owner's review on 2026-12-28. **All seven parts were done** on the same day; the owner did part 5. Every check gave the expected result, except for [two things in part 6](#what-part-6-showed). The removal was not tried. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
 
 These commands prepare what the [replication tests](../testing/bucket-replication-plan.md) need. Each part changes a cluster, so each needs the owner's go-ahead. Run the parts in this order, **one block at a time**, as root on the runner host and from the repository. The aliases `cl1miniossl` and `cl2miniossl` are the administrator's.
 
@@ -145,6 +145,8 @@ Do not write a file by hand to try it: the tests refuse a bucket that is not emp
 - `avf-runner` can read the rule, and is still refused when it tries to switch on versioning.
 
 ## 7. Write the profile
+
+*Done on 2026-12-28:* the check found both expected clusters, with the same AIStor release.
 
 Write a **new** private file with both clusters and keep the old profiles; unfinished runs need theirs. It needs:
 
