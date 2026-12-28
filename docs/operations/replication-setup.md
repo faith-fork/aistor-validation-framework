@@ -1,6 +1,6 @@
 # Set up one-way replication by hand
 
-**Status:** written for the owner's review on 2026-12-28. **Parts 1 to 4 were done** on the same day, and every check in them gave the expected result. Parts 5 to 7 and the removal were not tried. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
+**Status:** written for the owner's review on 2026-12-28. **Parts 1 to 6 were done** on the same day; the owner did part 5. Every check gave the expected result, except for [two things in part 6](#what-part-6-showed). Part 7 and the removal were not tried. The options were checked against the help of `mc` `RELEASE.2026-09-19T15-24-59Z` and the AIStor pages linked below, read on 2026-12-28.
 
 These commands prepare what the [replication tests](../testing/bucket-replication-plan.md) need. Each part changes a cluster, so each needs the owner's go-ahead. Run the parts in this order, **one block at a time**, as root on the runner host and from the repository. The aliases `cl1miniossl` and `cl2miniossl` are the administrator's.
 
@@ -131,12 +131,18 @@ Check it, and remove the temporary alias:
 
 ```sh
 mc replicate export cl1miniossl/avf-repl-oneway                                     # one rule, enabled, no prefix or tags
-mc replicate status --targets cl1miniossl/avf-repl-oneway                           # the target is online
+mc replicate ls cl1miniossl/avf-repl-oneway                                         # the right address and bucket
 mc replicate ls cl2miniossl/avf-repl-oneway                                         # still no rule
 mc alias remove avf-replica-cl2
 ```
 
 Do not write a file by hand to try it: the tests refuse a bucket that is not empty.
+
+### What part 6 showed
+
+- The rule has `ReplicaModifications: Enabled`, although `metadata-sync` was not asked for. It concerns changes made on a copy, and `cl2miniossl` has no rule that would send them back. It was left as it is.
+- `mc replicate status --targets` lists no target while nothing has been copied. So **it is not shown yet that a copy arrives**; the first replication test will show it.
+- `avf-runner` can read the rule, and is still refused when it tries to switch on versioning.
 
 ## 7. Write the profile
 
