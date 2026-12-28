@@ -103,11 +103,12 @@ IAM setup uses the administrative adapter. All data-plane assertions use tenant-
 | REPL-BKT-003 | Replication of versions and delete markers | Versioned source writes/deletes; verify destination version state | full | high |
 | REPL-BKT-004 | Replication filters and tags | Prefix/tag filters; positive and negative matching | full | medium |
 | REPL-BKT-005 | Two-way active-active replication | Writes on both clusters; conflict/convergence observations | full | critical |
-| REPL-BKT-006 | Replication interruption and recovery | Controlled network interruption only in approved environment; verify resumption | extended | critical |
+| REPL-BKT-006 | Files written while replication is interrupted | Disable the delivering login; source PUTs; verify that they arrive after it | extended | critical |
 | REPL-BKT-007 | Object Lock replication | Retention/legal-hold replication with lock-enabled destination | full | critical |
 | REPL-BKT-008 | Replication configuration lifecycle | Get/Put/Delete replication; verify configuration and behavior | full | high |
 | REPL-BKT-009 | One-way rule copies nothing back | Destination PUT; verify it stays absent on the source | full | high |
 | REPL-BKT-010 | Replication of a file uploaded in parts | Source multipart upload; verify content, metadata and tags at the destination | full | high |
+| REPL-BKT-011 | Changes and deletes while replication is interrupted | As `REPL-BKT-006`, with a version delete, a delete marker and changed tags | extended | critical |
 
 Replication tests must use dedicated buckets on both clusters, matching version prerequisites and documented compatibility. Active-active conflict tests require deterministic unique keys and must not assume last-writer-wins unless the applicable product behavior is documented. Network fault tests are extended-only and require explicit approval.
 
@@ -191,3 +192,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-27 (`2026-12-27.6`): Built the new `REPL-BKT-010`, tested only with two local stand-ins. High-risk tests need a confirmation on real clusters; replication tests are still not allowed there.
 - 2026-12-28 (`2026-12-28.1`): After a review, `REPL-BKT-003` also checks that the first cluster stops listing a permanently deleted version, and the replication tests refuse a rule that does not copy permanent deletes or names another target. The owner then allowed the four replication tests on real clusters, each run with its own confirmation.
 - 2026-12-28: `REPL-BKT-001`, `REPL-BKT-003`, `REPL-BKT-009` and `REPL-BKT-010` [passed](bucket-replication-plan.md#result-of-step-1) once, from `cl1miniossl` to `cl2miniossl`.
+- 2026-12-28 (`2026-12-28.2`): Built `REPL-BKT-006` and the new `REPL-BKT-011`, tested only with two local stand-ins and [not allowed on a real cluster yet](bucket-replication-plan.md#outage-tests). `REPL-BKT-006` disables a login instead of interrupting the network.

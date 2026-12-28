@@ -16,7 +16,7 @@ The [stage order](qualification-plan.md#stage-order) puts replication after encr
 | **1. One way** | `cl1miniossl` to `cl2miniossl` | One fixed rule, set up once by hand |
 | **2. Both ways** (later; production is one-way) | The same file changed on both clusters | Two fixed rules on another pair of buckets, set up by hand |
 
-Later, each with its own plan: files that existed before the rule (`REPL-BKT-002`), filters (`REPL-BKT-004`), an interrupted connection (`REPL-BKT-006`), Object Lock (`REPL-BKT-007`), changing rules (`REPL-BKT-008`).
+Later, each with its own plan: files that existed before the rule (`REPL-BKT-002`), filters (`REPL-BKT-004`), Object Lock (`REPL-BKT-007`), changing rules (`REPL-BKT-008`).
 
 ### Why the rules are set up by hand
 
@@ -138,6 +138,39 @@ The four tests ran once each on 2026-12-28, from `cl1miniossl` to `cl2miniossl`,
 - AWS gives no time for a copy, so the tests as a whole are not compared with AWS (`UNKNOWN`).
 
 Not tested: a broken link or a stopped cluster, many or large files, and two-way rules.
+
+## Outage tests
+
+**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28 and tried only locally. They need an independent review and the owner's approval before they may run on real clusters.
+
+| Test | During the outage | Afterwards on `cl2miniossl` |
+|---|---|---|
+| `REPL-BKT-006` | Overwrite a file that was copied before, and write two new ones | All arrive, unchanged and in the right order |
+| `REPL-BKT-011` | Permanently delete a version, delete a file normally, change tags, write a new file | All of it is followed |
+
+**How the outage is made.** [`tools/replication_outage.py`](../../tools/replication_outage.py) disables the user `avf-replica` on `cl2miniossl` when the test asks for it, and enables it again afterwards. Only our own rule uses that login, so no other traffic is affected, and the network stays as it is. The framework gets no administrator permission: the tool is a separate program that uses the administrator's `mc` alias, and the two talk through empty files in one private directory. The interruption also ends after three minutes, or when the tool is stopped. Only `kill -9` or a crash of the host can leave the user disabled; then run `mc admin user enable cl2miniossl avf-replica`.
+
+**What it does not show.** `cl1miniossl` is refused, but still reaches `cl2miniossl`. A broken network, a stopped cluster and an outage of hours may behave differently.
+
+**What AIStor documents** ([page](https://docs.min.io/aistor/administration/replication/bucket-replication/), read on 2026-12-28). A failed copy is tried up to three times. After that, the scanner can pick it up again at some later time, and so does any request that lists or reads the file. No time is given, and nothing is said about a refused login in particular. So the test does this:
+
+1. It checks that a copy arrives before the outage.
+2. During the outage it makes the changes and watches for ten seconds that none gets through. If one does, the result is `INCONCLUSIVE` with `outage_not_as_planned`.
+3. After the outage it watches only `cl2miniossl` for five minutes. Then it also asks `cl1miniossl`, as a client would, for five more minutes.
+
+A change that arrives only in the second part still passes, because AIStor documents that behavior. The step `RecoveredByItself` in the report says which it was. **That matters for production:** files that nobody reads would then wait for the scanner. To see during the outage whether the source wrongly calls a copy complete, the test asks it once; that also counts as a request to try again.
+
+**To confirm on a real cluster:** the names of the fields in the answer of `mc admin user info --json` (the tool refuses to start if they differ), how fast all servers follow the change, and whether a refused login is treated like an unreachable cluster.
+
+### Run one
+
+In a first terminal, with a directory that does not exist yet:
+
+```sh
+.venv/bin/python tools/replication_outage.py --cluster cl2miniossl --control <new directory>
+```
+
+When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--outage-control <new directory>`.
 
 ## Order of work
 

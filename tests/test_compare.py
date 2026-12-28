@@ -166,7 +166,7 @@ class VerdictTests(unittest.TestCase):
             "tenant_reads_back_its_own_content", "current_version_is_the_newest", "overwritten_content_is_kept", "hidden_versions_keep_their_content",
             "removing_the_marker_brings_the_file_back", "each_version_keeps_its_content", "permanent_delete_keeps_the_others",
             "previous_version_becomes_current", "completed_copies_are_there", "copies_have_the_same_content",
-            "deletes_keep_the_other_copies", "destination_keeps_its_own_file"}, DATA_CHECKS)
+            "deletes_keep_the_other_copies", "destination_keeps_its_own_file", "earlier_copies_stay_readable"}, DATA_CHECKS)
 
     def test_incomplete_runs_need_review(self):
         for old, new in ((summary(run(), complete=False), after(run())), (summary(run()), after(run(), complete=False))):

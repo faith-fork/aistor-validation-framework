@@ -58,7 +58,7 @@ DATA_CHECKS = frozenset({
     "tenant_reads_back_its_own_content", "current_version_is_the_newest", "overwritten_content_is_kept", "hidden_versions_keep_their_content",
     "removing_the_marker_brings_the_file_back", "each_version_keeps_its_content", "permanent_delete_keeps_the_others",
     "previous_version_becomes_current", "completed_copies_are_there", "copies_have_the_same_content", "deletes_keep_the_other_copies",
-    "destination_keeps_its_own_file",
+    "destination_keeps_its_own_file", "earlier_copies_stay_readable",
 })
 # A failure of one of these means that someone could do what their policy does not allow. It blocks a release on its own.
 ISOLATION_CHECKS = frozenset({
@@ -86,12 +86,13 @@ class Scenario:
     needs: str | None = None  # run-all skips this one if that one did not pass
     in_fake: bool = False
     two_clusters: bool = False  # it needs a profile with replication
+    outage: bool = False  # the replication is interrupted during the test, by tools/replication_outage.py
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
 
     @property
     def risk(self) -> str | None:
         """Tests on two clusters are high-risk, so a real run needs a confirmation of its own."""
-        return "high" if self.two_clusters else None
+        return "critical" if self.outage else "high" if self.two_clusters else None
 
     @property
     def aws_reference(self) -> str | None:
@@ -904,6 +905,14 @@ _COPY_LIMITS = (
     "It uses few files, one at a time, in one bucket with one rule that was set up by hand. It does not cover files that existed before "
     "the rule, filters, encryption, Object Lock, a broken connection, load, or copies in both directions."
 )
+_BEFORE = Check("replication_works_before_the_outage", "A copy made before the outage arrives, so the outage is the only difference")
+_OUTAGE = (
+    "The login that delivers the copies is disabled for less than a minute, so the first cluster is refused, but can still "
+    "reach the second one. A broken network, a stopped cluster and a long outage may behave differently. Every change gets five minutes "
+    "after the outage without help. AIStor documents no time, but says that reading or listing a file makes it try again, so the "
+    "test then does that for five more minutes. The steps show which of the two it was. It uses few small files in one bucket."
+)
+_OUTAGE_STEPS = ("OutageStarted", "OutageEnded", "RecoveredByItself")
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
 
 _DENY = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html"
@@ -1403,5 +1412,44 @@ SCENARIOS = {
         ),
         replication.copy_upload, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS | _UPLOAD_PERMISSIONS,
         largest_object=sum(map(len, replication.PARTS)), sources_read_on="2026-12-27", two_clusters=True, on_real_cluster=True,
+    ),
+    "REPL-BKT-006": Scenario(
+        "Files written during an outage arrive after it",
+        "What happens to files that are written while the first cluster cannot deliver copies? One file is copied first. Then the "
+        "delivery is interrupted, that file is overwritten and two new ones are written. None of them may reach the second cluster, and all "
+        "must arrive, unchanged, once the interruption is over.",
+        _OUTAGE,
+        ("S3-REPLICATION",),
+        (*_COPY_SETUP, "PutObject", "GetObjectVersion", "HeadObjectVersion", "GetObjectVersionTagging", "DeleteObjectVersion", *_OUTAGE_STEPS),
+        (
+            _BEFORE,
+            Check("earlier_copies_stay_readable", "During the outage the second cluster still returns the earlier copy", _REPLICATION),
+            _ARRIVED,
+            Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
+            _MARKED, *_SAME, _COMPLETED,
+        ),
+        replication.write_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE),
+        sources_read_on="2026-12-28", two_clusters=True, outage=True,
+    ),
+    "REPL-BKT-011": Scenario(
+        "Changes and deletes made during an outage arrive after it",
+        "Are changes lost that are made while the first cluster cannot deliver them? Three files are copied first. During the "
+        "interruption one version is permanently deleted, one file is deleted normally and one gets other tags. A new file is written "
+        "too. The second cluster must follow all of it afterwards.",
+        "AWS never copies the permanent delete of a version, but AIStor does and the owner wants it. " + _OUTAGE,
+        ("S3-REPLICATION",),
+        (*_COPY_SETUP, "PutObject", "PutObjectVersionTagging", "GetObjectVersionTagging", "DeleteObject", "GetObjectVersion",
+         "HeadObjectVersion", "DeleteObjectVersion", *_OUTAGE_STEPS),
+        (
+            _BEFORE, _ARRIVED,
+            Check("new_file_is_copied", "The file written during the outage arrives", _REPLICATION),
+            Check("changed_tags_are_copied", "Tags changed later arrive too", _REPLICATED),
+            Check("permanent_delete_is_copied", "A permanently deleted version disappears from the second cluster too (AWS keeps it there)"),
+            Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
+            Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),
+            Check("source_lists_its_own_changes", "The first cluster lists the result of its own changes", _VERSION_LIST),
+        ),
+        replication.change_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
+        two_clusters=True, outage=True,
     ),
 }

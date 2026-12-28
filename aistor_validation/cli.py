@@ -24,6 +24,7 @@ from .engine import DEFAULT_SETTLE_SECONDS, RUNNABLE, SCENARIO_ID, InvalidRunId,
 from .errors import AdapterError
 from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
+from .outage import OutageControl
 from .package import PackageError, is_sha256, verify_package
 from .reporting import is_clean_pass
 from .runner import RunnerRefused, runner_id_sha256
@@ -84,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--run-id", required=True, help="new ID, which the run must then use")
     confirm.add_argument("--confirmed-by", required=True, help="label of the person who accepts the risk")
     confirm.add_argument("--confirmation", type=Path, metavar="FILE", required=True, help="file to create")
+    run.add_argument("--outage-control", type=Path, metavar="DIR", help="directory of tools/replication_outage.py; needed for a test with an outage")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(
         "--simulated-identity",
@@ -323,6 +325,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         real_peer=getattr(args, "real_peer", None),
         peer_probe_run=getattr(args, "peer_probe_run", None),
         confirmed=confirmed,
+        outage=OutageControl(args.outage_control) if getattr(args, "outage_control", None) else None,
     )
     if args.command == "confirm":
         document = engine.confirm(args.confirmed_by)

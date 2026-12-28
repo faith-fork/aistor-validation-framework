@@ -11,6 +11,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `engine.py` | Run lifecycle, cleanup, recovery, gate for real clusters |
 | `confirmation.py` | The 60-minute confirmation of a high-risk run: read, check, write |
 | `replication.py` | Steps of the replication tests, and cleanup of files on two clusters |
+| `outage.py` | How a test asks `tools/replication_outage.py` to interrupt the replication |
 | `compare.py` | `compare`: two summaries, before and after an upgrade |
 | `suite.py` | `run-all`: every allowed test in a row, and the summary page |
 | `scenarios.py` | Each test: what it is about, its checks and steps |

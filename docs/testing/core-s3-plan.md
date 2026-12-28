@@ -18,7 +18,7 @@ Show which everyday S3 operations work on AIStor, which do not, and where they d
 
 All 26 tests ran again on both clusters (`cl1-all-7`, `cl2-all-2`), one cluster after the other, because the framework's code had changed. Framework version `0.1.0+650393328892` (unchanged from commit `7461927` on), AIStor release `2026-09-19T17:05:25Z`, inside the network block. **On each cluster 24 passed, and `S3-OBJ-007` and `S3-MPU-006` showed exactly the known differences.** Every cleanup is `SUCCEEDED`.
 
-These runs are the "before" side for the next upgrade until 4 January 2027, if the runs after it use the same profiles and the same framework code. The [replication tests](bucket-replication-plan.md#result-of-step-1) are not part of them.
+These runs are the "before" side for the next upgrade until 4 January 2027, if the runs after it use the same profiles and the same framework code. The code has changed since; the owner plans the upgrade for later, so the baseline is repeated just before it. The [replication tests](bucket-replication-plan.md#result-of-step-1) are not part of them.
 
 | Test | Checks passed on each | Manifest SHA-256 on `cl1miniossl` | Manifest SHA-256 on `cl2miniossl` |
 |---|---|---|---|

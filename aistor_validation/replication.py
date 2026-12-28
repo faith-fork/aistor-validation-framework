@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import time
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from .errors import AdapterError, AssertionMismatch, ProductError, ResourceNotFound, SetupNotAsApproved
+from .outage import OutageNotAsPlanned
 from .registry import OwnershipViolation
 
 if TYPE_CHECKING:
@@ -22,6 +25,7 @@ if TYPE_CHECKING:
 
 COPY_LIMIT_SECONDS = 300.0  # the owner's limit for one file, 2026-12-27
 FURTHER_WAIT_SECONDS = 10.0  # before "it did not appear" counts
+OUTAGE_SETTLE_SECONDS = 5.0  # until every server has heard of the interruption
 TOLERANCE_SECONDS = 1.0  # for the answer to the look at the limit itself
 LARGE = bytes(range(256)) * 400
 PARTS = (bytes(range(256)) * 20480, b"small part\n" * 90)  # AWS accepts no part under 5 MiB but the last
@@ -212,7 +216,7 @@ def _check_arrival(run: RunEngine, where: str, files: list[tuple[_File, str]]) -
     """The copies that are there, late ones too. Late is a failure, but only a copy that the source calls complete and
     that is not there is lost data. A copy counts only with its mark: without it, the answer could be the source's."""
     seen: dict[tuple[_File, str], float | None] = {}
-    lost, late, marks, there = [], [], [], []
+    lost, late, there = [], [], []
     with _kept(run, where, "none missing", completed_copies_are_there=lost), _kept(run, where, "all", copies_arrive_in_time=late):
         try:
             _wait_for_copies(run, files, seen)
@@ -238,12 +242,17 @@ def _check_arrival(run: RunEngine, where: str, files: list[tuple[_File, str]]) -
             late[-1] = f"{file.label} {label}: {status}"
     run._assert("completed_copies_are_there", where, "none missing", _wrong(lost, "none missing"), stop=False)
     run._assert("copies_arrive_in_time", where, "all", _wrong(late, "all"), stop=False)
+    _check_marks(run, where, there, complete=len(there) == len(files))
+    return there
+
+
+def _check_marks(run: RunEngine, where: str, there: list[tuple[_File, str]], *, complete: bool) -> None:
+    marks: list[str] = []
     with _kept(run, where, "all", copies_are_marked_as_replicas=marks):
         for file, label in there:
             if (status := _status(run, file.name, file.ids[label], destination=True)) != "REPLICA":
                 marks.append(f"{file.label} {label}: {status}")
-    _compared(run, "copies_are_marked_as_replicas", where, "all", marks, len(there) == len(files))
-    return there
+    _compared(run, "copies_are_marked_as_replicas", where, "all", marks, complete)
 
 
 def _too_late(seconds: float) -> bool:
@@ -299,6 +308,12 @@ def copy_upload(run: RunEngine) -> None:
 
 def _check_copies(run: RunEngine, bucket: str, files: list[tuple[_File, str]]) -> None:
     arrived = _check_arrival(run, bucket, files)
+    _compare_copies(run, bucket, files, arrived)
+    if len(arrived) != len(files):
+        raise AssertionMismatch("copies_arrive_in_time")
+
+
+def _compare_copies(run: RunEngine, bucket: str, files: list[tuple[_File, str]], arrived: list[tuple[_File, str]]) -> None:
     complete = len(arrived) == len(files)
     _check_contents(run, "copies_have_the_same_content", bucket, arrived, complete=complete)
     metadata, tags = [], []
@@ -313,8 +328,6 @@ def _check_copies(run: RunEngine, bucket: str, files: list[tuple[_File, str]]) -
     _compared(run, "copies_have_the_same_metadata", bucket, "same", metadata, complete)
     _compared(run, "copies_have_the_same_tags", bucket, "same", tags, complete)
     _check_completed(run, bucket, files)
-    if not complete:
-        raise AssertionMismatch("copies_arrive_in_time")
 
 
 def copy_changes(run: RunEngine) -> None:
@@ -384,6 +397,151 @@ def one_way_only(run: RunEngine) -> None:
     _check_contents(run, "destination_keeps_its_own_file", stays.name, [(stays, "one")])
     if not complete:
         raise AssertionMismatch("copies_arrive_in_time")
+
+
+# -- an interrupted replication ------------------------------------------------------
+
+
+@dataclass
+class _Change:
+    """One change made during the outage: how the destination looks to us before and after it has arrived."""
+
+    check: str
+    label: str
+    look: Callable[[], str]
+    before: str
+    after: str
+    seen: str = "not looked at"
+
+    def arrived(self) -> bool:
+        if self.seen != self.after:  # it cannot go back
+            self.seen = self.look()
+        return self.seen == self.after
+
+
+@contextmanager
+def _outage(run: RunEngine) -> Iterator[None]:
+    """However the block ends, the end of the interruption is asked for."""
+    try:
+        run.outage.begin()
+        run._evidence("OutageStarted", "replication", "SUCCESS")
+        time.sleep(OUTAGE_SETTLE_SECONDS)
+        yield
+    finally:
+        run.outage.end()
+        run._evidence("OutageEnded", "replication", "SUCCESS")
+
+
+def _copied_first(run: RunEngine, where: str, files: list[tuple[_File, str]]) -> None:
+    seen: dict[tuple[_File, str], float | None] = {}
+    _wait_for_copies(run, files, seen)
+    missing = [f"{file.label} {label}" for (file, label), after in seen.items() if after is None]
+    if not missing and not wait_for(lambda: all(_status(run, f.name, f.ids[label]) == "COMPLETED" for f, label in files), COPY_LIMIT_SECONDS):
+        missing.append("the source does not call every copy complete")
+    run._assert("replication_works_before_the_outage", where, "yes", _wrong(missing, "yes"))
+
+
+def _during_outage(run: RunEngine, changes: list[_Change], files: list[tuple[_File, str]], lost: list[str]) -> None:
+    """Nothing may get through, or the test would prove nothing. ``files``: what was written during the outage."""
+    if wait_for(lambda: any(change.look() != change.before for change in changes), FURTHER_WAIT_SECONDS):
+        raise OutageNotAsPlanned("a change was copied during the interruption")
+    # Only after that look, because asking the source makes it try again.
+    lost += [f"{file.label} {label}, during the outage" for file, label in files if _only_called_complete(run, file, label)]
+
+
+def _only_called_complete(run: RunEngine, file: _File, label: str) -> bool:
+    """The destination is asked last, because the copy may arrive between the two questions."""
+    return (_status(run, file.name, file.ids[label]) == "COMPLETED"
+            and file.ids[label] not in _versions(run, file.name, destination=True)["files"])
+
+
+def _recover(run: RunEngine, where: str, changes: list[_Change], files: list[tuple[_File, str]], lost: list[str]) -> None:
+    """First only watch the destination. Then ask the source too, as a client would, which makes AIStor try again."""
+    started = time.monotonic()
+
+    def arrived() -> bool:
+        return all([change.arrived() for change in changes])  # a list, so that each is looked at
+
+    def asked_and_arrived() -> bool:
+        for name in {file.name for file, _ in files}:
+            _versions(run, name)
+        for file, label in files:
+            _status(run, file.name, file.ids[label])
+        return arrived()
+
+    alone = wait_for(arrived, COPY_LIMIT_SECONDS)
+    run._evidence("RecoveredByItself", where, "SUCCESS" if alone else "ERROR", elapsed_ms=round((time.monotonic() - started) * 1000, 3))
+    if not alone and not wait_for(asked_and_arrived, COPY_LIMIT_SECONDS):
+        lost += [f"{file.label} {label}" for file, label in files if _only_called_complete(run, file, label)]
+    run._assert("completed_copies_are_there", where, "none missing", _wrong(lost, "none missing"), stop=False)
+
+
+def write_during_outage(run: RunEngine) -> None:
+    bucket = check_setup(run)
+    old, new, large = (_File(run, bucket, name) for name in ("before.txt", "during.txt", "larger.bin"))
+    old.put("one", b"written before the outage\n", color="blue")
+    _copied_first(run, bucket, [(old, "one")])
+    lost: list[str] = []
+    with _kept(run, bucket, "none missing", completed_copies_are_there=lost):
+        with _outage(run):
+            old.put("two", b"overwritten during the outage\n", {"team": "storage"}, color="red")
+            new.put("one", b"written during the outage\n", {"purpose": "outage test"}, color="green")
+            large.put("one", LARGE)
+            files = [(old, "two"), (new, "one"), (large, "one")]
+            changes = [
+                _Change("", file.label, partial(file.listed, destination=True), before, after)
+                for file, before, after in ((old, "one", "two, one"), (new, "nothing", "one"), (large, "nothing", "one"))
+            ]
+            _during_outage(run, changes, files, lost)
+            _check_contents(run, "earlier_copies_stay_readable", bucket, [(old, "one")])
+        _recover(run, bucket, changes, files, lost)
+    missing = [f"{change.label}: {change.seen}" for change in changes if change.seen != change.after]
+    run._assert("changes_arrive_after_the_outage", bucket, "all", _wrong(missing, "all"), stop=False)
+    arrived = [item for item, change in zip(files, changes, strict=True) if change.seen == change.after]
+    _check_marks(run, bucket, arrived, complete=not missing)
+    _compare_copies(run, bucket, files, arrived)
+    if missing:
+        raise AssertionMismatch("changes_arrive_after_the_outage")
+
+
+def change_during_outage(run: RunEngine) -> None:
+    bucket = check_setup(run)
+    shorter, hidden, tagged, new = (_File(run, bucket, name) for name in ("versions.txt", "deleted.txt", "tagged.txt", "during.txt"))
+    for file, label in (first := [(shorter, "one"), (shorter, "two"), (hidden, "one"), (tagged, "one")]):
+        file.put(label, f"{file.label} {label}\n".encode(), {"state": "first"})
+    _copied_first(run, bucket, first)
+    lost: list[str] = []
+    with _kept(run, bucket, "none missing", completed_copies_are_there=lost):
+        with _outage(run):
+            new.put("one", b"written during the outage\n")
+            run._change("replicated", tagged.name, "PutObjectVersionTagging",
+                        lambda: run.adapter.tag_version(bucket, tagged.key, tagged.ids["one"], {"state": "second"}))
+            run._delete_version(shorter.name, shorter.ids["one"], resource_type="replicated")
+            marker = run._delete_version(hidden.name, resource_type="replicated")
+            if not marker["marker"] or not marker["version"]:
+                raise ProductError("the delete did not add a delete marker")
+            hidden.ids["delete marker"] = marker["version"]
+            changes = [
+                _Change("new_file_is_copied", new.label, partial(new.listed, destination=True), "nothing", "one"),
+                _Change("changed_tags_are_copied", tagged.label, lambda: tagged.tags("one").get("state", "no such tag"), "first", "second"),
+                _Change("permanent_delete_is_copied", shorter.label, partial(shorter.listed, destination=True), "two, one", "two"),
+                _Change("delete_marker_is_copied", hidden.label, partial(hidden.listed, destination=True), "one", "one, delete marker"),
+            ]
+            _during_outage(run, changes, [(new, "one")], lost)
+        _recover(run, bucket, changes, [(new, "one"), (tagged, "one"), (shorter, "two"), (hidden, "one")], lost)
+    for change in changes:
+        run._assert(change.check, bucket, change.after, change.seen, stop=False)
+    _check_contents(run, "deletes_keep_the_other_copies", bucket, [(shorter, "two"), (hidden, "one")])
+    # The source may list the deleted version until its delete was copied.
+    wanted = "two; one, delete marker"
+    seen = [""]
+
+    def as_wanted() -> bool:
+        seen[0] = f"{shorter.listed()}; {hidden.listed()}"
+        return seen[0] == wanted
+
+    wait_for(as_wanted, COPY_LIMIT_SECONDS)
+    run._assert("source_lists_its_own_changes", bucket, wanted, seen[0], stop=False)
 
 
 # -- cleanup -----------------------------------------------------------------------
