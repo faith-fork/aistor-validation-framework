@@ -4,7 +4,7 @@
     .venv/bin/python tools/no_internet.py --profile <profile> -- run-all --profile <profile> ...
 
 The kernel drops all other IP traffic of the command and its children, including DNS and this host's own
-addresses. The cluster's name must therefore be in /etc/hosts. Nothing starts if a cluster has a public
+addresses. With --outage-tool it starts tools/replication_outage.py instead. The cluster's name must therefore be in /etc/hosts. Nothing starts if a cluster has a public
 address or if the block does not work. Other programs on this host are not affected.
 """
 
@@ -22,6 +22,9 @@ from urllib.parse import urlsplit
 
 PRIVATE = [ipaddress.ip_network(network) for network in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")]
+
+
+PROGRAMS = {"framework": ["-m", "aistor_validation"], "outage": [str(Path(__file__).resolve().with_name("replication_outage.py"))]}
 
 
 class Refused(Exception):
@@ -74,9 +77,11 @@ def main() -> int:
             return 2
         os.close(int(sys.argv[3]))  # the listener was made outside the block
         print("network block checked: only the cluster can be reached", file=sys.stderr)
-        os.execv(sys.executable, [sys.executable, "-m", "aistor_validation", *sys.argv[4:]])
+        program = PROGRAMS[sys.argv[4]]
+        os.execv(sys.executable, [sys.executable, *program, *sys.argv[5:]])
     parser = argparse.ArgumentParser(description="Run a framework command that can reach only the profile's clusters")
     parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--outage-tool", action="store_true", help="start tools/replication_outage.py instead of the framework")
     parser.add_argument("command", nargs="+", help="after --: arguments for aistor_validation")
     args = parser.parse_args()
     try:
@@ -94,7 +99,8 @@ def main() -> int:
     os.execvp("systemd-run", [
         "systemd-run", "--scope", "--quiet", "--collect", "-p", "IPAddressDeny=any",
         *(f"-pIPAddressAllow={address}" for address in allowed),
-        "--", sys.executable, os.path.abspath(__file__), "--inside", str(port), str(listener.fileno()), *args.command,
+        "--", sys.executable, os.path.abspath(__file__), "--inside", str(port), str(listener.fileno()),
+        "outage" if args.outage_tool else "framework", *args.command,
     ])
 
 

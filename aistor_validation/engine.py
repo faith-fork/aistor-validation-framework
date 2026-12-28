@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-28.2"
+CATALOGUE_REVISION = "2026-12-28.3"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}

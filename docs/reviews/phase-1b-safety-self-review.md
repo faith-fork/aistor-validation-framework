@@ -276,3 +276,23 @@ A fourteenth review, by a separate Claude agent, covered `7027c47` and the whole
 | L4 | Low | Two safety conditions had no test | Tests added |
 
 These fixes were checked only by their author: all 640 tests passed, and each of 12 removed safeguards made a test fail. A run was stopped once at each of 884 points (`REPL-BKT-003`, with and without a slow first cluster, and `REPL-BKT-010` with a lost completion). Apart from the stop before the first run file, which leaves nothing, all ended correctly.
+
+A fifteenth review, by a separate Claude agent, covered `5c0e3f7` (the two outage tests and the tool that makes the outage) and the fixes above. Verdict: **the tool must not run on a real cluster before finding 1 is fixed, and findings 2 to 5 come before a pass counts as evidence**. It confirmed four of the six earlier fixes; M1 was incomplete (9 below), and it did not match the tests of L4 to their conditions. It found no way to delete something that is not the run's own, or a version on the first cluster before its copy is proved.
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | The tool could end without a word and leave the login disabled: closed terminal, lost pipe, Ctrl-\, Ctrl-Z, or an answer of `mc` that is not text | Printing can no longer fail, every `mc` error is caught, these signals are handled, and the login is enabled in a step that no error can skip |
+| 2 | Medium | If copies are slow anyway, an outage without effect could pass | The copy made before must arrive within a third of the watching time, or the result is `INCONCLUSIVE` |
+| 3 | Medium | The test asked the first cluster about the files before the end of the outage, which can itself cause a new try; and a pass that needed such help was easy to miss | It asks only after the five minutes, and the top of the report says how the copies arrived |
+| 4 | Medium | `REPL-BKT-011` passed with a wrong new file, with content damaged by a tag change, and with a deleted version that came back | All are compared, and every change is looked at once more at the end |
+| 5 | Medium | If the end of the outage was not confirmed, that replaced the real result | The first problem is kept. A second Ctrl-C no longer waits |
+| 6 | Medium | A request to disable that failed but took effect later went unnoticed | The tool watches for 15 more seconds and enables the login again |
+| 7 | Low | The test could miss that the tool had ended the outage by itself | The tool says so before it enables the login |
+| 8 | Low | A tool that is gone still counted as ready | It holds a lock that the test checks |
+| 9 | Low | Cleanup did not wait if the first cluster listed a version but gave no answer about it | It waits |
+| 10 | Low | Ten safeguards had no test | Nine have one. The check of what the first cluster says during the outage was removed instead (3) |
+| 11 | Low | The tool ran outside the network block, and no document said so | It runs inside: `no_internet.py --outage-tool` |
+
+Not taken over from finding 2: the status that the first cluster reports during the outage is not recorded, because asking for it can cause a new try.
+
+These fixes were checked only by their author: all 683 tests passed, and each of 30 removed safeguards made a test fail. A run was stopped once at each of 1,234 points (545 for `REPL-BKT-006`, 689 for `REPL-BKT-011`); apart from the stop before the first run file, which leaves nothing, all ended correctly.

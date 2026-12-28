@@ -908,9 +908,10 @@ _COPY_LIMITS = (
 _BEFORE = Check("replication_works_before_the_outage", "A copy made before the outage arrives, so the outage is the only difference")
 _OUTAGE = (
     "The login that delivers the copies is disabled for less than a minute, so the first cluster is refused, but can still "
-    "reach the second one. A broken network, a stopped cluster and a long outage may behave differently. Every change gets five minutes "
-    "after the outage without help. AIStor documents no time, but says that reading or listing a file makes it try again, so the "
-    "test then does that for five more minutes. The steps show which of the two it was. It uses few small files in one bucket."
+    "reach the second one. A broken network, a stopped cluster and a long outage may behave differently. For five minutes after the "
+    "outage the test does not ask the first cluster anything about the files. AIStor documents no time, but says that reading or listing "
+    "a file makes it try again, so the test then does that for five more minutes. The top of the report says which of the two it was. "
+    "What the first cluster says about the copies during the outage is not looked at. It uses few small files in one bucket."
 )
 _OUTAGE_STEPS = ("OutageStarted", "OutageEnded", "RecoveredByItself")
 _NO_VERSIONS = "It uses one small file in a bucket without versioning, one request at a time."
@@ -1425,8 +1426,8 @@ SCENARIOS = {
             _BEFORE,
             Check("earlier_copies_stay_readable", "During the outage the second cluster still returns the earlier copy", _REPLICATION),
             _ARRIVED,
-            Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
             _MARKED, *_SAME, _COMPLETED,
+            Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
         ),
         replication.write_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE),
         sources_read_on="2026-12-28", two_clusters=True, outage=True,
@@ -1441,13 +1442,13 @@ SCENARIOS = {
         (*_COPY_SETUP, "PutObject", "PutObjectVersionTagging", "GetObjectVersionTagging", "DeleteObject", "GetObjectVersion",
          "HeadObjectVersion", "DeleteObjectVersion", *_OUTAGE_STEPS),
         (
-            _BEFORE, _ARRIVED,
+            _BEFORE, _ARRIVED, _MARKED, *_SAME, _COMPLETED,
+            Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),
+            Check("source_lists_its_own_changes", "The first cluster lists the result of its own changes", _VERSION_LIST),
             Check("new_file_is_copied", "The file written during the outage arrives", _REPLICATION),
             Check("changed_tags_are_copied", "Tags changed later arrive too", _REPLICATED),
             Check("permanent_delete_is_copied", "A permanently deleted version disappears from the second cluster too (AWS keeps it there)"),
             Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
-            Check("deletes_keep_the_other_copies", "The other versions keep their content on the second cluster", _VERSION_READS),
-            Check("source_lists_its_own_changes", "The first cluster lists the result of its own changes", _VERSION_LIST),
         ),
         replication.change_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
         two_clusters=True, outage=True,

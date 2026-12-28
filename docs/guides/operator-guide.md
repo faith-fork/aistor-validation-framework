@@ -170,7 +170,7 @@ Put `tools/no_internet.py --profile <profile> --` in front of a command to let i
   --real-cluster <alias> --output-dir .local/runs --summary-id <name>
 ```
 
-The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers the traffic of this one command, not other programs on the host. A local service that the command asks through a socket file, such as a name cache, could still send a request of its own.
+The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers the traffic of this one command, not other programs on the host. With `--outage-tool` it starts `tools/replication_outage.py` instead of the framework. A local service that the command asks through a socket file, such as a name cache, could still send a request of its own.
 
 ### Run every test, with one summary page
 

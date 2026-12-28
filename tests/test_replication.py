@@ -2,6 +2,7 @@
 
 import copy
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 from aistor_validation import replication
 from aistor_validation.config import ProfileError, validate_profile
 from aistor_validation.credentials import Credentials
+from aistor_validation.errors import ResourceNotFound
 from aistor_validation.engine import InvalidRunId, RunConflict, validate_run_id
 from aistor_validation.fake_s3 import SimulatedInterruption
 from aistor_validation.outage import OutageControl, OutageNotAsPlanned
@@ -140,8 +142,8 @@ class _Outage:
         if self.works:
             self.source.held = []
 
-    def end(self):
-        self.calls.append("end")
+    def end(self, *, wait=True):
+        self.calls.append("end" if wait else "end, not waiting")
         if self.after == "alone" and self.source.held is not None:
             self.source.deliver()
         elif self.after in ("HeadObject", "ListObjectVersions"):  # it tries again only when a client asks like this
@@ -156,9 +158,10 @@ class OutageTests(ReplicationTestCase):
 
     def setUp(self):
         super().setUp()
-        patcher = patch.object(replication, "OUTAGE_SETTLE_SECONDS", 0)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("OUTAGE_SETTLE_SECONDS", 0), ("FURTHER_WAIT_SECONDS", 2.4)):
+            patcher = patch.object(replication, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def interrupt(self, scenario, after="alone", **options):
         self.outage = _Outage(self.source, after, **options)
@@ -177,41 +180,106 @@ class OutageTests(ReplicationTestCase):
                     self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "SUCCEEDED"),
                                      (result["reason"], result["cleanup_errors"], self.failed(result)))
                     self.assertEqual((self.recovered(), self.outage.calls), (status, ["begin", "end"]))
+                    recovery = "BY_ITSELF" if after == "alone" else "AFTER_ASKING"
+                    self.assertEqual(self.report()["run"]["replication_recovery"], recovery)
+                    self.assertIn("recovered by itself" if after == "alone" else "only after the first cluster was asked",
+                                  (self.dir / RUN_ID / "report.html").read_text().split("<h2>")[0])
                     used = {e["operation"] for e in self.report()["evidence"]} - {"Assertion", "InspectReplicated", "ReadUserPolicy", "CopyArrived"}
                     self.assertEqual(used, set(SCENARIOS[scenario].operations))
                     self.assert_empty()
 
     def test_changes_that_never_arrive_fail_and_stay(self):
         expected = {self.WRITES: {"changes_arrive_after_the_outage", "source_reports_the_copies_as_completed"},
-                    self.CHANGED: {"new_file_is_copied", "changed_tags_are_copied", "permanent_delete_is_copied", "delete_marker_is_copied"}}
+                    self.CHANGED: {"new_file_is_copied", "changed_tags_are_copied", "permanent_delete_is_copied", "delete_marker_is_copied",
+                                   "source_reports_the_copies_as_completed"}}
         for scenario, checks in expected.items():
             with self.subTest(scenario):
                 self.start()
                 _, result = self.interrupt(scenario, "never")
                 self.assertEqual((result["observed_test_outcome"], self.failed(result), result["cleanup_outcome"]), ("FAIL", checks, "UNKNOWN"))
                 self.assertTrue(any(self.source.history[BUCKET].values()))
+                self.assertEqual(result["replication_recovery"], "INCOMPLETE")
                 self.source.deliver()
                 self.assertEqual(self.engine(scenario).reconcile_and_cleanup(0), ("SUCCEEDED", []))
                 self.assert_empty()
 
     def test_copy_that_is_only_called_complete_is_lost_data(self):
-        for scenario, when in ((self.WRITES, "begin"), (self.WRITES, "end"), (self.CHANGED, "end")):
-            with self.subTest(scenario=scenario, when=when):
+        for scenario in self.OUTAGES:
+            with self.subTest(scenario=scenario):
                 self.start()
                 outage = _Outage(self.source)
 
-                def lose(real=getattr(outage, when), when=when):
+                def lose(real=outage.end, **options):
                     self.source.copy_fault = lambda change, version: "lost" if change == "write" else None
-                    real()
-                    if when == "begin":
-                        self.source.held = None
+                    real(**options)
 
-                setattr(outage, when, lose)
+                outage.end = lose
                 result = self.engine(scenario, outage=outage).run()
                 self.assertEqual(result["observed_test_outcome"], "FAIL")
                 self.assertIn("completed_copies_are_there", self.failed(result))
-                seen = next(a["observed"] for a in result["assertions"] if a["name"] == "completed_copies_are_there")
-                self.assertEqual("during the outage" in seen, when == "begin")
+
+    def test_copy_that_arrives_between_two_questions_is_not_lost(self):
+        self.start()
+        outage, engine = _Outage(self.source, "never"), None
+        engine = self.engine(self.WRITES, outage=outage)
+        real = replication._status
+
+        def then_it_arrives(run, name, version, **options):
+            if replication._only_called_complete.__code__ is sys._getframe(1).f_code and not options:
+                self.source.deliver() if self.source.held is not None else None
+                return "COMPLETED"
+            return real(run, name, version, **options)
+
+        with patch.object(replication, "_status", then_it_arrives):
+            result = engine.run()
+        self.assertNotIn("completed_copies_are_there", self.failed(result))
+
+    def test_source_is_not_asked_before_it_had_its_time(self):
+        for scenario in self.OUTAGES:
+            with self.subTest(scenario):
+                self.start()
+                outage, asked = _Outage(self.source), []
+                real = outage.end
+
+                def end(real=real, asked=asked, **options):
+                    asked.append(self.source.operations()[len(before):])
+                    real(**options)
+
+                before = []
+                begin = outage.begin
+                outage.begin = lambda begin=begin, before=before: (before.extend(self.source.operations()), begin())
+                outage.end = end
+                self.assertEqual(self.engine(scenario, outage=outage).run()["observed_test_outcome"], "PASS")
+                changes = {"PutObject", "PutObjectTagging", "DeleteObject"}
+                last = max(n for n, name in enumerate(asked[0]) if name in changes)
+                self.assertEqual(asked[0][last + 1:], [])
+
+    def test_slow_copies_before_the_outage_prove_nothing(self):
+        self.source.held = []
+        looks = []
+
+        def arrive(handler):
+            looks.append(1)
+            if len(looks) == 6 and self.source.held is not None:
+                self.source.deliver()
+
+        self.target.answers["ListObjectVersions"] = arrive
+        with patch.object(replication, "COPY_LIMIT_SECONDS", 20), patch.object(replication, "FURTHER_WAIT_SECONDS", 0.6):
+            _, result = self.interrupt(self.WRITES)
+        self.assertEqual((result["observed_test_outcome"], result["reason"], self.outage.calls), ("INCONCLUSIVE", "outage_not_as_planned", []))
+
+    def test_source_must_call_the_first_copies_complete(self):
+        self.source.answers["HeadObject"] = lambda handler: [
+            v.update(status="PENDING") for versions in self.source.history[BUCKET].values() for v in versions] and None
+        _, result = self.interrupt(self.WRITES)
+        self.assertEqual((self.failed(result), self.outage.calls), ({"replication_works_before_the_outage"}, []))
+
+    def test_waits_until_every_server_has_heard_of_it(self):
+        waits = []
+        with patch.object(replication, "OUTAGE_SETTLE_SECONDS", 0.123), \
+                patch.object(replication.time, "sleep", side_effect=lambda s, real=time.sleep: (waits.append(s), real(s))):
+            self.interrupt(self.WRITES)
+        self.assertIn(0.123, waits)
 
     def test_interruption_that_does_not_work_proves_nothing(self):
         for scenario in self.OUTAGES:
@@ -240,23 +308,101 @@ class OutageTests(ReplicationTestCase):
         self.assertEqual((result["observed_test_outcome"], self.failed(result)), ("FAIL", {"replication_works_before_the_outage"}))
         self.assertEqual(self.outage.calls, [])
 
+    def after_begin(self, scenario, spoil):
+        outage = _Outage(self.source)
+        begin = outage.begin
+        outage.begin = lambda: (begin(), spoil())
+        return self.engine(scenario, outage=outage).run()
+
     def test_wrong_copies_are_noticed(self):
-        for fault, scenario, check in (
-            ({"body": b"other"}, self.WRITES, "copies_have_the_same_content"), ({"metadata": {}}, self.WRITES, "copies_have_the_same_metadata"),
-            ({"tags": {"x": "y"}}, self.WRITES, "copies_have_the_same_tags"), ({"status": "none"}, self.WRITES, "copies_are_marked_as_replicas"),
-        ):
-            with self.subTest(check):
+        for scenario in self.OUTAGES:
+            for fault, check in (({"body": b"other"}, "copies_have_the_same_content"), ({"metadata": {}}, "copies_have_the_same_metadata"),
+                                 ({"tags": {"x": "y"}}, "copies_have_the_same_tags"), ({"status": "none"}, "copies_are_marked_as_replicas")):
+                with self.subTest(scenario=scenario, check=check):
+                    self.start()
+                    result = self.after_begin(scenario, lambda fault=fault: setattr(
+                        self.source, "copy_fault", lambda change, version: fault if change == "write" and version["body"] is not None else None))
+                    self.assertIn(check, self.failed(result))
+
+    def test_tag_change_that_damages_the_content_is_noticed(self):
+        result = self.after_begin(self.CHANGED, lambda: setattr(
+            self.source, "copy_fault", lambda change, version: {"body": b"other"} if change == "tags" else None))
+        self.assertEqual(self.failed(result), {"deletes_keep_the_other_copies"})
+
+    def test_earlier_copy_that_is_damaged_during_the_outage_is_noticed(self):
+        def damage():
+            for versions in self.target.history[BUCKET].values():
+                for version in versions:
+                    version["body"] = b"other"
+
+        self.assertEqual(self.failed(self.after_begin(self.WRITES, damage)), {"earlier_copies_stay_readable"})
+
+    def test_change_that_is_undone_later_is_noticed(self):
+        """A permanently deleted version comes back after it was seen gone."""
+        real, removed = self.source.copy, []
+
+        def copy_and_remember(change, bucket, key, version):
+            if change == "delete" and not removed:
+                removed.extend((key, dict(v)) for v in self.target.history[bucket][key] if v["id"] == version["id"])
+            real(change, bucket, key, version)
+
+        def back(handler):
+            if removed and self.target.operations().count("GetObject") == 3:
+                key, version = removed[0]
+                if version["id"] not in [v["id"] for v in self.target.history[BUCKET][key]]:
+                    self.target.history[BUCKET][key].insert(0, version)
+
+        self.source.copy, self.target.answers["GetObject"] = copy_and_remember, back
+        _, result = self.interrupt(self.CHANGED)
+        self.assertEqual(self.failed(result), {"permanent_delete_is_copied"})
+
+    def test_source_that_loses_its_own_change_is_noticed(self):
+        def lose(real, handler=None):
+            for versions in self.source.history[BUCKET].values():
+                versions[:] = [v for v in versions if v.get("body") is not None]
+
+        outage = _Outage(self.source)
+        end = outage.end
+
+        def end_and_lose(**options):
+            end(**options)
+            lose(None)
+
+        outage.end = end_and_lose
+        result = self.engine(self.CHANGED, outage=outage).run()
+        self.assertIn("source_lists_its_own_changes", self.failed(result))
+
+    def test_first_problem_is_kept_if_the_end_is_not_confirmed(self):
+        for problem, expected in ((lambda handler: send(handler, 500, error("InternalError")) or "handled", ("FAIL", "product_error", "COMPLETED")),
+                                  (lambda handler: self.running.request_cancel(), ("INCONCLUSIVE", "run_cancelled", "CANCELLED"))):
+            with self.subTest(expected):
                 self.start()
                 outage = _Outage(self.source)
-                begin = outage.begin
+                outage.end = Mock(side_effect=OutageNotAsPlanned("no answer"))
+                self.running = self.engine(self.WRITES, outage=outage)
+                self.source.answers["PutObject"] = lambda handler, problem=problem: (
+                    problem(handler) if self.source.operations().count("PutObject") == 2 else None)
+                result = self.running.run()
+                self.assertEqual((result["observed_test_outcome"], result["reason"], result["run_status"]), expected)
+                outage.end.assert_called_once_with(wait=True)
 
-                def spoil(begin=begin, fault=fault):
-                    begin()
-                    self.source.copy_fault = lambda change, version: fault if change == "write" else None
+    def test_second_ctrl_c_asks_for_the_end_but_does_not_wait(self):
+        def stop(handler):
+            if self.source.operations().count("PutObject") == 2:
+                self.stopping = True
 
-                outage.begin = spoil
-                result = self.engine(scenario, outage=outage).run()
-                self.assertIn(check, self.failed(result))
+        outage, real = _Outage(self.source), S3Adapter.put_version
+
+        def interrupted(adapter, *args, **options):
+            if outage.calls:
+                raise KeyboardInterrupt
+            return real(adapter, *args, **options)
+
+        with patch.object(S3Adapter, "put_version", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.engine(self.WRITES, outage=outage).run()
+        self.assertEqual(outage.calls, ["begin", "end, not waiting"])
+        self.assertEqual(self.engine(self.WRITES).reconcile_and_cleanup(0)[0], "SUCCEEDED")
+        self.assert_empty()
 
     def test_control_is_needed_and_only_for_these_tests(self):
         self.assertEqual({name for name, s in SCENARIOS.items() if s.risk == "critical"}, set(self.OUTAGES))
@@ -1398,6 +1544,42 @@ class FourteenthReviewTests(UploadTestCase):
         engine, result = self.go(FILES)
         self.assertEqual((result["observed_test_outcome"], result["cleanup_outcome"]), ("PASS", "FAILED"))
         self.assertNotIn("DELETE_CONFIRMED", {state for _, state in self.states(engine)})
+
+    def test_cleanup_waits_for_a_permanent_delete_that_is_still_travelling(self):
+        """The source lists the version, but does not answer for it."""
+        for status in (404, 405):
+            with self.subTest(status):
+                self.start()
+                self.purge_slowly(1.0, status)
+                with patch.object(replication, "COPY_LIMIT_SECONDS", 5):
+                    engine = self.engine(CHANGES)
+                    delete = engine._delete_version
+
+                    def delete_and_cancel(name, version=None, delete=delete, engine=engine, **options):
+                        answer = delete(name, version, **options)
+                        engine.request_cancel()
+                        return answer
+
+                    with patch.object(engine, "_delete_version", delete_and_cancel):
+                        result = engine.run()
+                self.assertEqual((result["run_status"], result["cleanup_outcome"], result["cleanup_errors"]), ("CANCELLED", "SUCCEEDED", []))
+                self.assert_empty()
+
+    def test_cleanup_that_gets_no_clear_answer_after_its_first_look(self):
+        for times, outcome in ((1, "SUCCEEDED"), (10 ** 6, "FAILED")):  # and not UNKNOWN, which would hide the reason
+            with self.subTest(outcome):
+                self.start()
+                engine, real, asked = self.engine(CHANGES), replication._all_copied, []
+
+                def copied(run, name, real=real, asked=asked, times=times):
+                    asked.append(name)
+                    if len(asked) <= times:
+                        raise ResourceNotFound("not there")
+                    return real(run, name)
+
+                with patch.object(replication, "_all_copied", copied), patch.object(replication, "COPY_LIMIT_SECONDS", 1.5):
+                    self.assertEqual(engine.run()["cleanup_outcome"], outcome)
+                self.assertGreater(len(asked), 1)
 
     def test_first_delete_whose_answer_is_lost_is_ours(self):
         self.answer("DeleteObject", 1, self.stored_and_dropped("DeleteObject"))

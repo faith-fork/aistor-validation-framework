@@ -141,24 +141,24 @@ Not tested: a broken link or a stopped cluster, many or large files, and two-way
 
 ## Outage tests
 
-**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28 and tried only locally. They need an independent review and the owner's approval before they may run on real clusters.
+**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed.
 
 | Test | During the outage | Afterwards on `cl2miniossl` |
 |---|---|---|
 | `REPL-BKT-006` | Overwrite a file that was copied before, and write two new ones | All arrive, unchanged and in the right order |
 | `REPL-BKT-011` | Permanently delete a version, delete a file normally, change tags, write a new file | All of it is followed |
 
-**How the outage is made.** [`tools/replication_outage.py`](../../tools/replication_outage.py) disables the user `avf-replica` on `cl2miniossl` when the test asks for it, and enables it again afterwards. Only our own rule uses that login, so no other traffic is affected, and the network stays as it is. The framework gets no administrator permission: the tool is a separate program that uses the administrator's `mc` alias, and the two talk through empty files in one private directory. The interruption also ends after three minutes, or when the tool is stopped. Only `kill -9` or a crash of the host can leave the user disabled; then run `mc admin user enable cl2miniossl avf-replica`.
+**How the outage is made.** [`tools/replication_outage.py`](../../tools/replication_outage.py) disables the user `avf-replica` on `cl2miniossl` when the test asks for it, and enables it again afterwards. Only our own rule uses that login, so no other traffic is affected, and the network stays as it is. The framework gets no administrator permission: the tool is a separate program that uses the administrator's `mc` alias, and the two talk through empty files in one private directory. The interruption also ends after three minutes, or when the tool is stopped or its terminal closes. Only `kill -9`, `kill -STOP` or a crash of the host can leave the user disabled without a message; then run `mc admin user enable cl2miniossl avf-replica`.
 
 **What it does not show.** `cl1miniossl` is refused, but still reaches `cl2miniossl`. A broken network, a stopped cluster and an outage of hours may behave differently.
 
 **What AIStor documents** ([page](https://docs.min.io/aistor/administration/replication/bucket-replication/), read on 2026-12-28). A failed copy is tried up to three times. After that, the scanner can pick it up again at some later time, and so does any request that lists or reads the file. No time is given, and nothing is said about a refused login in particular. So the test does this:
 
-1. It checks that a copy arrives before the outage.
+1. It checks that a copy arrives before the outage, and fast enough: within a third of the ten seconds below. Otherwise the result is `INCONCLUSIVE`, because a missing copy would prove nothing.
 2. During the outage it makes the changes and watches for ten seconds that none gets through. If one does, the result is `INCONCLUSIVE` with `outage_not_as_planned`.
 3. After the outage it watches only `cl2miniossl` for five minutes. Then it also asks `cl1miniossl`, as a client would, for five more minutes.
 
-A change that arrives only in the second part still passes, because AIStor documents that behavior. The step `RecoveredByItself` in the report says which it was. **That matters for production:** files that nobody reads would then wait for the scanner. To see during the outage whether the source wrongly calls a copy complete, the test asks it once; that also counts as a request to try again.
+A change that arrives only in the second part still passes, because AIStor documents that behavior. The top of the report says which it was. **That matters for production:** files that nobody reads would then wait for the scanner. The test asks `cl1miniossl` nothing about the files before that, so it does not look at what that cluster says about the copies during the outage.
 
 **To confirm on a real cluster:** the names of the fields in the answer of `mc admin user info --json` (the tool refuses to start if they differ), how fast all servers follow the change, and whether a refused login is treated like an unreachable cluster.
 
@@ -167,7 +167,8 @@ A change that arrives only in the second part still passes, because AIStor docum
 In a first terminal, with a directory that does not exist yet:
 
 ```sh
-.venv/bin/python tools/replication_outage.py --cluster cl2miniossl --control <new directory>
+.venv/bin/python tools/no_internet.py --profile <profile> --outage-tool -- \
+  --cluster cl2miniossl --control <new directory>
 ```
 
 When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--outage-control <new directory>`.

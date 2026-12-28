@@ -129,7 +129,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -338,6 +338,13 @@ def check_text(name: str) -> str:
     return CHECKS[name].text if name in CHECKS else str(name).replace("_", " ")
 
 
+RECOVERY = {
+    "BY_ITSELF": "the replication recovered by itself",
+    "AFTER_ASKING": "the changes arrived only after the first cluster was asked about the files. Files that nobody reads may wait much longer",
+    "INCOMPLETE": "not all changes arrived",
+}
+
+
 def outcome_html(value: str | None) -> str:
     kind = {"PASS": "ok", "SUCCEEDED": "ok", "NOT_REQUIRED": "ok", "FAIL": "bad", "FAILED": "bad", "ERROR": "bad"}
     return f'<strong class="{kind.get(value, "unsure")}">{html.escape(str(value))}</strong>'
@@ -355,6 +362,9 @@ def render_html(report: dict[str, Any]) -> str:
             f"<p>Cluster <strong>{html.escape(str(cluster['alias']))}</strong>, AIStor release "
             f"<strong>{html.escape(str(cluster.get('aistor_version') or 'unknown'))}</strong></p>"
         )
+    recovery = RECOVERY.get(report["run"].get("replication_recovery"))
+    if recovery:
+        parts.append(f"<p>After the outage: <strong>{html.escape(recovery)}</strong></p>")
     for scenario in report["scenarios"]:
         parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
         parts.append(

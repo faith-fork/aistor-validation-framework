@@ -356,7 +356,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         with _cancel_on_signal(engine):
             result = engine.run()
         code = 130 if result["run_status"] == "CANCELLED" else 0 if is_clean_pass(result) else 1
-        extra = {}
+        extra = {key: result[key] for key in ("replication_recovery",) if key in result}
     output.emit(
         {
             "run_id": engine.run_id,
