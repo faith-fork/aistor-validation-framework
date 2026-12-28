@@ -195,9 +195,9 @@ The times are when the test first saw the change; it looks about every ten secon
 
 ### The longer test
 
-**Status:** `REPL-BKT-012` was built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run on the real clusters.
+**Status:** `REPL-BKT-012` was built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run on the real clusters: it [passed](#result-of-the-longer-test).
 
-It answers the open question above: how long does a change wait if nobody asks for it?
+It asks the open question above: how long does a change wait if nobody asks for it?
 
 1. It checks that a copy arrives quickly, as the other outage tests do.
 2. During an outage of less than a minute it writes six new files, one after another. That also shows whether it is again the first one that waits.
@@ -214,6 +214,21 @@ The top of the report has a table with the time of every file: when it was last 
 - No other test can use the two clusters from this framework in the meantime.
 - Start it in `tmux`, or with `nohup`, so that it does not depend on a login. One stop signal (`kill <pid>`) ends the wait within about a second; the test then cleans up. That can take up to five minutes for each file that has not arrived, so half an hour for all six. After a crash or a second signal, `reconcile` cleans up.
 - The outage tool is needed only for the first minutes and then ends by itself.
+
+### Result of the longer test
+
+On 2026-12-29 (local time), one run, `cl1miniossl` to `cl2miniossl`, both with AIStor `2026-09-19T17:05:25Z`, framework `0.1.0+b400a3494dfa`. It **passed** after less than four minutes: all six files arrived by themselves, unchanged, and cleanup left both buckets empty. The login was disabled for 16 seconds. During the wait the framework sent 133 requests, all to `cl2miniossl`.
+
+| File, in the order written | Last found missing after | First seen after |
+|---|---|---|
+| `change-3.txt` | 4 s | 6 s |
+| `change-2.txt` | 50 s | 60 s |
+| `change-1.txt`, `change-4.txt`, `change-5.txt`, `change-6.txt` | 191 s | 201 s |
+
+With the two runs of 28 December that makes three short outages with 13 changes: 11 arrived by themselves within 201 seconds, and two had not arrived after 300 seconds.
+
+- **What it shows.** Changes do recover without help, but at very different times within one outage, and not in the order in which they were made. It is not simply the first change that waits.
+- **What stays open.** This run did not repeat a wait of more than five minutes, so the longest possible wait is still not known. The cause of the different times is not known either.
 
 ## Order of work
 
