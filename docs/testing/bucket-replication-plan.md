@@ -34,7 +34,7 @@ Creating a rule also stores the address and password of the other cluster, and n
 
 The policy for `avf-replica` follows [AIStor's example](https://docs.min.io/aistor/administration/replication/bucket-replication/bucket-replication-requirements/), limited to our buckets and without the actions that set Object Lock, retention and legal hold. Whether AIStor accepts it without those is to be confirmed.
 
-Exact commands are written and reviewed before anyone runs them. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
+[The exact commands](../operations/replication-setup.md) are written, but the owner has not reviewed them and nobody has run them. The rule must be created with a stored `mc` alias, not with the password in the command, where other users of the host could see it.
 
 **Before any of this:** `cl2miniossl` needs its own attestation, a passing `S3-BKT-PROBE-002`, and preferably one full run of the existing tests. Otherwise a fault of the cluster looks like a fault of replication. Both clusters must run the same AIStor release, as AIStor requires.
 
@@ -126,7 +126,7 @@ A real command must name both: `--real-cluster` and `--real-peer`, with `--probe
 2. *Done.* Step 0: build versions against the stand-in, review, then run on `cl1miniossl`.
 3. Prepare `cl2miniossl`: user, attestation, probe, full run.
 4. Build step 1 against the stand-in (*done*), then an independent review and fixes (*done*).
-5. Set up the buckets, user and rule; run step 1. Then step 2 in the same way.
+5. Set up the buckets, user and rule ([commands](../operations/replication-setup.md)); run step 1. Then step 2 in the same way.
 
 Each contact with a cluster needs the owner's go-ahead.
 

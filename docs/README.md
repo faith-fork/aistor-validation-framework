@@ -57,6 +57,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 ## Operations and delivery
 - [Environment and configuration contract](operations/configuration-and-environments.md)
 - [Limited credential for the runner (draft)](operations/runner-credential.md)
+- [Set up one-way replication by hand (for review)](operations/replication-setup.md)
 - [Codex execution and cluster-testing playbook](operations/codex-execution-playbook.md)
 - [Upgrade and regression process](operations/upgrade-regression.md)
 - [Roadmap](roadmap/phase-plan.md)
