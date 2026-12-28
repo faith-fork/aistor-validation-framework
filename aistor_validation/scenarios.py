@@ -1430,7 +1430,7 @@ SCENARIOS = {
             Check("changes_arrive_after_the_outage", "Every file written during the outage arrives, the versions in the right order"),
         ),
         replication.write_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, largest_object=len(replication.LARGE),
-        sources_read_on="2026-12-28", two_clusters=True, outage=True,
+        sources_read_on="2026-12-28", two_clusters=True, outage=True, on_real_cluster=True,
     ),
     "REPL-BKT-011": Scenario(
         "Changes and deletes made during an outage arrive after it",
@@ -1451,6 +1451,6 @@ SCENARIOS = {
             Check("delete_marker_is_copied", "The delete marker arrives", _REPLICATED),
         ),
         replication.change_during_outage, needs="REPL-BKT-001", permissions=_COPY_PERMISSIONS, sources_read_on="2026-12-28",
-        two_clusters=True, outage=True,
+        two_clusters=True, outage=True, on_real_cluster=True,
     ),
 }

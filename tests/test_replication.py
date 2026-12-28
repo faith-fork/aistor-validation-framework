@@ -406,7 +406,6 @@ class OutageTests(ReplicationTestCase):
 
     def test_control_is_needed_and_only_for_these_tests(self):
         self.assertEqual({name for name, s in SCENARIOS.items() if s.risk == "critical"}, set(self.OUTAGES))
-        self.assertFalse(any(SCENARIOS[name].on_real_cluster for name in self.OUTAGES))  # not before a review and the owner's approval
         for scenario, outage in ((self.WRITES, None), (FILES, _Outage(self.source)), (self.WRITES, OutageControl(self.dir / "missing"))):
             with self.subTest(scenario=scenario), self.assertRaises(RunConflict):
                 self.engine(scenario, outage=outage).run()

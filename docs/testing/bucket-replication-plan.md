@@ -141,7 +141,7 @@ Not tested: a broken link or a stopped cluster, many or large files, and two-way
 
 ## Outage tests
 
-**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed.
+**Status:** `REPL-BKT-006` and `REPL-BKT-011` were built on 2026-12-28, tried only locally, [reviewed](../reviews/phase-1b-safety-self-review.md) by a separate agent, and fixed. The owner then allowed one run of each on the real clusters.
 
 | Test | During the outage | Afterwards on `cl2miniossl` |
 |---|---|---|
