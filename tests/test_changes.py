@@ -180,13 +180,11 @@ class PassTests(ChangeTestCase):
     def test_contract(self):
         for scenario in CHANGE_TESTS:
             test = SCENARIOS[scenario]
-            self.assertEqual((test.risk, test.on_real_cluster, test.identity), ("critical", scenario == POLICIES, True))
+            self.assertEqual((test.risk, test.on_real_cluster, test.identity), ("critical", True, True))
             self.assertNotIn(scenario, scenarios_to_run(False))
             for check in test.checks[:-3]:
                 self.assertEqual(check.name in ISOLATION_CHECKS, bool(re.search("refused|ends_|deny_wins", check.name)), check.name)
         self.assertEqual({*tool.Changes.STEPS, "finish"}, set(STEPS))
-        with patch.dict(SCENARIOS, {GROUPS: __import__("dataclasses").replace(SCENARIOS[GROUPS], on_real_cluster=True)}):
-            self.assertNotIn(GROUPS, scenarios_to_run(False))
         self.assertTrue(CHANGES)
 
 
@@ -1137,7 +1135,16 @@ class ToolTests(ChangeTestCase):
 class CommandTests(test_real_target.RealTargetTestCase):
     """The whole sequence as an operator types it, with one profile, against the https stand-in."""
 
-    def test_probe_confirm_tool_and_run(self):
+    def test_groups(self):
+        self.whole_sequence(GROUPS)
+
+    def test_policies(self):
+        self.whole_sequence(POLICIES)
+
+    def test_credentials(self):
+        self.whole_sequence(CREDENTIALS)
+
+    def whole_sequence(self, scenario):
         directory = self.stub.directory = Directory(self.stub)
         self.add_tenants(limits=test_tenants.test_suite.LIMITS)
         for name, value in FAST.items():
@@ -1153,11 +1160,11 @@ class CommandTests(test_real_target.RealTargetTestCase):
         mc.chmod(0o755)
         clean = json.dumps(directory.state, default=sorted, sort_keys=True)
         file = self.dir / "confirmation.json"
-        run = ("run", "--scenario", POLICIES, "--probe-run", "probe")
+        run = ("run", "--scenario", scenario, "--probe-run", "probe")
 
         self.assertEqual(self.cli("run", run_id="probe")[0], 0)
         self.assertEqual(self.cli(*run, "--identity-control", control)[0], 2)  # not confirmed
-        code, out = self.cli("confirm", "--scenario", POLICIES, "--confirmed-by", "tester", "--confirmation", file)
+        code, out = self.cli("confirm", "--scenario", scenario, "--confirmed-by", "tester", "--confirmation", file)
         self.assertEqual(code, 0, out)
         confirmed = (*run, "--confirmation", file)
         self.assertEqual(self.cli(*confirmed)[0], 2)  # no tool named

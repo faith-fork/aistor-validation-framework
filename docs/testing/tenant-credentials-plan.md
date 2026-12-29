@@ -180,7 +180,7 @@ After each change, up to four things that worked before are tried again: **the u
 
 ### What was built for part B
 
-On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. Only `IAM-TEN-012` may run on a real cluster, which the owner allowed on the same day. `run-all` leaves all three out.
+On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. The owner allowed all three on a real cluster on the same day; only `IAM-TEN-012` has run there. `run-all` leaves them out, because each run needs its own confirmation.
 
 **Learned from a local AIStor server** (`2026-08-07T18-34-35Z`, no license, no network):
 

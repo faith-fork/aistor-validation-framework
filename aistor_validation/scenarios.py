@@ -1468,6 +1468,7 @@ SCENARIOS = {
             *_CHANGE_LAST,
         ),
         change_steps.groups, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
+        on_real_cluster=True,
     ),
     "IAM-TEN-007": Scenario(
         "Withdrawn credentials",
@@ -1490,6 +1491,7 @@ SCENARIOS = {
             *_CHANGE_LAST,
         ),
         change_steps.credentials, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
+        on_real_cluster=True,
     ),
     "IAM-TEN-012": Scenario(
         "Withdrawn and replaced policies",
