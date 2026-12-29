@@ -12,6 +12,7 @@ Read [AGENTS.md](../../AGENTS.md) first; its rules are not repeated here.
 | `confirmation.py` | The 60-minute confirmation of a high-risk run: read, check, write |
 | `replication.py` | Steps of the replication tests, and cleanup of files on two clusters |
 | `outage.py` | How a test asks `tools/replication_outage.py` to interrupt the replication |
+| `identity.py`, `change_steps.py` | How a test asks `tools/identity_changes.py` for changes to users, and the steps of those tests |
 | `compare.py` | `compare`: two summaries, before and after an upgrade |
 | `suite.py` | `run-all`: every allowed test in a row, and the summary page |
 | `scenarios.py` | Each test: what it is about, its checks and steps |

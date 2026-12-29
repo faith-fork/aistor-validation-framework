@@ -32,7 +32,8 @@ POLICY_REFUSED = {"AccessDenied", "InvalidParameterValue", "MalformedPolicy", "M
 _WHO = "arn:minio:iam:::role/builtin/avf-{}"
 
 
-def _login(run: RunEngine, name: str, user: str, seconds: int, policy: dict[str, Any] | None = None, for_user: str | None = None) -> _User:
+def _login(run: RunEngine, name: str, user: str, seconds: int, policy: dict[str, Any] | None = None, for_user: str | None = None,
+           asked_for: str | None = None) -> _User:
     """A temporary login. It cannot be deleted, so the report says until when it may work."""
     run._note_temporary_login(name, seconds)
     s3 = run.tenants[user]
@@ -40,9 +41,9 @@ def _login(run: RunEngine, name: str, user: str, seconds: int, policy: dict[str,
     def send() -> None:
         run._add_login(name, s3, s3.temporary_login(seconds, policy, _WHO.format(for_user) if for_user else None))
 
-    asked_for = for_user or "-".join(user.split("-")[:2])
+    asked_for = asked_for or f"avf-{for_user or '-'.join(user.split('-')[:2])}"
     try:
-        run._call("AssumeRole", f"avf-{asked_for}", send, mutation=True, user=user)
+        run._call("AssumeRole", asked_for, send, mutation=True, user=user)
     except AdapterError as exc:
         if exc.had_no_effect:
             run._note_answer("refused")

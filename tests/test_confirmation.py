@@ -230,7 +230,7 @@ class ConfirmationTests(TwoClusterTestCase):
         self.assertEqual(self.confirm()[0], 0)
         self.assertEqual(self.run_it(scenario=OBJECT_ID)[0], 2)
         self.assertFalse((self.output / "r1").exists())
-        self.assertEqual({name for name, s in SCENARIOS.items() if s.risk}, {name for name, s in SCENARIOS.items() if s.two_clusters})
+        self.assertEqual({name for name, s in SCENARIOS.items() if s.risk}, {name for name, s in SCENARIOS.items() if s.two_clusters or s.identity})
 
 
 if __name__ == "__main__":

@@ -248,6 +248,11 @@ class S3Adapter:
         """The same connection for another credential."""
         return S3Adapter(credentials=credentials, **self._options)
 
+    def forget_connections(self) -> None:
+        """The next request opens a new one, so that it can reach another server of the cluster."""
+        self._client.close()
+        self._http.close()
+
     def temporary_login(self, seconds: int, policy: dict[str, Any] | None = None, role: str | None = None) -> Credentials:
         """For the user of this credential, unless ``role`` names another one. The answer never reaches the evidence."""
         sts = self._make_sts()

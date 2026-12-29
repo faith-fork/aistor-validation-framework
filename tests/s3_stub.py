@@ -38,6 +38,7 @@ class Stub:
         self.faults = set()  # what a faulty server does with these logins, see allowed() and StandInMc
         self.holes = set()  # (access key, operation) that is let through although the policy forbids it
         self.resolves_paths = False  # whether "../" in a path leads elsewhere, as in a faulty server
+        self.directory = None  # users that an administrator changes, see tests/directory_stub.py
         self.uploads = {}  # ID: bucket, key, metadata and parts
         self.deletes_full_buckets = False
         self.uploads_block_delete = False  # whether a bucket with an unfinished upload can be deleted
@@ -109,6 +110,11 @@ class Stub:
             operation = "GetBucketReplication"
         if url.path == "/stand-in/mc":
             return self.mc(handler, json.loads(body))
+        if url.path == "/stand-in/admin-mc":
+            answer = self.directory.mc(json.loads(body))
+            if isinstance(answer, tuple):
+                return send(handler, answer[0], answer[1].encode())
+            return send(handler, 200, "".join(json.dumps({"status": "success", **each}) + "\n" for each in answer).encode())
         if url.path == "/minio/admin/v4/info":
             operation = "ServerInfo"
         elif handler.command == "POST" and url.path == "/" and b"Action=AssumeRole" in body:
@@ -141,6 +147,9 @@ class Stub:
         elif answer is not None:
             status, code, headers = answer
             return send(handler, status, error(code), headers)
+        caller = self.user_of(handler, query)
+        if self.directory and caller and self.directory.of(caller) and (refused := self.directory.refused(caller, handler)):
+            return send(handler, 403, error(refused))
         if operation.startswith("Presigned") and not self.link_is_valid(handler):
             return send(handler, 403, error("AccessDenied"))
         if refused := self.login_refused(handler, query):
@@ -157,7 +166,7 @@ class Stub:
     def user_of(self, handler, query):
         signed = re.search(r"Credential=([^/]+)/", handler.headers.get("Authorization", ""))
         name = signed[1] if signed else query.get("X-Amz-Credential", "").partition("/")[0]
-        return name if name in self.users or name in self.logins else None
+        return name if name in self.users or name in self.logins or (self.directory and self.directory.of(name)) else None
 
     def login_refused(self, handler, query):
         """For an access key that is gone, or a temporary login that is not complete or not valid any more."""
@@ -181,6 +190,8 @@ class Stub:
         return time.time() + self.ahead
 
     def secret_of(self, user):
+        if self.directory and user not in self.logins and (found := self.directory.of(user)):
+            return found[2]["people"][user]["secret"]
         return (self.logins.get(user) or {"secret": self.users.get(user, (self.secret_key,))[0]})["secret"]
 
     def allowed(self, user, action, resource):
@@ -190,7 +201,10 @@ class Stub:
                 return True
             if "no boundary" in self.faults:
                 return True
-            return within and self.allowed(login["user"], action, resource)
+            return within and (self.permits(self.directory.policies_of(user), action, resource) if self.directory and self.directory.of(user)
+                               else self.allowed(login["user"], action, resource))
+        if self.directory and self.directory.of(user):
+            return self.permits(self.directory.policies_of(user), action, resource)
         return self.permits(self.users[user][1], action, resource)
 
     def permits(self, policy, action, resource):
@@ -364,7 +378,7 @@ class Stub:
 
     def AccountInfo(self, handler, bucket, key, body):
         user = self.user_of(handler, {})
-        info = {"AccountName": user or "avf-runner", "Policy": self.users[user][1] if user in self.users else self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
+        info = {"AccountName": user or "avf-runner", "Policy": self.users[user][1] if user in self.users else self.directory.policies_of(user) if user and self.directory else self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
         send(handler, 200, json.dumps(info).encode())
 
     def GetBucketPolicy(self, handler, bucket, key, body):

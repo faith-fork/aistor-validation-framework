@@ -136,7 +136,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery", "replication_arrivals", "temporary_logins") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery", "replication_arrivals", "temporary_logins", "identity_cleanup", "access_changes") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -346,6 +346,17 @@ def check_text(name: str) -> str:
 
 
 CHECK_LOGIN = "Make sure that the login avf-replica is enabled on the second cluster. The tool that disables it may have been stopped."
+FINISH_IDENTITY = (
+    "The user, group and policies of this run may still be there. Look at the last message of tools/identity_changes.py. Unless it says "
+    "that everything is removed, run that tool with --finish."
+)
+
+
+def checks_by_hand(state: dict[str, Any]) -> str | None:
+    """What the operator has to look at after a run whose second tool did not confirm the end."""
+    if state.get("identity_cleanup") == "NOT_CONFIRMED":
+        return FINISH_IDENTITY
+    return CHECK_LOGIN if state.get("reason") == "outage_not_as_planned" else None
 RECOVERY = {
     "BY_ITSELF": "the replication recovered by itself",
     "AFTER_ASKING": "the changes arrived only after the first cluster was asked about the files. Files that nobody reads may wait much longer",
@@ -381,6 +392,14 @@ def render_html(report: dict[str, Any]) -> str:
               "not seen" if a["seen_after_seconds"] is None else a["seen_after_seconds"],
               "" if a["seen_after_seconds"] is None else "yes" if a["asked"] else "no") for a in arrivals],
         ))
+    if changes := report["run"].get("access_changes"):
+        parts.append("<h2>When access stopped, in seconds after the change</h2><p>Each credential was tried once per second on a new "
+                     "connection. The cluster has several servers behind one address, and it is not certain that each of them was asked.</p>")
+        parts.append(_table(
+            ("Change", "Credential", "Should then", "Last accepted", "Last answer", "Requests"),
+            [(c["change"], c["tried"], c["expected"], "never" if c["last_accepted_after_seconds"] is None else c["last_accepted_after_seconds"],
+              c["last_answer"], c["requests"]) for c in changes],
+        ))
     if logins := report["run"].get("temporary_logins"):
         parts.append("<h2>Temporary logins</h2><p>They cannot be deleted one by one. Each that was given stops by itself, at the latest at this time:</p>")
         parts.append(_table(("Login", "Answer", "Ends before (UTC)"), [(login["user"], login["answer"], login["ends_before_utc"]) for login in logins]))
@@ -390,8 +409,8 @@ def render_html(report: dict[str, Any]) -> str:
             f"<p>Test: {outcome_html(scenario.get('observed_test_outcome'))} ({html.escape(check_text(str(scenario.get('reason'))))}). "
             f"Cleanup: {outcome_html(scenario.get('cleanup_outcome'))}.</p>"
         )
-        if scenario.get("reason") == "outage_not_as_planned":
-            parts.append(f"<p><strong>{html.escape(CHECK_LOGIN)}</strong></p>")
+        if by_hand := checks_by_hand({**report["run"], "reason": scenario.get("reason")}):
+            parts.append(f"<p><strong>{html.escape(by_hand)}</strong></p>")
         known = SCENARIOS.get(scenario["scenario_id"])
         if known:
             parts.append(f"<h3>What this test is about</h3><p>{html.escape(known.about)}</p><p>{html.escape(known.limits)}</p>")

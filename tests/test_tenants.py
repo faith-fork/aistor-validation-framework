@@ -515,7 +515,8 @@ class PreparationTests(TenantTestCase):
     def test_isolation_checks(self):
         names = {check.name for scenario in TENANT_TESTS for check in SCENARIOS[scenario].checks}
         logins = {check.name for scenario in LOGIN_TESTS for check in SCENARIOS[scenario].checks}
-        self.assertLessEqual(ISOLATION_CHECKS, names | logins)
+        changes = {check.name for test in SCENARIOS.values() if test.identity for check in test.checks}
+        self.assertLessEqual(ISOLATION_CHECKS, names | logins | changes)
         self.assertEqual(logins - ISOLATION_CHECKS - names, {
             "temporary_login_works", "session_policy_allows_what_it_names", "access_key_works", "key_policy_allows_what_it_names",
             "login_with_a_wide_policy_works", "key_with_a_wide_policy_works"})

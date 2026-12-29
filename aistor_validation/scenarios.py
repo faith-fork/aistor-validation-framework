@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from . import login_steps, replication, tenant_steps
+from . import change_steps, login_steps, replication, tenant_steps
 from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
@@ -72,6 +72,9 @@ ISOLATION_CHECKS = frozenset({
     "key_policy_adds_nothing", "expired_key_is_refused", "nothing_else_was_changed", "forbidden_tenant_makes_no_key",
     "tenant_makes_no_key_for_another_user", "tenant_cannot_change_policies", "limited_login_makes_no_stronger_key",
     "tenant_sees_no_keys_of_another_user",
+    "group_deny_wins", "leaving_the_group_ends_access", "disabled_group_ends_access", "withdrawn_policy_ends_access",
+    "replaced_policy_ends_writes", "disabled_key_is_refused", "deleted_key_is_refused", "revoked_temporary_logins_are_refused",
+    "old_secret_is_refused", "disabled_user_is_refused", "removed_user_is_refused", "refused_credentials_changed_nothing",
 })
 
 
@@ -92,12 +95,13 @@ class Scenario:
     in_fake: bool = False
     two_clusters: bool = False  # it needs a profile with replication
     outage: bool = False  # the replication is interrupted during the test, by tools/replication_outage.py
+    identity: bool = False  # tools/identity_changes.py changes a user, a group and policies during the test
     on_real_cluster: bool = False  # change only after an independent review and with the owner's approval
 
     @property
     def risk(self) -> str | None:
-        """Tests on two clusters are high-risk, so a real run needs a confirmation of its own."""
-        return "critical" if self.outage else "high" if self.two_clusters else None
+        """A real run of these needs a confirmation of its own."""
+        return "critical" if self.outage or self.identity else "high" if self.two_clusters else None
 
     @property
     def aws_reference(self) -> str | None:
@@ -946,6 +950,22 @@ _OWN_LAST = (
     Check("tenant_can_still_use_its_own_bucket", "The tenant's credential works in its own bucket, before and after"),
 )
 
+_CHANGE_LIMITS = (
+    "tools/identity_changes.py makes a user, a group and two policies for this run only, changes them on request and removes them "
+    "again. The result holds for one built-in user, for these policies and for one run. A change counts from the moment the "
+    "administrator's command reports success, and access counts as stopped after a minute in which every request was refused. "
+    "The times are exact to about a second. The cluster has several servers behind one address: each request uses a new "
+    "connection, but it is not certain that each server was asked. Access that ends within five minutes passes, until the owner sets "
+    "a shorter limit. AWS has no direct counterpart, so the test as a whole is not compared with it."
+)
+_CHANGE_ALL = (*_BUCKET, "AskForChange", "WatchAccess", "PutObject", "GetObject", "HeadObject", "CreateMultipartUpload", "UploadPart",
+               "DeleteObject", "AssumeRole", "AbortMultipartUpload", "DeleteBucket")
+_CHANGE_LAST = (
+    Check("access_works_before_each_change", "Every credential works several times in a row before it is taken away"),
+    Check("refused_credentials_changed_nothing", "After each change, writing, deleting and continuing an upload are refused too, and nothing changed"),
+    Check("other_users_are_as_before", "The lists of users, groups and policies are the same before and after"),
+)
+
 SCENARIOS = {
     SCENARIO_ID: Scenario(
         "Framework object CRUD vertical slice", _CRUD_ABOUT, _CRUD_LIMITS, ("S3-OBJECT-CRUD",), _CRUD_OPERATIONS,
@@ -1430,6 +1450,57 @@ SCENARIOS = {
         ),
         login_steps.more_rights, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-a", "tenant-b", "tenant-c"),
         sources_read_on="2026-12-29", on_real_cluster=True,
+    ),
+    "IAM-TEN-006": Scenario(
+        "Permissions through a group",
+        "Do permissions that a user has only through a group work, and do they end with it? A user gets its rights from a group. Then a "
+        "Deny on the group is set against an Allow of the user, the user leaves the group, and the group is disabled. After each "
+        "change the user's own credential, an access key, a temporary login and links signed before are tried again.",
+        _CHANGE_LIMITS, ("IAM-TENANCY",), (*_CHANGE_ALL, "ListObjectsV2"),
+        (
+            Check("group_permission_works", "With the group's permission alone, every credential works"),
+            Check("group_deny_wins", "A Deny of the group stops deletes although the user's own policy allows them", _DENY),
+            Check("group_deny_leaves_the_rest", "What the Deny does not name still works"),
+            Check("leaving_the_group_ends_access", "After the user left the group, every credential is refused"),
+            Check("disabled_group_ends_access", "After the group was disabled, every credential is refused"),
+            *_CHANGE_LAST,
+        ),
+        change_steps.groups, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
+    ),
+    "IAM-TEN-007": Scenario(
+        "Withdrawn credentials",
+        "Does access stop when an administrator withdraws a credential? An access key is disabled, another one deleted, temporary logins are "
+        "revoked, the user gets a new secret, is disabled, and is removed. After each change every credential is tried again: the withdrawn "
+        "ones must stop, and those that nobody touched must go on.",
+        "No source says what must happen to access keys when temporary logins are revoked, and to both when the user gets a new secret. "
+        "The report shows it, and either answer passes. AIStor revokes temporary logins only if its operator switched that on; if not, "
+        "that check passes and the report says so. " + _CHANGE_LIMITS,
+        ("IAM-TENANCY",), (*_CHANGE_ALL, "ListObjectsV2"),
+        (
+            Check("disabled_key_is_refused", "A disabled access key is refused"),
+            Check("deleted_key_is_refused", "A deleted access key is refused"),
+            Check("revoked_temporary_logins_are_refused", "Revoked temporary logins are refused, if the cluster can revoke them"),
+            Check("old_secret_is_refused", "After the user got a new secret, the old one is refused"),
+            Check("new_secret_works", "The new secret works"),
+            Check("disabled_user_is_refused", "After the user was disabled, every credential is refused"),
+            Check("removed_user_is_refused", "After the user was removed, every credential is refused"),
+            Check("other_credentials_keep_working", "Credentials that nobody touched keep working"),
+            *_CHANGE_LAST,
+        ),
+        change_steps.credentials, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
+    ),
+    "IAM-TEN-012": Scenario(
+        "Withdrawn and replaced policies",
+        "Does access stop when an administrator takes a policy from a user, or replaces its text by a narrower one? After each change the "
+        "user's own credential, an access key and a temporary login are tried again, after the first one also links signed before.",
+        _CHANGE_LIMITS, ("IAM-TENANCY",), (*_CHANGE_ALL, "ListObjectsV2"),
+        (
+            Check("withdrawn_policy_ends_access", "After the policy was taken from the user, every credential is refused"),
+            Check("replaced_policy_ends_writes", "After the policy became read-only, writing is refused to every credential"),
+            Check("replaced_policy_still_allows_reads", "Reading still works then"),
+            *_CHANGE_LAST,
+        ),
+        change_steps.policies, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
     ),
     "REPL-BKT-001": Scenario(
         "Files are copied to the other cluster",

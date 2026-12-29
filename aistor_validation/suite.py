@@ -26,9 +26,9 @@ FIRST = (PROBE_ID, OBJECT_ID, CANCEL_ID)  # the others rely on what these show
 
 
 def scenarios_to_run(simulated: bool) -> list[str]:
-    """Tests on two clusters are left out: they need another profile, and a confirmation for each run."""
+    """Tests with a risk are left out: each run needs a confirmation of its own, and some another profile or a second tool."""
     allowed = [name for name, s in SCENARIOS.items()
-               if s.steps and s.on_real_cluster and not s.two_clusters and (s.in_fake or not simulated)]
+               if s.steps and s.on_real_cluster and s.risk is None and (s.in_fake or not simulated)]
     return [name for name in FIRST if name in allowed] + [name for name in allowed if name not in FIRST]
 
 

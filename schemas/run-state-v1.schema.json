@@ -427,6 +427,60 @@
         }
       }
     },
+    "identity_cleanup": {
+      "enum": [
+        "CONFIRMED",
+        "NOT_CONFIRMED"
+      ]
+    },
+    "access_changes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change",
+          "tried",
+          "expected",
+          "requests",
+          "last_answer",
+          "last_accepted_after_seconds"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tried": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected": {
+            "enum": [
+              "refused",
+              "works",
+              "either"
+            ]
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_answer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "last_accepted_after_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      }
+    },
     "temporary_logins": {
       "type": "array",
       "minItems": 1,

@@ -4,8 +4,9 @@
     .venv/bin/python tools/no_internet.py --profile <profile> -- run-all --profile <profile> ...
 
 The kernel drops all other IP traffic of the command and its children, including DNS and this host's own
-addresses. With --outage-tool it starts tools/replication_outage.py instead. The cluster's name must therefore be in /etc/hosts. Nothing starts if a cluster has a public
-address or if the block does not work. Other programs on this host are not affected.
+addresses. The cluster's name must therefore be in /etc/hosts. Nothing starts if a cluster has a public address or if
+the block does not work. Other programs on this host are not affected. With --outage-tool it starts
+tools/replication_outage.py instead, and with --identity-tool tools/identity_changes.py.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ PRIVATE = [ipaddress.ip_network(network) for network in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")]
 
 
-PROGRAMS = {"framework": ["-m", "aistor_validation"], "outage": [str(Path(__file__).resolve().with_name("replication_outage.py"))]}
+PROGRAMS = {"framework": ["-m", "aistor_validation"], "outage": [str(Path(__file__).resolve().with_name("replication_outage.py"))],
+            "identity": [str(Path(__file__).resolve().with_name("identity_changes.py"))]}
 
 
 class Refused(Exception):
@@ -81,7 +83,11 @@ def main() -> int:
         os.execv(sys.executable, [sys.executable, *program, *sys.argv[5:]])
     parser = argparse.ArgumentParser(description="Run a framework command that can reach only the profile's clusters")
     parser.add_argument("--profile", type=Path, required=True)
-    parser.add_argument("--outage-tool", action="store_true", help="start tools/replication_outage.py instead of the framework")
+    other = parser.add_mutually_exclusive_group()
+    other.add_argument("--outage-tool", action="store_const", const="outage", dest="program", default="framework",
+                       help="start tools/replication_outage.py instead of the framework")
+    other.add_argument("--identity-tool", action="store_const", const="identity", dest="program", default="framework",
+                       help="start tools/identity_changes.py instead of the framework")
     parser.add_argument("command", nargs="+", help="after --: arguments for aistor_validation")
     args = parser.parse_args()
     try:
@@ -100,7 +106,7 @@ def main() -> int:
         "systemd-run", "--scope", "--quiet", "--collect", "-p", "IPAddressDeny=any",
         *(f"-pIPAddressAllow={address}" for address in allowed),
         "--", sys.executable, os.path.abspath(__file__), "--inside", str(port), str(listener.fileno()),
-        "outage" if args.outage_tool else "framework", *args.command,
+        args.program, *args.command,
     ])
 
 

@@ -22,6 +22,7 @@ from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersi
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
+from .identity import IdentityControl
 from .outage import OutageControl
 from .registry import CLEANUP_ACTIONS, OwnershipViolation, ResourceRegistry, new_ownership_marker, resource_prefix
 from .reporting import build_report, is_clean_pass, write_reports
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-29.3"
+CATALOGUE_REVISION = "2026-12-29.4"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -51,6 +52,8 @@ OUTCOME_BY_CATEGORY = {
     "capacity": ("INCONCLUSIVE", "storage_full"),
     "setup": ("INCONCLUSIVE", "replication_setup_not_as_approved"),
     "outage": ("INCONCLUSIVE", "outage_not_as_planned"),
+    "identity": ("INCONCLUSIVE", "identity_changes_not_as_planned"),
+    "control": ("INCONCLUSIVE", "unrelated_user_was_refused_too"),
     "ignored": ("INCONCLUSIVE", "cluster_ignored_the_other_user"),
     "clocks": ("INCONCLUSIVE", "clocks_differ"),
 }
@@ -131,6 +134,7 @@ class RunEngine:
         peer_probe_run: str | None = None,
         confirmed: dict[str, Any] | None = None,
         outage: OutageControl | None = None,
+        identity: IdentityControl | None = None,
     ):
         """``real_cluster`` is the operator's explicit choice; it must repeat a real cluster's alias.
 
@@ -139,7 +143,8 @@ class RunEngine:
         ``peer`` is the profile's second cluster, for replication. ``real_peer`` and ``peer_probe_run`` are the same for it as
         the two above. Such a run holds the locks of both clusters.
         ``confirmed`` is the content of the confirmation file that a high-risk test needs on real clusters.
-        ``outage`` reaches the tool that interrupts the replication, for the tests that need it.
+        ``outage`` reaches the tool that interrupts the replication, for the tests that need it, and ``identity`` the one
+        that changes users, groups and policies.
         """
         validate_profile(profile)
         target = getattr(adapter, "execution_target", None)
@@ -173,6 +178,7 @@ class RunEngine:
         self.peer_probe_run = None if peer_probe_run is None else validate_run_id(peer_probe_run, known_secrets)
         self.confirmed = confirmed
         self.outage = outage
+        self.identity = identity
         self.limits = profile["environment"]["limits"]
         self.adapter.request_timeout_seconds = self.limits["request_timeout_seconds"]
         self.output_dir = Path(output_root) / self.run_id
@@ -328,6 +334,10 @@ class RunEngine:
             raise RunConflict("name the directory of tools/replication_outage.py with --outage-control, only for a test with an outage")
         if self.outage and not self.outage.is_ready():
             raise RunConflict("start tools/replication_outage.py first; its directory must be private and unused")
+        if self.scenario.identity != (self.identity is not None):
+            raise RunConflict("name the directory of tools/identity_changes.py with --identity-control, only for a test that needs it")
+        if self.identity and not self.identity.is_ready():
+            raise RunConflict("start tools/identity_changes.py first; its directory must be private and unused")
         if self.peer and self._needs_probe() and self.peer_probe_run is None:
             raise RunConflict(f"name a passing {PROBE_ID} run on the second cluster with --peer-probe-run first")
         if self._needs_probe() and self.probe_run is None:
@@ -657,6 +667,11 @@ class RunEngine:
             raise
         self.registry.set_state(resource_id, state, unanswered_change_utc=None)
         return response
+
+    def _note_unanswered(self, resource_type: str, name: str) -> None:
+        """One of several changes that were sent together got no answer, so it may still take effect."""
+        resource_id = self._owned_in_state(resource_type, name, "CREATE_CONFIRMED")
+        self.registry.set_state(resource_id, "CREATE_CONFIRMED", unanswered_change_utc=utc_now())
 
     def _complete_upload(self, name: str, action: Callable[[], Any], into: str = "object", **fields: Any) -> None:
         """Turn an upload into an object, or into a "replicated" file. Only success ends the upload; after a refusal it must still be there."""

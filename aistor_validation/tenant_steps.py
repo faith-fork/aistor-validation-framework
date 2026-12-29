@@ -15,6 +15,7 @@ from .errors import AdapterError, PermissionDenied, ProductError, ResourceAlread
 
 if TYPE_CHECKING:
     from .engine import RunEngine
+    from .s3_adapter import S3Adapter
 
 A, B, READER, KEEPER = "tenant-a", "tenant-b", "tenant-a-reader", "tenant-a-keeper"
 REFUSED, WORKED = "refused", "worked"
@@ -42,6 +43,18 @@ def _answer(send: Send) -> str:
     return WORKED
 
 
+def _read_by_link(s3: S3Adapter, bucket: str, key: str, signature: str) -> None:
+    answer = s3.use_link("GET", bucket, key, signature)
+    if answer["status"] == 200:
+        return
+    code = re.search(rb"<Code>([A-Za-z]{3,64})</Code>", answer["body"])
+    error = PermissionDenied if answer["status"] in (401, 403) else ProductError
+    refusal = error("the service refused the link")
+    refusal.refused = True
+    refusal.code = code[1].decode() if code else "UnclearAnswer"
+    raise refusal
+
+
 class _User:
     """Requests of one user. Each is recorded with the user's name, and changes go through the engine's ownership rules."""
 
@@ -67,19 +80,7 @@ class _User:
 
     def open_link(self, bucket: str, key: str) -> None:
         signature = self.s3.presign("GET", bucket, key, LINK_LIFETIME)
-
-        def send() -> None:
-            answer = self.s3.use_link("GET", bucket, key, signature)
-            if answer["status"] == 200:
-                return
-            code = re.search(rb"<Code>([A-Za-z]{3,64})</Code>", answer["body"])
-            error = PermissionDenied if answer["status"] in (401, 403) else ProductError
-            refusal = error("the service refused the link")
-            refusal.refused = True
-            refusal.code = code[1].decode() if code else "UnclearAnswer"
-            raise refusal
-
-        self.ask("PresignedGetObject", f"{bucket}/{key}", send)
+        self.ask("PresignedGetObject", f"{bucket}/{key}", lambda: _read_by_link(self.s3, bucket, key, signature))
 
     def put(self, bucket: str, key: str, body: bytes) -> None:
         self.run._create("object", f"{bucket}/{key}", "PutObject",

@@ -62,7 +62,7 @@ Check **both** outcomes. Only `PASS` with `SUCCEEDED` or `NOT_REQUIRED` is a cle
 
 ## Confirm a high-risk run
 
-Tests on two clusters are high-risk. On real clusters each such run needs a confirmation, which is valid for 60 minutes and for that one run. **Only the person who accepts the risk decides this.** An agent may run the command only after that person has agreed to exactly this run.
+Tests on two clusters, and tests that change users, are high-risk. On real clusters each such run needs a confirmation, which is valid for 60 minutes and for that one run. **Only the person who accepts the risk decides this.** An agent may run the command only after that person has agreed to exactly this run.
 
 ```sh
 .venv/bin/python tools/no_internet.py --profile <profile> -- confirm --profile <profile> --output-dir <runs> \
@@ -72,7 +72,7 @@ Tests on two clusters are high-risk. On real clusters each such run needs a conf
 
 It only reads from the clusters. It does not check the two probe runs; `run` does. Check what it prints, then start `run` with the same scenario, run ID and output directory and with `--confirmation <new-file>`. If a cluster was upgraded or the 60 minutes are over, the test is `SKIPPED` with `confirmation_not_valid`; confirm a new run ID. `reconcile` needs no confirmation.
 
-The critical tests with an [outage](../testing/bucket-replication-plan.md#run-one) also need `tools/replication_outage.py` and `--outage-control`.
+The critical tests with an [outage](../testing/bucket-replication-plan.md#run-one) also need `tools/replication_outage.py` and `--outage-control`. The tests of [withdrawn permissions](../testing/tenant-credentials-plan.md#run-one) need `tools/identity_changes.py` and `--identity-control`; they have one cluster, so leave out `--real-peer`.
 
 ## Stop a run
 
@@ -170,7 +170,7 @@ Put `tools/no_internet.py --profile <profile> --` in front of a command to let i
   --real-cluster <alias> --output-dir .local/runs --summary-id <name>
 ```
 
-The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers the traffic of this one command, not other programs on the host. With `--outage-tool` it starts `tools/replication_outage.py` instead of the framework. A local service that the command asks through a socket file, such as a name cache, could still send a request of its own.
+The kernel drops everything else that the command sends, including DNS. It needs root and systemd, and the cluster's name in `/etc/hosts`. It starts nothing if the cluster has a public address or if its own check finds that the block does not work. It covers the traffic of this one command, not other programs on the host. With `--outage-tool` it starts `tools/replication_outage.py` instead of the framework, and with `--identity-tool` `tools/identity_changes.py`. A local service that the command asks through a socket file, such as a name cache, could still send a request of its own.
 
 ### Run every test, with one summary page
 

@@ -24,9 +24,10 @@ from .engine import DEFAULT_SETTLE_SECONDS, RUNNABLE, SCENARIO_ID, InvalidRunId,
 from .errors import AdapterError
 from .evidence import sanitize
 from .fake_s3 import PersistentFakeS3Adapter
+from .identity import IdentityControl
 from .outage import OutageControl
 from .package import PackageError, is_sha256, verify_package
-from .reporting import CHECK_LOGIN, is_clean_pass
+from .reporting import checks_by_hand, is_clean_pass
 from .runner import RunnerRefused, runner_id_sha256
 from .scenarios import SCENARIOS
 from .suite import run_all, validate_summary_id
@@ -86,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--confirmed-by", required=True, help="label of the person who accepts the risk")
     confirm.add_argument("--confirmation", type=Path, metavar="FILE", required=True, help="file to create")
     run.add_argument("--outage-control", type=Path, metavar="DIR", help="directory of tools/replication_outage.py; needed for a test with an outage")
+    run.add_argument("--identity-control", type=Path, metavar="DIR", help="directory of tools/identity_changes.py; needed for a test that changes users")
     run.add_argument("--run-id", help="optional run ID; generated when omitted")
     run.add_argument(
         "--simulated-identity",
@@ -326,6 +328,7 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         peer_probe_run=getattr(args, "peer_probe_run", None),
         confirmed=confirmed,
         outage=OutageControl(args.outage_control) if getattr(args, "outage_control", None) else None,
+        identity=IdentityControl(args.identity_control) if getattr(args, "identity_control", None) else None,
     )
     if args.command == "confirm":
         document = engine.confirm(args.confirmed_by)
@@ -360,8 +363,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
             output.known_secrets = engine.known_secrets  # a test can make new logins
         code = 130 if result["run_status"] == "CANCELLED" else 0 if is_clean_pass(result) else 1
         extra = {key: result[key] for key in ("replication_recovery",) if key in result}
-        if result["reason"] == "outage_not_as_planned":
-            extra["check_now"] = CHECK_LOGIN
+        if by_hand := checks_by_hand(result):
+            extra["check_now"] = by_hand
     output.emit(
         {
             "run_id": engine.run_id,

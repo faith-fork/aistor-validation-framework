@@ -57,7 +57,8 @@ class NoInternetTests(unittest.TestCase):
                 patch("os.close"), patch.object(guard, "blocked", return_value=True), self.assertRaises(SystemExit):
             guard.main()
         self.assertEqual(start.call_args.args[1][1:], [str(ROOT / "tools/replication_outage.py"), "--cluster", "lab-b"])
-        for extra, program in ((("--outage-tool",), "outage"), ((), "framework")):
+        self.assertEqual(guard.PROGRAMS["identity"], [str(ROOT / "tools/identity_changes.py")])
+        for extra, program in ((("--outage-tool",), "outage"), (("--identity-tool",), "identity"), ((), "framework")):
             _, start, _ = self.started(json.dumps(profile("https://10.0.0.9")), *extra)
             command = start.call_args.args[1]
             self.assertIn("IPAddressDeny=any", command)

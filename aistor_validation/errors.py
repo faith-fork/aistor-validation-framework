@@ -127,6 +127,13 @@ class ClocksDiffer(AdapterError):
     category = "clocks"
 
 
+class ControlFailed(AdapterError):
+    """A tenant that nobody changed was refused as well, so a refusal says nothing about the change."""
+
+    code = "ControlFailed"
+    category = "control"
+
+
 class NotOffered(Exception):
     """The cluster does not let a tenant do what the test is about, so there is nothing to test. Holds the reason."""
 

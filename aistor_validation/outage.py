@@ -46,9 +46,14 @@ class OutageControl:
     def is_ready(self) -> bool:
         """The directory is private, and the tool waits in it for its first request."""
         try:
+            return os.listdir(self.directory) == [READY] and self.is_running()
+        except OSError:
+            return False
+
+    def is_running(self) -> bool:
+        try:
             status = os.lstat(self.directory)
-            if not (stat.S_ISDIR(status.st_mode) and status.st_uid == os.geteuid() and not status.st_mode & 0o077
-                    and os.listdir(self.directory) == [READY]):
+            if not (stat.S_ISDIR(status.st_mode) and status.st_uid == os.geteuid() and not status.st_mode & 0o077):
                 return False
             with open(self.directory / READY, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
                 fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)

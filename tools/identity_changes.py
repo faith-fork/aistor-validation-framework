@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Make and change one user, one group and two policies for a test, on its request, and remove them whatever happens.
+
+    .venv/bin/python tools/no_internet.py --profile <profile> --identity-tool -- \\
+        --profile <profile> --cluster <its alias> --control <new directory under /run>
+
+It uses the administrator's mc alias that has the cluster's name. Start it first, then the test with --identity-control and
+the same directory. The test can ask only for the steps in STEPS below. It cannot name a user or send a policy: every name
+comes from ten random digits that this tool chooses, and a policy can only have one of the three texts below. If one of the names exists
+already, nothing is made.
+
+Everything is removed when the test asks, after --max-seconds, when a step fails, or when this tool is stopped, also by a
+closed terminal. After kill -9 or a crash of the host, run it with --finish instead of --control: it removes what its own record
+names, and nothing else. Until then the user can reach only the test bucket of its run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from aistor_validation.atomicio import atomic_write_json, durable_unlink  # noqa: E402
+from aistor_validation.config import ProfileError, load_profile  # noqa: E402
+from aistor_validation.identity import IDENT, user_name  # noqa: E402
+from aistor_validation.outage import EARLY, READY, create  # noqa: E402
+from replication_outage import _write, say  # noqa: E402  its neighbour; a stopped or closed terminal never holds it up
+
+
+RECORDS = Path("/root/.config/aistor-validation/identity-changes")
+ATTEMPTS = 5
+KEY_SECONDS = 7200  # an access key ends by itself, whatever happens to this program
+MAX_KEYS = 20
+FULL, READ_ONLY, NO_DELETE = "full", "read-only", "no-delete"
+UNCLEAR = re.compile(r"Internal|Timeout|Busy|SlowDown|Unavailable|NotInitialized|Unknown|TooManyRequests")
+ABSENT = {"user": "XMinioAdminNoSuchUser", "group": "XMinioAdminNoSuchGroup", "policy": "XMinioAdminNoSuchPolicy"}
+NOT_OFFERED = "XMinioTokenRevokeNotEnabled"
+
+_stopped = False  # a signal only sets this, so that it can never skip the cleanup
+
+
+class Failed(Exception):
+    """``code`` is the cluster's own, and only given if it clearly refused."""
+
+    def __init__(self, text: str, code: str | None = None):
+        super().__init__(text)
+        self.code = code
+
+
+def policy(kind: str, ident: str) -> dict[str, Any]:
+    """The only three texts this tool can write. They cover the test bucket of one run and no administrator's request."""
+    bucket, files = f"arn:aws:s3:::{user_name(ident)}-*", f"arn:aws:s3:::{user_name(ident)}-*/avf-*"
+    if kind == NO_DELETE:
+        return _document(("Deny", ["s3:DeleteObject", "s3:DeleteObjectTagging"], files))
+    if kind == READ_ONLY:
+        return _document(("Allow", ["s3:ListBucket"], bucket), ("Allow", ["s3:GetObject"], files))
+    if kind == FULL:
+        return _document(
+            ("Allow", ["s3:ListBucket"], bucket),
+            ("Allow", ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectTagging", "s3:GetObject", "s3:PutObject"], files))
+    raise ValueError("unknown policy")
+
+
+def _document(*statements: tuple[str, list[str], str]) -> dict[str, Any]:
+    return {"Version": "2012-10-17", "Statement": [{"Effect": e, "Action": a, "Resource": [r]} for e, a, r in statements]}
+
+
+class Changes:
+    """The user, group, policies and keys of one ident. Nothing here takes a name from outside."""
+
+    def __init__(self, cluster: str, ident: str, keys: int, answer_seconds: float, save: Callable[[Changes], None] = lambda _: None):
+        if not IDENT.fullmatch(ident) or not 0 <= keys <= MAX_KEYS:
+            raise ValueError("not a record of this tool")
+        self.cluster, self.ident, self.keys, self.save = cluster, ident, keys, save
+        self.answer_seconds = answer_seconds
+        self.name = user_name(ident)
+        self.policies = {kind: f"{self.name}-{kind}" for kind in (FULL, NO_DELETE)}
+        self.unclear = False  # whether a change may still take effect
+        self.before: Any = None
+
+    # -- requests ------------------------------------------------------------------
+
+    def mc(self, *arguments: str, change: bool = True, given: str = "") -> list[dict[str, Any]]:
+        """Its output can hold secrets and other people's names, so it is never shown."""
+        try:
+            result = subprocess.run(["mc", "--json", "admin", *arguments], capture_output=True, input=given.encode(),
+                                    timeout=self.answer_seconds, start_new_session=True)  # Ctrl-C must not reach mc
+            answer = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+            errors = [each for each in answer if each["status"] != "success"]
+        except Exception:  # whatever it is, the cleanup must still run
+            self.unclear |= change
+            raise Failed(f"mc admin {arguments[0]} {arguments[1]} gave no clear answer") from None
+        if result.returncode == 0 and not errors:
+            return answer
+        try:
+            code = errors[0]["error"]["cause"]["error"]["Code"]
+            clear = re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,63}", code) and not UNCLEAR.search(code)
+        except (IndexError, KeyError, TypeError):
+            clear = None
+        if not clear:
+            self.unclear |= change
+            raise Failed(f"mc admin {arguments[0]} {arguments[1]} gave no clear answer")
+        raise Failed(f"mc admin {arguments[0]} {arguments[1]} was refused: {code}", code)
+
+    def exists(self, kind: str, name: str) -> bool:
+        """Only the cluster's own "there is no such" counts as absent."""
+        try:
+            answer = self.mc(kind, "info", self.cluster, name, change=False)
+        except Failed as exc:
+            if exc.code == ABSENT[kind]:
+                return False
+            raise
+        if len(answer) != 1 or name not in (answer[0].get("accessKey"), answer[0].get("groupName"), answer[0].get("policy")):
+            raise Failed(f"the answer about a {kind} is not clear")
+        return True
+
+    def lists(self) -> Any:
+        """Names of others, kept only in memory. The date of a user is left out, because it is no fact about the user."""
+        users = self.mc("user", "list", self.cluster, change=False)
+        groups = self.mc("group", "list", self.cluster, change=False)
+        policies = self.mc("policy", "list", self.cluster, change=False)
+        return (
+            sorted(json.dumps({k: v for k, v in user.items() if k != "updatedAt"}, sort_keys=True) for user in users),
+            sorted(name for each in groups for name in each.get("groups") or []),
+            sorted(each["policy"] for each in policies))
+
+    def write_policy(self, name: str, kind: str) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as file:
+            json.dump(policy(kind, self.ident), file)
+            file.flush()
+            self.mc("policy", "create", self.cluster, name, file.name)
+
+    def set_secret(self) -> dict[str, Any]:
+        """For a new user, or for the same user again: mc then replaces the secret. Not on the command line, where others see it."""
+        secret = secrets.token_hex(20)
+        self.mc("user", "add", self.cluster, given=f"{self.name}\n{secret}\n")
+        return {"access_key": self.name, "secret_key": secret}
+
+    # -- the steps -----------------------------------------------------------------
+
+    def create(self) -> dict[str, Any]:
+        """The group comes with "join-group"; it is looked for here, because all names must be free."""
+        wanted = [("user", self.name), ("group", self.name), *(("policy", name) for name in self.policies.values())]
+        if any(self.exists(kind, name) for kind, name in wanted):
+            raise Failed("a name is taken")
+        self.before = self.lists()
+        self.save(self)  # from here on, something with these names may exist
+        for kind, name in self.policies.items():
+            self.write_policy(name, kind)
+        return self.set_secret()
+
+    def new_key(self) -> dict[str, Any]:
+        if self.keys >= MAX_KEYS:
+            raise Failed("too many keys")
+        self.keys += 1
+        self.save(self)
+        key = self.key()
+        made = self.mc("accesskey", "create", self.cluster, self.name, "--access-key", key, "--expiry-duration", f"{KEY_SECONDS}s")
+        if len(made) != 1 or made[0].get("accessKey") != key or not isinstance(made[0].get("secretKey"), str):
+            raise Failed("the new key was not confirmed")
+        return {"access_key": key, "secret_key": made[0]["secretKey"]}
+
+    def key(self) -> str:
+        """The newest one."""
+        if not self.keys:
+            raise Failed("there is no key")
+        return f"{self.name}{self.keys:02}"
+
+    def attach(self, verb: str, kind: str, to: str) -> None:
+        self.mc("policy", verb, self.cluster, self.policies[kind], f"--{to}", self.name)
+
+    def revoke(self) -> dict[str, Any]:
+        """A server does this only if its operator switched it on."""
+        try:
+            self.mc("accesskey", "sts-revoke", self.cluster, self.name, "--all")
+        except Failed as exc:
+            if exc.code != NOT_OFFERED:
+                raise
+            return {"offered": False}
+        return {"offered": True}
+
+    STEPS: dict[str, Callable[[Changes], dict[str, Any] | None]] = {
+        "create": create,
+        "give-group-full": lambda self: self.attach("attach", FULL, "group"),
+        "give-group-no-delete": lambda self: self.attach("attach", NO_DELETE, "group"),
+        "take-group-no-delete": lambda self: self.attach("detach", NO_DELETE, "group"),
+        "give-user-full": lambda self: self.attach("attach", FULL, "user"),
+        "take-user-full": lambda self: self.attach("detach", FULL, "user"),
+        "join-group": lambda self: self.mc("group", "add", self.cluster, self.name, self.name) and None,
+        "leave-group": lambda self: self.mc("group", "remove", self.cluster, self.name, self.name) and None,
+        "disable-group": lambda self: self.mc("group", "disable", self.cluster, self.name) and None,
+        "make-full-read-only": lambda self: self.write_policy(self.policies[FULL], READ_ONLY),
+        "new-key": new_key,
+        "disable-key": lambda self: self.mc("accesskey", "disable", self.cluster, self.key()) and None,
+        "delete-key": lambda self: self.mc("accesskey", "remove", self.cluster, self.key()) and None,
+        "revoke-temporary": revoke,
+        "new-secret": set_secret,
+        "disable-user": lambda self: self.mc("user", "disable", self.cluster, self.name) and None,
+        "enable-user": lambda self: self.mc("user", "enable", self.cluster, self.name) and None,
+        "remove-user": lambda self: self.mc("user", "remove", self.cluster, self.name) and None,
+    }
+
+    # -- the end -------------------------------------------------------------------
+
+    def remove(self) -> None:
+        """Everything of this ident that is there. The order matters: AIStor keeps a policy that is in use, and a group with
+        members, so a group that someone else has joined stays. A disabled key is reported as missing although it is there, so the user's own list decides about keys.
+        """
+        if self.exists("user", self.name):
+            for key in self.listed_keys():
+                self.mc("accesskey", "remove", self.cluster, key)
+            self.end_temporary_logins()
+            if self.listed_keys():
+                raise Failed("a key is still there")
+        if self.exists("group", self.name):
+            if self.name in (self.mc("group", "info", self.cluster, self.name, change=False)[0].get("members") or []):
+                self.mc("group", "remove", self.cluster, self.name, self.name)
+            self.mc("group", "remove", self.cluster, self.name)
+        if self.exists("user", self.name):
+            self.mc("user", "remove", self.cluster, self.name)
+        for name in self.policies.values():
+            if self.exists("policy", name):
+                self.mc("policy", "remove", self.cluster, name)
+        left = [("user", self.name), ("group", self.name), *(("policy", name) for name in self.policies.values())]
+        if any(self.exists(kind, name) for kind, name in left):
+            raise Failed("something is still there")
+
+    def end_temporary_logins(self) -> None:
+        """A clear refusal is no reason to stop: they end with the user, and by themselves."""
+        try:
+            self.revoke()
+        except Failed as exc:
+            if exc.code is None:
+                raise
+
+    def listed_keys(self) -> list[str]:
+        """The user was made by this tool, so every key of it is ours too."""
+        answer = self.mc("accesskey", "list", self.cluster, self.name, change=False)
+        try:
+            return [entry["accessKey"] for each in answer if each["user"] == self.name for entry in each["svcaccs"] or []]
+        except (KeyError, TypeError):
+            raise Failed("the list of keys is not clear") from None
+
+    def finish(self, late_seconds: float) -> bool:
+        """Until all is gone, and for ``late_seconds`` again after an unclear answer, which may still take effect."""
+        start = time.monotonic()
+        failures, deadline = 0, start + (late_seconds if self.unclear else 0)
+        while True:
+            self.unclear = False
+            try:
+                self.remove()
+                good = True
+            except Failed as exc:
+                say(str(exc))
+                good = False
+                failures += 1
+            now = time.monotonic()
+            if self.unclear:
+                deadline = now + late_seconds
+            if good and now >= deadline:
+                return True
+            if failures >= ATTEMPTS and now >= start + 2 * late_seconds:
+                return False
+            time.sleep(min(2 ** failures, 10) if not good else 2)
+
+    def compare(self) -> str:
+        if self.before is None:
+            return "not compared"
+        try:
+            return "same" if self.lists() == self.before else "different"
+        except (Failed, KeyError, TypeError):
+            return "not compared"
+
+
+# -- records -----------------------------------------------------------------------
+
+
+def record_path(records: Path, cluster: str) -> Path:
+    return records / f"{cluster}.json"  # one for each cluster, so a second start must first deal with it
+
+
+def save_record(path: Path, changes: Changes) -> None:
+    atomic_write_json(path, {"schema_version": 1, "cluster": changes.cluster, "ident": changes.ident, "keys": changes.keys})
+
+
+def read_record(path: Path, cluster: str, answer_seconds: float) -> Changes:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if set(document) != {"schema_version", "cluster", "ident", "keys"} or document["schema_version"] != 1 or document["cluster"] != cluster:
+            raise ValueError
+        return Changes(cluster, document["ident"], document["keys"], answer_seconds)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise Failed("the record cannot be used") from None
+
+
+# -- the program -------------------------------------------------------------------
+
+
+def stop(*_: object) -> None:
+    global _stopped
+    _stopped = True
+
+
+def in_memory(directory: Path, mounts: str) -> bool:
+    """Whether files there are gone after a restart of the host."""
+    found = ("", "")
+    for line in mounts.splitlines():
+        place, kind = line.split()[1:3]
+        if directory == Path(place) or Path(place) in directory.parents:
+            found = max(found, (place, kind), key=lambda each: len(each[0]))
+    return found[1] in ("tmpfs", "ramfs")
+
+
+def check_cluster(changes: Changes, expected: str) -> None:
+    """The administrator's alias must lead to the cluster of the profile."""
+    answer = changes.mc("info", changes.cluster, change=False)
+    try:
+        good = answer[0]["info"]["deploymentID"] == expected
+    except (IndexError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise Failed("the mc alias does not lead to the cluster of this profile")
+
+
+def next_request(control: Path, number: int, deadline: float) -> str | None:
+    """The name of the step, or None if it is time to end."""
+    while not _stopped and time.monotonic() < deadline:
+        for path in control.glob(f"{number:02}.*.wanted"):
+            return path.name.split(".")[1]
+        time.sleep(0.05)
+    return None
+
+
+def answer(control: Path, number: int, step: str, content: dict[str, Any]) -> None:
+    """The name appears only when the content is complete."""
+    path = control / f"{number:02}.{step}.done"
+    with open(control / "answer.tmp", "x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW, 0o600)) as file:
+        json.dump(content, file)
+    os.rename(control / "answer.tmp", path)
+
+
+def serve(changes: Changes, control: Path, record: Path, wait_seconds: int, max_seconds: int, late_seconds: int) -> int:
+    number, asked, deadline = 0, False, time.monotonic() + wait_seconds
+    try:
+        while True:
+            number += 1
+            step = next_request(control, number, deadline)
+            if step is None:
+                say("stopped" if _stopped else "the time is up")
+                break
+            if step == "finish" and number > 1:
+                asked = True
+                break
+            if step not in Changes.STEPS or (step == "create") != (number == 1):
+                say("the test asked for something else")
+                break
+            if step == "create":
+                deadline = time.monotonic() + max_seconds
+            more = Changes.STEPS[step](changes) or {}
+            answer(control, number, step, {"made_at": time.monotonic(), "ident": changes.ident, **more})
+            say(f"made: {step}")
+    except Failed as exc:
+        say(f"failed: {exc}")
+    except Exception as exc:
+        say(f"failed: {type(exc).__name__}")
+    finally:
+        if not asked:
+            _quietly(lambda: create(control / EARLY))  # first, so that the test cannot miss it
+        _quietly(lambda: [path.unlink() for path in (*control.glob("*.done"), *control.glob("*.tmp"))])  # they hold secrets
+        code = end(changes, record, late_seconds)
+        if asked:
+            _quietly(lambda: create(control / EARLY) if code else answer(control, number, "finish", {"lists": changes.compare()}))
+    return code if asked or code else 1
+
+
+def end(changes: Changes, record: Path, late_seconds: float) -> int:
+    if not record.exists():
+        say("nothing was made")
+        return 0
+    say("removing the user, the group, the policies and the keys")
+    if not changes.finish(late_seconds):
+        say(f"{changes.name} MAY STILL BE THERE, as a user, a group, or the start of a policy's name. Run this tool with --finish.", seconds=60)
+        return 3
+    durable_unlink(record)
+    say("everything is removed")
+    return 0
+
+
+def _quietly(action: Callable[[], Any]) -> None:
+    try:
+        action()
+    except OSError:
+        pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Change this tool's own user, group and policies when a test asks for it, and remove them whatever happens")
+    parser.add_argument("--profile", type=Path, required=True, help="the profile of the test; its first cluster is used")
+    parser.add_argument("--cluster", required=True, help="repeat the cluster's alias; the administrator's mc alias must have the same name")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--control", type=Path, help="directory to create, in memory; name it in --identity-control too")
+    what.add_argument("--finish", action="store_true", help="only remove what an earlier start left behind")
+    parser.add_argument("--records", type=Path, default=RECORDS, help="private directory for the record that --finish needs")
+    parser.add_argument("--max-seconds", type=int, default=5400, help="longest time from the first change to the end")
+    parser.add_argument("--wait-seconds", type=int, default=1200, help="how long to wait for the first request")
+    parser.add_argument("--answer-seconds", type=int, default=20, help="how long each mc command may take")
+    parser.add_argument("--late-seconds", type=int, default=180, help="how long to watch after an unclear answer")
+    args = parser.parse_args()
+    threading.Thread(target=_write, daemon=True).start()
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+        signal.signal(number, stop)
+    for number in (signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU):  # a suspended tool could not end anything
+        signal.signal(number, signal.SIG_IGN)
+    os.umask(0o077)
+    try:
+        profile, _ = load_profile(args.profile)
+        cluster = profile["environment"]["clusters"][0]
+        if cluster["alias"] != args.cluster or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", args.cluster):
+            raise Failed("--cluster must repeat the alias of the profile's first cluster")
+        if profile["environment"].get("environment_disposition") != "DISPOSABLE":
+            raise Failed("the profile must be DISPOSABLE, with its attestation")
+        if not 1 <= args.max_seconds <= 7200 or not 1 <= args.answer_seconds <= 60 or not 0 <= args.late_seconds <= 3600:
+            raise Failed("--max-seconds must be between 1 and 7200, --answer-seconds between 1 and 60, --late-seconds between 0 and 3600")
+        args.records.mkdir(mode=0o700, exist_ok=True)
+        record = record_path(args.records, args.cluster)
+        # Two tools at once would share one record. The lock ends with this process.
+        guard = open(args.records / f"{args.cluster}.lock", "a", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW, 0o600))
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failed("this tool runs already for this cluster") from None
+        if args.finish:
+            if not record.exists():
+                say("nothing is left behind")
+                return 0
+            changes = read_record(record, args.cluster, args.answer_seconds)
+            check_cluster(changes, cluster["expected_identity"])
+            changes.unclear = True  # nobody knows how the earlier start ended
+            return end(changes, record, args.late_seconds)
+        if record.exists():
+            raise Failed("an earlier start left something behind; run this tool with --finish first")
+        changes = Changes(args.cluster, secrets.token_hex(5), 0, args.answer_seconds, lambda each: save_record(record, each))
+        check_cluster(changes, cluster["expected_identity"])
+        control = args.control.resolve()
+        if not in_memory(control, Path("/proc/self/mounts").read_text(encoding="utf-8")):
+            raise Failed("--control must be a directory in memory, for example under /run")
+        control.mkdir(mode=0o700)
+        create(control / READY)
+        alive = open(control / READY, "rb")
+        fcntl.flock(alive, fcntl.LOCK_EX | fcntl.LOCK_NB)  # kept until this process ends: the test checks it
+    except (Failed, ProfileError, OSError, KeyError) as exc:
+        say(f"refused: {exc if isinstance(exc, (Failed, ProfileError)) else 'a file or directory cannot be used'}")
+        return 2
+    say("ready; nothing is changed yet")
+    return serve(changes, control, record, args.wait_seconds, args.max_seconds, args.late_seconds)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

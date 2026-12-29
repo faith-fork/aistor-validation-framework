@@ -87,13 +87,13 @@ The first IAM profile uses AIStor built-in users. Keycloak/OIDC is deferred. `te
 | IAM-TEN-003 | Tenant A denied access to B | Direct list/read/write/head/delete/copy attempts | smoke, full | medium |
 | IAM-TEN-004 | Names that could confuse the tenant boundary | A similar tenant name, the own bucket's name as a folder elsewhere, and dot segments, plain and as percent codes in the name | full | medium |
 | IAM-TEN-005 | Explicit deny overrides allow | Policy composition and no-side-effect verification | full | medium |
-| IAM-TEN-006 | Permissions through a group | Allow and deny through a group, leaving it, and a disabled group | full | medium |
-| IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | high |
+| IAM-TEN-006 | Permissions through a group | Allow and deny through a group, leaving it, and a disabled group | full | critical |
+| IAM-TEN-007 | Credential rotation and revocation | A key disabled or deleted, temporary logins revoked, a new secret, the user disabled and removed | full | critical |
 | IAM-TEN-008 | Built-in STS temporary credential lifecycle | AssumeRole, session policy, session token, expiry, and a login for another user; OIDC STS is deferred | full | medium |
 | IAM-TEN-009 | Configuration-plane isolation | Deny access to bucket policy, tags, create, delete and server information; versioning, encryption, lifecycle, replication and IAM administration later | full | high |
 | IAM-TEN-010 | Access keys of a tenant | Own rights, a restricting and a wider policy, expiry | full | medium |
 | IAM-TEN-011 | A tenant tries to get more rights | A key despite a deny, a key for another user, another user's keys, attaching a policy, a stronger key from a limited login | full | medium |
-| IAM-TEN-012 | Withdrawn permissions | A policy taken away or narrowed, with the time until access stops | full | high |
+| IAM-TEN-012 | Withdrawn permissions | A policy taken away or narrowed, with the time until access stops | full | critical |
 
 IAM setup uses the administrative adapter. All data-plane assertions use tenant-scoped SigV4 credentials. Negative tests must use an independent observer to prove denied requests caused no state change. User/group/policy setup is a planned scenario only; no cluster resources have been created.
 
@@ -203,3 +203,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-29 (`2026-12-29.2`): Built `IAM-TEN-008`, `IAM-TEN-010` and `IAM-TEN-011` with one more fixed user, tested only against the local stand-in and not yet allowed on a real cluster ([plan](tenant-credentials-plan.md)). Added `IAM-TEN-012`; `IAM-TEN-006` now covers groups only.
 - 2026-12-29 (`2026-12-29.3`): After a review of the three tests: a key now lives 16 minutes, because AIStor refuses 15, and the login with a wider policy must work in its own tenant. Two results are inconclusive: clocks that differ, and a request for another user that AIStor ignores.
 - 2026-12-29: The owner allowed `IAM-TEN-008`, `IAM-TEN-010` and `IAM-TEN-011` on a real cluster. All three [passed](tenant-credentials-plan.md#result-of-part-a) once on `cl1miniossl`. `run-all` now includes them and takes about 35 minutes longer; without `tenant-c` in the profile they are skipped.
+- 2026-12-29 (`2026-12-29.4`): Built `IAM-TEN-006`, `IAM-TEN-007` and `IAM-TEN-012` with a separate tool for the changes ([plan](tenant-credentials-plan.md#what-was-built-for-part-b)), tested only against the local stand-in and not yet allowed on a real cluster. All three are now `critical`.

@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. Its three tests [passed](#result-of-part-a) once on `cl1miniossl` on 2026-12-29. Part B is a proposal, with nothing built. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. Its three tests [passed](#result-of-part-a) once on `cl1miniossl` on 2026-12-29. Part B is [built](#what-was-built-for-part-b) but was never run on a cluster; nobody but its author has checked it. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -131,7 +131,7 @@ A small separate tool holds the administrator access, as `tools/replication_outa
 | Rule | Detail |
 |---|---|
 | **A fixed list of steps** | The test asks for a step by its name, such as `disable-user`. It cannot send a user name, a policy or a command |
-| **Only its own things** | The tool makes one user, one group and three policies per run, with random names starting with `avf-chg-`. It changes and removes only those. It never touches an existing user, group or policy, including `avf-runner` and the tenants |
+| **Only its own things** | The tool makes one user, one group and two policies per run, with random names starting with `avf-chg-`. It changes and removes only those. It never touches an existing user, group or policy, including `avf-runner` and the tenants |
 | **Names are saved first** | Before each create, the name goes into the tool's own private file. If the name exists already, the tool stops, because MinIO [overwrites](https://docs.min.io/aistor/reference/cli/admin/mc-admin-policy/mc-admin-policy-create/) an existing policy |
 | **The tool writes the policies** | Three fixed texts: full use, read only, and a `Deny` on deleting. They cover only the run's own test bucket and contain no `admin:` permission |
 | **It ends by itself** | When the test asks, after a time limit, or when it is stopped, it removes the user's keys and temporary credentials, then the user, group and policies, and checks that each is gone |
@@ -178,6 +178,36 @@ After each change, up to four things that worked before are tried again: **the u
 
 (*) MinIO's pages do not say this. It is what a tenant boundary needs, so a different answer is a failure for the owner to look at. "Recorded" means that no source says what is right, and either answer passes.
 
+### What was built for part B
+
+On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. None may run on a real cluster yet, and `run-all` leaves them out.
+
+**Learned from a local AIStor server** (`2026-08-07T18-34-35Z`, no license, no network):
+
+- `mc` reports a **disabled access key as missing**, although it is there. The cleanup therefore trusts only the user's own list of keys.
+- **Revoking temporary logins must be switched on** at the server, with `MINIO_STS_TOKEN_REVOKE`. If a cluster has not done that, this check passes and the report says "not switched on on this cluster". The other checks still show whether temporary logins end with the user.
+- AIStor refuses to delete a policy that is in use, but `mc` then ends without an error code. The tool reads the answer itself.
+- Such a server refuses every S3 request, so it could not show how soon access stops.
+
+**To know when reading a result:**
+
+- Links are tried after most changes. After the group's `Deny`, and after the policy became read-only, they are only checked to still work, because they are links for reading.
+- Lost or unclear answers never count as refused. Access that neither goes on nor is clearly refused for a minute ends as `INCONCLUSIVE`, after seven minutes.
+- The table "When access stopped" has one line for each credential and change.
+
+#### Run one
+
+In a first terminal, with a directory that does not exist yet:
+
+```sh
+.venv/bin/python tools/no_internet.py --profile <profile> --identity-tool -- \
+  --profile <profile> --cluster cl1miniossl --control /run/<new directory>
+```
+
+When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 5 minutes for `IAM-TEN-006` and `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
+
+If the tool does not end with "everything is removed", run the first command again with `--finish` instead of `--control` and its directory.
+
 ## Measuring how soon access stops
 
 - **Start:** when the administrator's command reports success. **Tried:** once per second, each time on a new connection.
@@ -193,15 +223,15 @@ After each change, up to four things that worked before are tried again: **the u
 1. The owner decides the points below.
 2. *Built on 2026-12-29.* Build part A against the stand-in, then an independent review and fixes.
 3. *Done on 2026-12-29.* The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A [runs](#result-of-part-a).
-4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
+4. *Built on 2026-12-29, not yet reviewed.* Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
 **The first run of part A had to show,** because neither a page nor the local server settled it: everything about `AssumeRole`, which error S3 gives for a login that ended or is incomplete, whether the clusters' release treats keys as described above, and how several servers together behave. If something is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
 
 ## Decisions for the owner
 
-1. May a separate tool use your administrator `mc` login, with the fixed list of steps above? *Recommended: yes.* It is needed only for part B.
-2. May that tool create and remove its own users, groups and policies on the lab clusters? *Recommended: yes*, with a confirmation for each run.
+1. *Agreed on 2026-12-29 for building it.* May a separate tool use your administrator `mc` login, with the fixed list of steps above? *Recommended: yes.* It is needed only for part B.
+2. *Agreed on 2026-12-29 for building it.* May that tool create and remove its own users, groups and policies on the lab clusters? *Recommended: yes*, with a confirmation for each run.
 3. How soon must a withdrawn permission stop working? *Recommended:* measure first with the five-minute limit, then set your own.
 4. Will production tenants be allowed to make their own access keys? If not, their policies need the `Deny`, and `IAM-TEN-011` shows whether it works.
 5. *Approved on 2026-12-29, for `cl1miniossl`.* May `avf-tenant-c` be added?

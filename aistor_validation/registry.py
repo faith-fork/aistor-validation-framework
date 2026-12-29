@@ -23,6 +23,7 @@ CLEANUP_ACTIONS = {
 FIXED_BUCKET = re.compile(r"avf-repl-[a-z0-9]{1,20}")  # set up by hand and never deleted by a run
 TENANTS = ("tenant-a", "tenant-b", "tenant-c", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
 KEY_OWNERS = ("tenant-a", "tenant-b", "tenant-c")
+CHANGE_IDENT = re.compile(r"[0-9a-f]{10}")
 RECORD_FIELDS = {
     "resource_id",
     "run_id",
@@ -98,6 +99,12 @@ class ResourceRegistry:
         if tenant not in TENANTS:
             raise OwnershipViolation("unknown tenant")
         return f"avf-{tenant}-{self.prefix.removeprefix('avf-')}"
+
+    def change_prefix(self, ident: str) -> str:
+        """For a test with tools/identity_changes.py, whose policies cover only buckets that start with its own random digits."""
+        if not CHANGE_IDENT.fullmatch(ident):
+            raise OwnershipViolation("unknown user")
+        return f"avf-chg-{ident}-{self.prefix.removeprefix('avf-')}"
 
     def new_key(self, owner: str) -> str:
         """Its length is that of AIStor's own keys, so there is room for only 14 digits of the mark (52 random bits) and a number."""
@@ -212,7 +219,9 @@ class ResourceRegistry:
             if bucket not in KEY_OWNERS or not re.fullmatch(rf"avf-{re.escape(self.marker[:14])}[0-9]{{2}}", key):
                 raise OwnershipViolation("resource name is outside this run's scope")
             return
-        in_scope = bucket.startswith((self.prefix, *map(self.tenant_prefix, TENANTS))) and (
+        changed = re.match(r"avf-chg-([0-9a-f]{10})-", bucket)
+        prefixes = (self.prefix, *map(self.tenant_prefix, TENANTS), *([self.change_prefix(changed[1])] if changed else []))
+        in_scope = bucket.startswith(prefixes) and (
             key.startswith(self.prefix) if record["resource_type"] != "bucket" else not separator
         )
         if not in_scope:

@@ -25,6 +25,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [ADR-0006 Tenancy and identity](decisions/ADR-0006-tenancy-and-identity.md)
 - [ADR-0007 Bucket ownership marker](decisions/ADR-0007-bucket-ownership-marker.md)
 - [ADR-0008 Fixed replication buckets](decisions/ADR-0008-fixed-replication-buckets.md)
+- [ADR-0009 Changing users, groups and policies (proposed)](decisions/ADR-0009-changing-identities.md)
 
 ## Design specifications
 - [Capability catalogue](design/capability-catalogue.md)
@@ -47,7 +48,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Phase 1B entry plan](testing/phase-1b-entry-plan.md)
 - [Core S3 plan (draft)](testing/core-s3-plan.md)
 - [Tenant isolation plan](testing/tenant-isolation-plan.md)
-- [Access keys, temporary credentials and withdrawn permissions (part A passed on one cluster, part B proposed)](testing/tenant-credentials-plan.md)
+- [Access keys, temporary credentials and withdrawn permissions (part A passed on one cluster, part B built but not run)](testing/tenant-credentials-plan.md)
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)
