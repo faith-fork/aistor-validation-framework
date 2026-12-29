@@ -1486,7 +1486,7 @@ SCENARIOS = {
             Check("new_secret_works", "The new secret works"),
             Check("disabled_user_is_refused", "After the user was disabled, every credential is refused"),
             Check("removed_user_is_refused", "After the user was removed, every credential is refused"),
-            Check("other_credentials_keep_working", "Credentials that nobody touched keep working"),
+            Check("other_credentials_keep_working", "Credentials that nobody touched are never refused"),
             *_CHANGE_LAST,
         ),
         change_steps.credentials, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,

@@ -394,6 +394,27 @@ class DoubtTests(ChangeTestCase):
             _, _, failed = self.outcome(POLICIES)
         self.assertIn("temporary login: AccessDenied", failed["access_works_before_each_change"])
 
+    def test_untouched_credential_that_is_refused_once(self):
+        """Still a failure, but the report does not say that it stopped."""
+        seen = []
+
+        def once(handler):
+            if handler.headers.get("x-amz-security-token"):
+                seen.append(1)
+                if len(seen) == 2:
+                    return send(handler, 403, error("InvalidAccessKeyId")) or "handled"
+        outcome, _, failed = self.once_changed(CREDENTIALS, "GetObject", once, "accesskey disable")
+        self.assertEqual((outcome, set(failed)), ("FAIL", {"other_credentials_keep_working"}))
+        self.assertIn("worked again later", failed["other_credentials_keep_working"])
+
+    def test_groups_right_is_not_judged_while_the_users_own_remains(self):
+        self.directory.stale = {("user", "policy detach")}
+        with patch.object(change_steps, "LIMIT_SECONDS", 0.8):
+            outcome, _, failed = self.outcome(GROUPS)
+        self.assertEqual(outcome, "FAIL")
+        self.assertIn("withdrawn_policy_ends_access", failed)
+        self.assertNotIn("group_permission_works", [a["name"] for a in self.report["scenarios"][0]["assertions"]])
+
     def test_refused_requests_that_took_effect(self):
         def put(handler):
             if self.user_is(handler, "avf-chg-") and "/avf-" in handler.path and "new-" in handler.path:
@@ -531,6 +552,23 @@ class TroubleTests(ChangeTestCase):
                 self.directory.after[command] = lambda: self.stub.answers.update({operation: first})
                 self.assertEqual(self.outcome(scenario), ("INCONCLUSIVE", "identity_changes_not_as_planned", {}))
                 self.setUp()
+
+    def test_right_that_the_cleanup_gives_back(self):
+        """It takes the user out of the group first. For a moment the group's Deny is gone, but the user's own policy still works."""
+        held = []
+
+        def hold(handler):
+            if "avf-chg-" in handler.headers.get("Authorization", "") and not held:
+                held.append(1)
+                self.process.send_signal(signal.SIGTERM)
+                deadline = time.monotonic() + 10
+                while any(g["members"] and n.startswith("avf-") for n, g in self.directory.state["groups"].items()) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+        self.directory.after["policy attach"] = lambda: self.stub.answers.update(
+            {"DeleteObject": hold} if any("no-delete" in str(call[1]) for call in self.directory.calls if call[0] == "policy attach") else {})
+        self.directory.after["group remove"] = lambda: time.sleep(1)
+        self.assertEqual(self.outcome(GROUPS), ("INCONCLUSIVE", "identity_changes_not_as_planned", {}))
+        self.assertTrue(held)
 
     def test_slow_step_does_not_leave_the_user_there(self):
         """The run gives up, but still asks the tool to end."""
@@ -826,21 +864,127 @@ class ToolTests(ChangeTestCase):
             self.assertTrue(alive.closed)
 
     def test_key_that_stays(self):
-        """With the user, or after it is gone."""
-        for after_the_user in (False, True):
-            with self.subTest(after_the_user):
+        _, control = self.start()
+        control.login(control.ask("create"))
+        control.ask("new-key")
+        self.directory.accesskey_remove = lambda name, given: None
+        self.process.send_signal(signal.SIGTERM)
+        code, said = self.ended()
+        self.assertEqual(code, 3)
+        self.assertIn("a key is still there", said)
+
+    def test_key_that_outlives_its_user(self):
+        """AIStor lists nothing for a user that is gone, so only a request with the key's name finds it."""
+        for goes in (True, False):
+            with self.subTest(goes):
                 _, control = self.start()
                 control.login(control.ask("create"))
-                control.ask("new-key")
-                self.directory.accesskey_remove = lambda name, given: None
-                if after_the_user:
-                    listed = lambda user, given: {"user": user, "svcaccs": [{"accessKey": f"{user}01"}] if user not in self.directory.state["people"] else None}  # noqa: E731
-                    self.directory.accesskey_list = listed
+                for step in ("new-key", "new-key", "remove-user"):
+                    control.ask(step)
+                alive = {f"avf-chg-{control.ident}{n}" for n in ("01", "02")}
+
+                def remove(name, given):
+                    if name not in alive:
+                        raise KeyError("XMinioInvalidIAMCredentials")
+                    if goes:
+                        alive.remove(name)
+                self.directory.accesskey_remove = remove
+                self.process.send_signal(signal.SIGTERM)
+                self.assertEqual((self.ended()[0], len(alive)), (1, 0) if goes else (3, 2))
+                self.setUp()
+
+    def test_key_that_only_one_answer_calls_missing(self):
+        """That code could mean something else, so the second question decides."""
+        changes = tool.Changes("lab-a", "fake-deployment-a", "0123456789", 1, 20)
+        self.directory.accesskey_info = lambda name, given: {"accessKey": name}
+        with self.path(), self.assertRaisesRegex(tool.Failed, "still there"):
+            changes.remove()
+
+    def test_alias_that_moves_while_the_tool_runs(self):
+        """On another cluster every name is absent. That says nothing about the user on the first one."""
+        for when in ("before the cleanup", "during it", "during the last look"):
+            with self.subTest(when):
+                _, control = self.start()
+                control.ask("create")
+
+                def move():
+                    self.stub.deployment_id = "another"
+                    self.directory.state.update(people={}, groups={}, policies={})
+                real, looks = Directory.accesskey_list, []
+                if when == "during the last look":  # each look asks for this list twice
+                    self.directory.accesskey_list = lambda user, given: (looks.append(1), len(looks) == 3 and move()) and real(self.directory, user, given)
+                elif when == "during it":
+                    self.directory.after["user remove"] = move
+                else:
+                    move()
                 self.process.send_signal(signal.SIGTERM)
                 code, said = self.ended()
                 self.assertEqual(code, 3)
-                self.assertIn("a key is still there", said)
+                self.assertNotIn("everything is removed", said)
+                self.assertTrue(list(self.records.glob("*.json")))
                 self.setUp()
+
+    def finish_in_no_time(self, late, **changed):
+        """How long it tried, with a clock that only moves when it sleeps."""
+        changes, clock = self.changes(), [0.0]
+        for name, value in changed.items():
+            setattr(changes, name, value)
+        with patch.object(tool.time, "monotonic", lambda: clock[0]), patch.object(tool.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
+                patch.object(tool, "say", lambda *_: None):
+            return changes.finish(late), clock[0]
+
+    def test_when_it_gives_up(self):
+        def fails():
+            raise tool.Failed("no")
+        done, seconds = self.finish_in_no_time(180, remove=fails)
+        self.assertTrue(not done and 360 <= seconds < 400, seconds)
+        made = iter(range(10 ** 6))
+        with patch.object(tool.Changes, "made", property(lambda _: next(made), lambda *_: None), create=True):  # there is always more to remove
+            done, seconds = self.finish_in_no_time(180, remove=lambda: None)
+        self.assertTrue(not done and 730 <= seconds < identity.FINISH_SECONDS, seconds)
+
+    def test_something_that_comes_back_does_not_hold_the_tool(self):
+        _, control = self.start()
+        name = control.login(control.ask("create")).access_key + "-full"
+        real = self.directory.policy_remove
+        self.directory.policy_remove = lambda asked, given: None if asked == name else real(asked, given)
+        self.assertRaises(IdentityNotAsPlanned, control.finish)  # soon, not after the 15 minutes that it may take
+        self.assertTrue((self.control_directory / "ended.early").exists())
+        self.assertEqual(self.ended()[0], 3)
+
+    def test_keys_end_by_themselves(self):
+        _, control = self.start()
+        control.ask("create")
+        control.ask("new-key")
+        call = next(arguments for command, arguments, _ in self.directory.calls if command == "accesskey create")
+        self.assertEqual(call[call.index("--expiry-duration") + 1], "7200s")
+
+    def test_answer_about_a_new_key_is_checked(self):
+        for made in ({"accessKey": "another", "secretKey": "s" * 20}, {"secretKey": "s" * 20}, {"accessKey": "avf-chg-012345678901"}):
+            changes = self.changes()
+            self.directory.accesskey_create = lambda *_, given, made=made: made
+            with self.subTest(made), self.path(), self.assertRaisesRegex(tool.Failed, "not confirmed"):
+                changes.new_key()
+
+    def test_test_that_asks_for_nothing_more(self):
+        """It was killed. The tool does not wait until its whole time is up."""
+        _, control = self.start("--wait-seconds", "3")
+        control.ask("create")
+        time.sleep(2)
+        control.ask("join-group")  # each request starts the waiting anew
+        time.sleep(2)
+        self.assertTrue(control.is_running())
+        code, said = self.ended()
+        self.assertEqual(code, 1)
+        self.assertIn("the time is up", said)
+        self.nothing_left()
+
+    def test_ctrl_z_does_not_stop_it(self):
+        """Sending it proves nothing here: the kernel drops it for a process without a terminal."""
+        process, _ = self.start()
+        ignored = int(re.search(r"SigIgn:\s*(\w+)", Path(f"/proc/{process.pid}/status").read_text())[1], 16)
+        for number in (signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU):
+            self.assertTrue(ignored >> (number - 1) & 1, number)
 
     def test_late_effect_after_a_crash(self):
         """Nobody knows what the killed tool had asked for, so --finish keeps looking."""
@@ -916,6 +1060,13 @@ class ToolTests(ChangeTestCase):
 
 
 class AnswerTests(unittest.TestCase):
+    def test_answer_that_is_a_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "other").write_text("{}")
+            os.symlink(Path(directory) / "other", Path(directory) / "01.create.done")
+            with self.assertRaises(IdentityNotAsPlanned):
+                IdentityControl(directory)._read("01.create.done")
+
     def test_login_from_the_tool_is_checked(self):
         good = {"ident": "0123456789", "access_key": "avf-chg-0123456789", "secret_key": "s" * 40}
         self.assertEqual(IdentityControl("x").login(good).access_key, good["access_key"])

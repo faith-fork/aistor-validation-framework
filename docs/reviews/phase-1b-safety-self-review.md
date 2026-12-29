@@ -353,3 +353,17 @@ An eighteenth review, by a separate Claude agent, covered `71306bc` (`tools/iden
 | 14 | Low | Some documents were outdated or silent about the secrets left after `kill -9` | Corrected |
 
 These fixes were checked only by their author: all 849 tests passed, and each of 57 removed safeguards made a test fail. The three tests were stopped once at each of 117 points; 112 ended clean, and 5 left one empty bucket without a marker, the [known case](../decisions/ADR-0007-bucket-ownership-marker.md). The tool made and removed everything again on the local AIStor server, also after `kill -9`.
+
+A nineteenth review, by another separate Claude agent, covered `a8f79b9` (the fixes above). It found 11 of the 14 fixed, and 1, 4 and 13 only partly, so the table above claims too much for these three. It found no way to touch something the tool did not make, no wrong pass and no leaked secret. Verdict: **not on a cluster before A, B and C are fixed and tested, and those changes checked by someone else; after that one confirmed run at a time, `IAM-TEN-012` first**.
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| A | Medium | The cleanup removes the group first, so a delete that the group's `Deny` had stopped could work for a moment, and was reported as a failure of the product | The test looks whether the tool is still at work before it notes such an answer |
+| B | Medium | If the alias led to another cluster while the tool ran, it said "everything is removed" | The deployment ID is checked at the start and the end of each look |
+| C | Medium | A key that outlived its user was never noticed by the cleanup | Each key is removed and asked for by its name. The answers were seen on the local AIStor server |
+| D | Low | Something that came back again and again held the tool without a limit | It gives up after about twelve minutes |
+| E | Low | One refusal of an untouched credential read as if it had stopped | The report says that it worked again later. It is still a failure; the owner may decide otherwise |
+| F | Low | Eight more safeguards had no test | Each has one |
+| G | Low | The documents did not mention the alias, a check by hand, or what may differ on a cluster | Added |
+
+These changes were checked only by their author: all 862 tests passed, and each of 72 removed safeguards made a test fail. The stop sweep gave the same result as before. The tool again removed everything on the local AIStor server, also after `kill -9` and for keys whose user was gone.

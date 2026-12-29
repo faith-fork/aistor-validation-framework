@@ -46,8 +46,10 @@ MAX_KEYS = 20
 FULL, READ_ONLY, NO_DELETE = "full", "read-only", "no-delete"
 ABSENT = {"user": "XMinioAdminNoSuchUser", "group": "XMinioAdminNoSuchGroup", "policy": "XMinioAdminNoSuchPolicy"}
 NOT_OFFERED = "XMinioTokenRevokeNotEnabled"
+NO_SUCH_KEY = "XMinioAdminNoSuchAccessKey"
+NOTHING_TO_REMOVE = {"XMinioInvalidIAMCredentials", "XMinioAdminServiceAccountNotFound"}  # seen; documented in MinIO's code
 CLEAR = {  # refusals that certainly changed nothing; every other answer may still take effect
-    *ABSENT.values(), NOT_OFFERED, "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "XMinioAdminNoSuchAccessKey",
+    *ABSENT.values(), NOT_OFFERED, *NOTHING_TO_REMOVE, "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", NO_SUCH_KEY,
     "XMinioAdminGroupNotEmpty", "XMinioIAMPolicyInUse",
 }
 
@@ -92,14 +94,13 @@ class Changes:
         self.name = user_name(ident)
         self.policies = {kind: f"{self.name}-{kind}" for kind in (FULL, NO_DELETE)}
         self.unclear = False  # whether a change may still take effect
-        self.requested = 0  # changes asked for so far
+        self.made = 0  # changes that the cluster confirmed so far
         self.before: Any = None
 
     # -- requests ------------------------------------------------------------------
 
     def mc(self, *arguments: str, change: bool = True, given: str = "") -> list[dict[str, Any]]:
         """Its output can hold secrets and other people's names, so it is never shown."""
-        self.requested += change
         try:
             result = subprocess.run(["mc", "--json", "admin", *arguments], capture_output=True, input=given.encode(),
                                     timeout=self.answer_seconds, start_new_session=True)  # Ctrl-C must not reach mc
@@ -109,6 +110,7 @@ class Changes:
             self.unclear |= change
             raise Failed(f"mc admin {arguments[0]} {arguments[1]} gave no clear answer") from None
         if result.returncode == 0 and not errors:
+            self.made += change
             return answer
         try:
             code = errors[0]["error"]["cause"]["error"]["Code"]
@@ -223,9 +225,10 @@ class Changes:
     def remove(self) -> None:
         """Everything of this ident that is there. The order matters: AIStor keeps a policy that is in use, and a group with
         members, so a group that someone else has joined stays. A disabled key is reported as missing although it is there, so
-        the user's own list decides about keys.
+        the user's own list decides about keys. The alias must still lead to the same cluster, or "no such user" means nothing.
         """
-        for key in self.listed_keys():  # also if the user is gone: its keys should be, too
+        check_cluster(self)
+        for key in self.listed_keys():
             self.mc("accesskey", "remove", self.cluster, key)
         if self.listed_keys():
             raise Failed("a key is still there")
@@ -240,9 +243,26 @@ class Changes:
         for name in self.policies.values():
             if self.exists("policy", name):
                 self.mc("policy", "remove", self.cluster, name)
+        self.remove_keys_without_user()
         left = [("user", self.name), ("group", self.name), *(("policy", name) for name in self.policies.values())]
         if any(self.exists(kind, name) for kind, name in left):
             raise Failed("something is still there")
+        check_cluster(self)
+
+    def remove_keys_without_user(self) -> None:
+        """They should have gone with the user, but AIStor lists no keys of a user that is gone. So each one is asked for by name.
+        Both answers must be clear: a disabled key is "missing" for the second request, but the first one removes it.
+        """
+        for number in range(1, self.keys + 1):
+            for verb, missing in (("remove", NOTHING_TO_REMOVE), ("info", {NO_SUCH_KEY})):
+                try:
+                    self.mc("accesskey", verb, self.cluster, f"{self.name}{number:02}", change=verb == "remove")
+                except Failed as exc:
+                    if exc.code not in missing:
+                        raise
+                else:
+                    if verb == "info":
+                        raise Failed("a key is still there")
 
     def end_temporary_logins(self) -> None:
         """If this fails, it is no reason to leave the user there: they end with the user, and by themselves."""
@@ -265,7 +285,7 @@ class Changes:
             raise Failed("the list of keys is not clear") from None
 
     def finish(self, late_seconds: float) -> bool:
-        """Until two looks in a row found nothing, because one server may know less than another; and for ``late_seconds`` after
+        """False if it gives up. Until two looks in a row found nothing, because one server may know less than another; and for ``late_seconds`` after
         an unclear answer, which may still take effect.
         """
         start = time.monotonic()
@@ -273,9 +293,9 @@ class Changes:
         while True:
             self.unclear = False
             try:
-                before = self.requested
+                before = self.made
                 self.remove()  # it ends with a look
-                clean = clean + 1 if self.requested == before else 1
+                clean = clean + 1 if self.made == before else 1
             except Exception as exc:  # whatever it is, try again
                 say(str(exc) if isinstance(exc, Failed) else f"unexpected: {type(exc).__name__}")
                 clean = 0
@@ -285,8 +305,8 @@ class Changes:
                 deadline = now + late_seconds
             if clean >= 2 and now >= deadline:
                 return True
-            if failures >= ATTEMPTS and now >= start + 2 * late_seconds:
-                return False
+            if failures >= ATTEMPTS and now >= start + 2 * late_seconds or now >= start + 10 + 4 * late_seconds:
+                return False  # the second: something comes back again and again
             time.sleep(min(2 ** failures, 10))
 
     def compare(self) -> str:

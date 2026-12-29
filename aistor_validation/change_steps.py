@@ -172,7 +172,7 @@ class _Changed:
             self.watching(mode, lambda: self.until_quiet(tried, codes, started))
         finally:
             self.note(change, tried)
-            self.lost += [f"{name} after \"{change}\": {each.refused_with}" for name, each in tried.items() if each.expected == "works" and each.refused_with]
+            self.lost += [f"{name} after \"{change}\": {each.refused_with}{', but worked again later' if each.answer == WORKED else ''}" for name, each in tried.items() if each.expected == "works" and each.refused_with]
         late = [f"{name}: still accepted after {LIMIT_SECONDS:g} seconds" for name, each in tried.items()
                 if each.expected == REFUSED and each.accepted is not None and each.accepted > LIMIT_SECONDS]
         return " | ".join(late) or AS_EXPECTED
@@ -310,6 +310,7 @@ class _Changed:
                     raise
                 if answer == REFUSED and (_appeared(run, made()) or what == "DeleteObject" and run._presence("object", f"{self.bucket}/{mine}") == "absent"):
                     answer = IN_VAIN
+                run.identity.still_as_asked()  # its cleanup can give a right back for a moment, by ending the group's Deny
                 if answer != REFUSED:
                     self.wrong.append(f"{name} after \"{change}\", {what}: {answer}")
 

@@ -226,7 +226,10 @@ class Directory:
         self.state["off"].add(name)
 
     def accesskey_remove(self, name, given):
-        self.key(name)
+        try:
+            self.key(name)
+        except KeyError:
+            raise KeyError("XMinioInvalidIAMCredentials") from None  # "The specified service account is not found"
         self.state["gone"].add(name)
 
     def accesskey_sts_revoke(self, user, option, given):

@@ -185,6 +185,7 @@ On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the thre
 **Learned from a local AIStor server** (`2026-08-07T18-34-35Z`, no license, no network):
 
 - `mc` reports a **disabled access key as missing**, although it is there. The cleanup therefore trusts only the user's own list of keys.
+- After a user is removed, its list of keys is empty, whatever became of the keys. The cleanup therefore asks for each key by name. Deleting a key that does not exist answers `XMinioInvalidIAMCredentials`, asking about it `XMinioAdminNoSuchAccessKey`; only both together count as gone.
 - **Revoking temporary logins must be switched on** at the server, with `MINIO_STS_TOKEN_REVOKE`. If a cluster has not done that, this check passes and the report says "not switched on on this cluster". The other checks still show whether temporary logins end with the user.
 - AIStor refuses to delete a policy that is in use, but `mc` then ends without an error code. The tool reads the answer itself.
 - Such a server refuses every S3 request, so it could not show how soon access stops.
@@ -198,7 +199,7 @@ On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the thre
 
 #### Run one
 
-In a first terminal, with a directory that does not exist yet:
+You need an `mc` alias with administrator rights whose name is exactly the cluster's name in the profile. In a first terminal, with a directory that does not exist yet:
 
 ```sh
 .venv/bin/python tools/no_internet.py --profile <profile> --identity-tool -- \
@@ -207,9 +208,21 @@ In a first terminal, with a directory that does not exist yet:
 
 When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 4 for `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
 
+**During the first run on a cluster, expect surprises.** None of this could be tried locally:
+
+- A server that has not heard of the new user yet may refuse the next step. The tool then says `was refused: XMinioAdminNoSuch...`, cleans up, and the test is `INCONCLUSIVE`.
+- The error codes of S3 for a disabled user, a removed user and a revoked login are not known. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure.
+- One single refusal of a credential that nobody touched is a `FAIL`. The report says so if it worked again later.
+- Do not press Ctrl-C in the tool's terminal while the test runs.
+
 **Afterwards, look at the tool's last message.**
 
-- "Everything is removed": done.
+- "Everything is removed": the tool looked twice for each name on the same cluster. It cannot know which server answered, so after the first runs also look by hand; none of these may show a name with `avf-chg-`:
+
+  ```sh
+  mc admin user list cl1miniossl; mc admin group list cl1miniossl; mc admin policy list cl1miniossl
+  ```
+
 - The tool still runs although the test is gone: press Ctrl-C once in its terminal and wait. `--finish` is refused as long as it runs.
 - Anything else, or it was killed: run the first command again with `--finish` instead of `--control` and its directory. Then delete the control directory under `/run`; after `kill -9` it still holds the secrets of the removed user.
 
