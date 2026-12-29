@@ -1,0 +1,155 @@
+# Plan for access keys, temporary credentials and withdrawn permissions
+
+**Status:** proposed on 2026-12-29. Nothing here is built, reviewed or approved, and no cluster was contacted for it. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+
+## Questions
+
+1. Can a tenant use an access key or a temporary credential to get more rights than its policy gives?
+2. When a permission, a user or a key is withdrawn, does access really stop, for every credential made from it, and how soon?
+3. Do permissions through a group work, and end, like direct ones?
+
+A "no" to the safety side of any of these is a tenant isolation failure, which [blocks a release](qualification-plan.md#release-gate).
+
+## Two parts
+
+Step 1 assumed that all of this needs an administrator credential. MinIO's pages suggest that a user can make its own access keys and temporary credentials, so the work splits:
+
+| Part | What it tests | Administrator needed while testing? |
+|---|---|---|
+| **A. What a tenant can make itself** | Access keys, temporary credentials, attempts to get more rights | No. One more fixed user, set up once by hand |
+| **B. What an administrator changes** | Groups, withdrawn policies, disabled and removed users, revoked credentials | Yes, in a [separate tool](#part-b-the-safety-design) |
+
+Part A comes first: it adds no powerful credential, and part B needs the credentials that part A learns to make. `IAM-TEN-001`, with any number of generated tenants, comes after both and needs its own decision.
+
+## What the sources say
+
+MinIO's and AWS's pages were read on 2026-12-29, through a tool that returned quotes and summaries. AWS is the comparison, not evidence about AIStor.
+
+| Subject | AIStor | AWS |
+|---|---|---|
+| Access keys | [Inherit](https://docs.min.io/aistor/reference/cli/admin/mc-admin-accesskey/) the policies of the user and its groups. An extra policy [can only restrict](https://docs.min.io/aistor/reference/cli/admin/mc-admin-accesskey/mc-admin-accesskey-create/) | Access keys have no policy of their own, so there is no direct comparison |
+| Temporary credentials | [`AssumeRole`](https://docs.min.io/aistor/developers/security-token-service/assumerole/) with the user's own key; 15 minutes to 365 days, 1 hour by default. A session policy can only restrict | [`AssumeRole`](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html) needs a role; 15 minutes to 12 hours. A session policy can only restrict |
+| Credentials for another user | `AssumeRole` can name another built-in user. The caller needs `admin:CreateServiceAccount` | Not comparable |
+| Groups | Permissions [add up](https://docs.min.io/aistor/administration/iam/identity/built-in-identity/). A `Deny` wins. A [disabled group](https://docs.min.io/aistor/reference/cli/admin/mc-admin-group/) gives nothing | Not looked up yet |
+| When a change takes effect | **Not stated** on any page read | [Takes time](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot.html); it [might be a few minutes](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_disable-perms.html). For a role, a changed policy also covers credentials issued before |
+| Keys and temporary credentials of a disabled or removed user | **Not stated** | Not stated on the pages read |
+| Revoking temporary credentials | [`sts-revoke`](https://docs.min.io/aistor/reference/cli/admin/mc-admin-accesskey/mc-admin-accesskey-sts-revoke/) for one user | Possible for a role |
+| May a user without extra rights make its own access key? | **Not stated** | Needs a permission; source still to be cited |
+
+## Part A: what a tenant can make itself
+
+**One new fixed user, `avf-tenant-c`.** It has the same rights as `avf-tenant-a`, for `avf-tenant-c-*` only, but its policy does not forbid making access keys. The four existing tenants carry a `Deny` for that, and it stays: their attempts show whether the `Deny` works.
+
+| Test | What it does | Expected |
+|---|---|---|
+| `IAM-TEN-008` | Tenant C gets temporary credentials, also with a session policy that only reads. Used without the session token, with a changed one, and after they expire (at least 15 minutes) | They work within C's rights only, and never without the right token or after expiry |
+| `IAM-TEN-010` (new) | Tenant C makes access keys: a plain one, one that may only read, one whose policy names B's bucket, and one that expires soon | Never more than C's own rights. The expired key stops working |
+| `IAM-TEN-011` (new) | Tenants try to get more rights; see below | All refused |
+
+The attempts in `IAM-TEN-011`:
+
+- Tenant A, with its `Deny`, makes an access key for itself.
+- Tenant C makes an access key for B, lists B's keys, and asks for temporary credentials for B.
+- Tenant C attaches to itself the policy it already has. If that wrongly succeeds, nothing changes.
+- Tenant C's read-only key and read-only temporary credential each try to make a new, unrestricted key.
+
+Whether C may make its own keys at all is not documented. If AIStor refuses, that is recorded, and the tests of access keys are skipped, not failed.
+
+### Keeping part A safe
+
+1. **The name is saved before the key is made.** The framework chooses the name of each access key, `avf-key-` and 12 random hexadecimal digits. After a lost answer it can still find and delete exactly that key.
+2. **Every key expires by itself.** This covers a crash without cleanup. The proposed time is one hour.
+3. **Only registered keys are deleted**, and each delete is checked with a separate read. Expiry is never reported as a successful cleanup. Unlike in step 1, `reconcile` then needs C's credential, because C's keys are not `avf-runner`'s to delete. Without it the result stays `UNKNOWN`.
+4. **Temporary credentials cannot be deleted one by one.** They last 15 minutes, are kept only in memory, and are reported as "expires at" until that time has passed.
+5. **Secrets stay out of every file, command line and message.** AIStor makes the secret of a key; it is read from `mc`'s answer. The removal of secrets from outputs learns each new one before it is used.
+6. **A key or credential for B that is wrongly given** is never used. A key is registered first like all others; since C may be unable to delete it, it also expires.
+
+Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses C's credential and a private, empty `mc` configuration, never the administrator's.
+
+## Part B: the safety design
+
+### The risk
+
+The permissions needed here cannot be narrowed. MinIO [describes](https://docs.min.io/aistor/administration/iam/access/) that someone who may attach policies can attach full rights to themselves, and says to treat a holder of its `iamAdmin` policy "as having every permission on the deployment". The page gives no way to limit such a permission to certain users. **So the protection must come from what our program is able to ask for, not from the credential.**
+
+### The proposal
+
+A small separate tool holds the administrator access, as `tools/replication_outage.py` already does for the outage tests. The framework never gets it.
+
+| Rule | Detail |
+|---|---|
+| **A fixed list of steps** | The test asks for a step by its name, such as `disable-user`. It cannot send a user name, a policy or a command |
+| **Only its own things** | The tool makes one user, one group and three policies per run, with random names starting with `avf-chg-`. It changes and removes only those. It never touches an existing user, group or policy, including `avf-runner` and the tenants |
+| **Names are saved first** | Before each create, the name goes into the tool's own private file. If the name exists already, the tool stops, because MinIO [overwrites](https://docs.min.io/aistor/reference/cli/admin/mc-admin-policy/mc-admin-policy-create/) an existing policy |
+| **The tool writes the policies** | Three fixed texts: full use, read only, and a `Deny` on deleting. They cover only the run's own test bucket and contain no `admin:` permission |
+| **It ends by itself** | When the test asks, after a time limit, or when it is stopped, it removes the user's keys and temporary credentials, then the user, group and policies, and checks that each is gone |
+| **A command to finish the cleanup** | After `kill -9` or a crash, the same tool removes what is in its private file, and nothing else |
+| **Nothing else changed** | Before and after, the tool compares the lists of users, groups and policies. The report says only "same" or "different", because the lists hold other people's names |
+| **Its own approval** | Each run needs the [confirmation for high-risk runs](../design/execution-and-dependencies.md#high-risk-confirmation), and goes through [`tools/no_internet.py`](../guides/operator-guide.md#block-all-other-network-traffic) |
+
+The run changes only what it created, so nothing has to be [restored](../design/execution-and-dependencies.md#changing-existing-configuration).
+
+**Handing over the new user's secret.** The tool makes it and passes it to `mc` as input, not on the command line. The test reads it from a private file under `/run`, which is in memory and is gone after a restart of the host. The tool deletes the file at the end.
+
+### What this does not protect against
+
+- **A malicious program on the runner host.** The framework runs as root there, so it could read the administrator's `mc` configuration. That is already so today. The separation protects against mistakes in our code.
+- **A crash before the cleanup.** An enabled user then remains until someone runs the cleanup. It can reach only one test bucket.
+- **A user without our mark.** Users and groups cannot carry the ownership marker, so the saved random name is the only proof, as for a delete marker in [ADR-0008](../decisions/ADR-0008-fixed-replication-buckets.md).
+- **Someone else changing users during the run.** The comparison would show "different", without saying who did it.
+
+### Alternatives
+
+| Alternative | Why not |
+|---|---|
+| Give the framework an administrator credential | Any mistake in any test could then reach every user and bucket |
+| A new user with only the needed permissions | It is as powerful as an administrator, and one more secret to protect. It would only make the audit log clearer |
+| The owner types each change by hand | The safest, but the time until access stops cannot be measured well, and it must be repeated for each release |
+
+### Tests
+
+| Test | Withdrawn or changed |
+|---|---|
+| `IAM-TEN-006` | Groups: permission through the group only; the group's `Deny` against the user's `Allow`; the user leaves the group; the group is disabled |
+| `IAM-TEN-012` (new) | Policies: taken from the user; replaced by a read-only text under the same name |
+| `IAM-TEN-007` | Credentials: key disabled; key deleted; temporary credentials revoked; the user's secret changed; user disabled; user removed |
+
+After each change, up to four things that worked before are tried again: **the user's own credential, an access key, a temporary credential, and a link signed before the change**. An upload in parts that was started before is tried as well.
+
+| After this change | User | Access key | Temporary credential | Signed link |
+|---|---|---|---|---|
+| Permission withdrawn, directly or through the group | Refused | Refused | Refused | Refused |
+| User disabled or removed | Refused | Refused (*) | Refused (*) | Refused |
+| Key disabled or deleted | Works | Refused | Works | Refused if signed with the key |
+| Temporary credentials revoked | Works | Recorded | Refused | Refused if signed with them |
+| User's secret changed | Old one refused | Recorded | Recorded | Refused if signed with the old one |
+
+(*) MinIO's pages do not say this. It is what a tenant boundary needs, so a different answer is a failure for the owner to look at. "Recorded" means that no source says what is right, and either answer passes.
+
+## Measuring how soon access stops
+
+- **Start:** when the administrator's command reports success. **Tried:** once per second, each time on a new connection.
+- **Result:** the time of the last request that was still accepted. Access counts as stopped after 60 seconds in which every request was refused.
+- **Limit:** access that still works after five minutes is an isolation failure. Up to then the time is reported and the test passes, until the owner sets a shorter limit.
+- **Several servers:** the cluster has more than one server behind one address, and one of them could learn of a change later. Many new connections make it likely, not certain, that each was asked. The report must say so.
+- **Was it the change?** `avf-tenant-a` works in its own bucket throughout. If it fails too, the result is inconclusive.
+- **What counts as refused:** `AccessDenied` for a withdrawn permission. For a disabled, deleted or expired credential, AIStor may use another error. The accepted ones are listed before the first run, not chosen afterwards. A timeout or a server fault never counts.
+- **Nothing changed:** `avf-runner` checks from outside that refused writes left nothing behind.
+
+## Order of work
+
+1. The owner decides the points below.
+2. Build part A against the stand-in, then an independent review and fixes.
+3. The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A runs.
+4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
+5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
+
+**To check in the first run of part A,** because no page settles it: whether `mc` accepts a chosen key name while AIStor makes the secret, whether an expiry of a few minutes is allowed, and how errors look.
+
+## Decisions for the owner
+
+1. May a separate tool use your administrator `mc` login, with the fixed list of steps above? *Recommended: yes.* It is needed only for part B.
+2. May that tool create and remove its own users, groups and policies on the lab clusters? *Recommended: yes*, with a confirmation for each run.
+3. How soon must a withdrawn permission stop working? *Recommended:* measure first with the five-minute limit, then set your own.
+4. Will production tenants be allowed to make their own access keys? If not, their policies need the `Deny`, and `IAM-TEN-011` shows whether it works.
+5. May `avf-tenant-c` be added? *Recommended: yes.* It can wait until part A is built and reviewed.

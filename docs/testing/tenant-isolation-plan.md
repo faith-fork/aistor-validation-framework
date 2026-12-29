@@ -11,7 +11,7 @@ Can one tenant see, change or delete another tenant's data or settings on AIStor
 | Step | What it tests | Who creates users and policies |
 |---|---|---|
 | **1. Fixed users** (this plan) | Isolation between two tenants, a read-only user, and a user who may not delete | Set up once by hand, with the commands below |
-| **2. Users that change** (later, own plan) | Groups, access keys, temporary credentials, changed or withdrawn permissions, any number of tenants | The framework, which then needs an administrator credential |
+| **2. Users that change** ([proposed plan](tenant-credentials-plan.md)) | Groups, access keys, temporary credentials, changed or withdrawn permissions, any number of tenants | A separate tool with administrator access. What a tenant can make itself needs none |
 
 Step 1 comes first because it answers the main question without giving the framework an administrator credential. Someone who may create policies and attach them can give themselves every permission, so step 2 needs its own safety design.
 
