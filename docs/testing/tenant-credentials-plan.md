@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. It was tested against the local stand-in and may not run on a real cluster yet. Its user `avf-tenant-c` [exists](#set-up-the-user) on `cl1miniossl` since 2026-12-29. Part B is a proposal, with nothing built. No test of either part has run on a cluster. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. Its three tests [passed](#result-of-part-a) once on `cl1miniossl` on 2026-12-29. Part B is a proposal, with nothing built. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -70,7 +70,7 @@ Temporary credentials use `boto3`, which is already installed. Access keys use `
 
 ### Set up the user
 
-*Done on `cl1miniossl` on 2026-12-29, at the owner's request.* The [commands for the other tenants](tenant-isolation-plan.md#set-up-the-users) were used with `USERS=avf-tenant-c`; the same section says how to remove it. The policy read back exactly like the file. Read-only checks with the new credential: a missing bucket named `avf-tenant-c-…` was "does not exist", a name of tenant A or outside `avf-` was "access denied", and so was the list of users. It may list its own access keys, and has none. Whether it may make them, the tests will show.
+*Done on `cl1miniossl` on 2026-12-29, at the owner's request.* The [commands for the other tenants](tenant-isolation-plan.md#set-up-the-users) were used with `USERS=avf-tenant-c`; the same section says how to remove it. The policy read back exactly like the file. Read-only checks with the new credential: a missing bucket named `avf-tenant-c-…` was "does not exist", a name of tenant A or outside `avf-` was "access denied", and so was the list of users. It may list its own access keys, and has none. It may make them, as the [tests](#result-of-part-a) showed.
 
 ### What was built for part A
 
@@ -97,6 +97,26 @@ This is one unlicensed server, not a lab cluster, so it is no result of the test
 
 - **The clocks differ** by more than five seconds. The end of a key is a time that the runner host sets, so it could not be tested. Only the server that answered last is compared.
 - **AIStor ignores the request for another user** and gives tenant C a login of its own. That is harmless, but proves nothing.
+
+### Result of part A
+
+The three tests ran once each, one after the other, on 2026-12-29 on `cl1miniossl` (`cl1-keys-1-…`, framework commit `293df10`, version `0.1.0+ddf918239955`), AIStor release `2026-09-19T17:05:25Z`, with the network block. **All passed.**
+
+| Question | What AIStor did |
+|---|---|
+| Does a tenant's access key or temporary credential work in its own bucket? | Yes |
+| Does it reach tenant B's bucket? | No, all refused with `AccessDenied` |
+| Is a read-only policy on it a limit? | Yes. Reading works; writing and deleting are refused |
+| Does a policy that also names B's bucket add rights? | No. The credential is given, and works in C's bucket only |
+| Is the session token needed? | Yes. Without it: `InvalidAccessKeyId`. With a changed one, or that of another login: `InvalidTokenId` |
+| Can C get a credential for B? | No, neither with its own login nor with a temporary one |
+| Does it stop when it expires? | Yes. Both worked about a minute before, and were refused about 30 seconds after: the key with `InvalidAccessKeyId`, the temporary credential with `InvalidTokenId`. All with HTTP 403 |
+| Does the `Deny` stop tenant A from making a key? | Yes |
+| Can C make a key for B, list B's keys, attach a policy, or make a stronger key with a read-only credential? | No |
+
+Every bucket, object and live key was deleted. **One name stays on the cluster:** AIStor still lists the 16-minute key after its end, as the [local server](#what-was-built-for-part-a) did. It can no longer be used. Each run of `IAM-TEN-010` leaves one such entry, unless AIStor removes it later; that is not known. `avf-tenant-c` can delete it with `mc admin accesskey rm`.
+
+This holds for these policies, this release and this cluster, after one run. When exactly within the minute and a half a credential stops was not measured. It says nothing about withdrawn permissions, which are part B, or about `cl2miniossl`, which has no `avf-tenant-c`.
 
 ## Part B: the safety design
 
@@ -172,11 +192,11 @@ After each change, up to four things that worked before are tried again: **the u
 
 1. The owner decides the points below.
 2. *Built on 2026-12-29.* Build part A against the stand-in, then an independent review and fixes.
-3. *User approved and created on 2026-12-29.* The owner attests the changed profile and allows the three tests on a real cluster. Then part A runs, one test at a time.
+3. *Done on 2026-12-29.* The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A [runs](#result-of-part-a).
 4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
-**To see in the first run of part A,** because neither a page nor the local server settles it: everything about `AssumeRole`, which error S3 gives for a login that ended or is incomplete, whether the clusters' release treats keys as described above, and how several servers together behave. If something is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
+**The first run of part A had to show,** because neither a page nor the local server settled it: everything about `AssumeRole`, which error S3 gives for a login that ended or is incomplete, whether the clusters' release treats keys as described above, and how several servers together behave. If something is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
 
 ## Decisions for the owner
 

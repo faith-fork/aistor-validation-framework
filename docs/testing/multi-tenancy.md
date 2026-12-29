@@ -1,6 +1,6 @@
 # Multi-tenancy and IAM test strategy
 
-The first tests, with exact users and policies, are in the [tenant isolation plan](tenant-isolation-plan.md). Access keys, temporary credentials and withdrawn permissions have a [proposed plan](tenant-credentials-plan.md).
+The first tests, with exact users and policies, are in the [tenant isolation plan](tenant-isolation-plan.md). Access keys, temporary credentials and withdrawn permissions have [their own plan](tenant-credentials-plan.md); its first part passed on one cluster.
 
 ## 1. Model
 
