@@ -180,7 +180,7 @@ After each change, up to four things that worked before are tried again: **the u
 
 ### What was built for part B
 
-On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. None may run on a real cluster yet, and `run-all` leaves them out.
+On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. Only `IAM-TEN-012` may run on a real cluster, which the owner allowed on the same day. `run-all` leaves all three out.
 
 **Learned from a local AIStor server** (`2026-08-07T18-34-35Z`, no license, no network):
 
@@ -206,9 +206,9 @@ You need an `mc` alias with administrator rights whose name is exactly the clust
   --profile <profile> --cluster cl1miniossl --control /run/<new directory>
 ```
 
-When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 4 for `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
+When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 3 for `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
 
-**During the first run on a cluster, expect surprises.** None of this could be tried locally:
+**During the first run of each test on a cluster, expect surprises.** None of this could be tried locally; the first run of `IAM-TEN-012` met none of it:
 
 - A server that has not heard of the new user yet may refuse the next step. The tool then says `was refused: XMinioAdminNoSuch...`, cleans up, and the test is `INCONCLUSIVE`.
 - The error codes of S3 for a disabled user, a removed user and a revoked login are not known. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure. If the report also says `identity_cleanup: NOT_CONFIRMED`, look at the tool's last message first.
@@ -228,6 +228,20 @@ When it says `ready`, start the test in a second one, with everything a [high-ri
 
 - The tool still runs although the test is gone: press Ctrl-C once in its terminal and wait. `--finish` is refused as long as it runs.
 - Anything else, or it was killed: run the first command again with `--finish` instead of `--control` and its directory. Then delete the control directory under `/run`; after `kill -9` it still holds the secrets of the removed user.
+
+### Result of IAM-TEN-012
+
+It ran once, on 2026-12-29 on `cl1miniossl` (`cl1-change-1-iam-ten-012`, framework commit `13a7234`, version `0.1.0+8dc1559d63a4`), AIStor release `2026-09-19T17:05:25Z`, with the network block and a confirmation for this run. **It passed**, in just under three minutes.
+
+| Change | What AIStor did |
+|---|---|
+| The policy was taken from the user | The user, its access key, its temporary login and the links signed by each were refused with `AccessDenied` from the first request on, 52 times each |
+| The policy's text was replaced by a read-only one | Writing was refused to the user, the key and the temporary login from the first request on, 57 times each. Reading still worked |
+| Refused requests | They changed nothing |
+
+So access stopped before the first request after `mc` had reported the change. The tool removed its user, policies and keys. The lists of other users, groups and policies were the same, and a look by hand found no name with `avf-chg-`.
+
+This holds for one run, this release and this cluster. Requests came about once per second through one address, so a server that learned of the change later, but was never asked, would not have been noticed. Groups (`IAM-TEN-006`) and disabled or removed credentials (`IAM-TEN-007`) have not been tested on a cluster.
 
 ## Measuring how soon access stops
 
