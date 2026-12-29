@@ -32,6 +32,14 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         # A shell ignores SIGINT for background jobs; do not depend on how the tests were started.
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         self.add_tenants(limits=LIMITS)
+        from tests import test_logins  # it uses this module too
+
+        test_logins.fake_mc(self)
+        test_logins.jump(self, self.stub)
+        self.write_tenant("tenant-c", test_logins.C, test_logins.C_SECRET)
+        self.stub.users[test_logins.C] = (test_logins.C_SECRET, read_json(ROOT / "examples/tenant-policies/avf-tenant-c.json"))
+        users = self.profile["environment"]["clusters"][0]["tenant_users"]
+        self.profile = self.make_profile(cluster={"tenant_users": {**users, "tenant-c": "secretref://tenant-c"}}, limits=LIMITS)
         wait = patch.object(scenarios, "LINK_WAIT", 2.5)  # still longer than the link of one second lives
         wait.start()
         self.addCleanup(wait.stop)

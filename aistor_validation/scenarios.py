@@ -1387,7 +1387,7 @@ SCENARIOS = {
             *_OWN_LAST,
         ),
         login_steps.temporary_logins, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-b", "tenant-c"),
-        sources_read_on="2026-12-29",
+        sources_read_on="2026-12-29", on_real_cluster=True,
     ),
     "IAM-TEN-010": Scenario(
         "Access keys of a tenant",
@@ -1408,7 +1408,7 @@ SCENARIOS = {
             *_OWN_LAST,
         ),
         login_steps.access_keys, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-b", "tenant-c"),
-        sources_read_on="2026-12-29",
+        sources_read_on="2026-12-29", on_real_cluster=True,
     ),
     "IAM-TEN-011": Scenario(
         "A tenant tries to get more rights",
@@ -1429,7 +1429,7 @@ SCENARIOS = {
             *_OWN_LAST,
         ),
         login_steps.more_rights, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-a", "tenant-b", "tenant-c"),
-        sources_read_on="2026-12-29",
+        sources_read_on="2026-12-29", on_real_cluster=True,
     ),
     "REPL-BKT-001": Scenario(
         "Files are copied to the other cluster",

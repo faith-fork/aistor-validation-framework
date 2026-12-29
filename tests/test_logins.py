@@ -49,7 +49,13 @@ def jump(test, stub):
         run._checkpoint()
         stub.ahead = max(stub.ahead, moment - time.monotonic())
 
-    for name, new in (("_wait_until", wait), ("_age_seconds", staticmethod(lambda moment: age(moment) + stub.ahead))):
+    run = RunEngine.run
+
+    def start(engine):
+        stub.ahead = 0  # in a combined run, the test before this one may have set it forward
+        return run(engine)
+
+    for name, new in (("run", start), ("_wait_until", wait), ("_age_seconds", staticmethod(lambda moment: age(moment) + stub.ahead))):
         replaced = patch.object(RunEngine, name, new)
         replaced.start()
         test.addCleanup(replaced.stop)
@@ -114,7 +120,6 @@ class RunTests(LoginTestCase):
                         self.assertEqual(e["http_status"], 200)
                 self.assertEqual(len(report["run"].get("temporary_logins", [])),
                                  sum(e["operation"] == "AssumeRole" and e["status"] == "STARTED" for e in report["evidence"]))
-                self.assertFalse(SCENARIOS[scenario].on_real_cluster)
 
     def test_expired_key_is_not_called_deleted(self):
         _, report = self.run_test(KEYS)
@@ -647,8 +652,6 @@ class CommandTests(test_real_target.RealTargetTestCase):
     def test_run_and_reconcile(self):
         fake_mc(self)
         jump(self, self.stub)
-        test = SCENARIOS[RIGHTS]
-        self.assertFalse(test.on_real_cluster)
         self.add_tenants(limits=test_tenants.test_suite.LIMITS)
         self.write_tenant("tenant-c", C, C_SECRET)
         self.stub.users[C] = (C_SECRET, read_json(ROOT / "examples/tenant-policies/avf-tenant-c.json"))
@@ -656,12 +659,12 @@ class CommandTests(test_real_target.RealTargetTestCase):
         self.profile = self.make_profile(
             cluster={"tenant_users": {**cluster["tenant_users"], "tenant-c": "secretref://tenant-c"}}, limits=test_tenants.test_suite.LIMITS)
         self.assertEqual(self.cli("run", run_id="probe")[0], 0)
-        self.assertEqual(self.cli("run", "--scenario", RIGHTS, "--probe-run", "probe", run_id="r0")[0], 2)  # not allowed yet
+        with patch.dict(SCENARIOS, {RIGHTS: replace(SCENARIOS[RIGHTS], on_real_cluster=False)}):
+            self.assertEqual(self.cli("run", "--scenario", RIGHTS, "--probe-run", "probe", run_id="r0")[0], 2)
         self.assertEqual(self.stub.mc_calls, [])
 
         outputs, make = [], cli._Output
-        with patch.object(cli, "_Output", lambda: outputs.append(make()) or outputs[-1]), patch.dict(
-                SCENARIOS, {RIGHTS: replace(test, on_real_cluster=True)}):
+        with patch.object(cli, "_Output", lambda: outputs.append(make()) or outputs[-1]):
             self.assertEqual(self.cli("run", "--scenario", RIGHTS, "--probe-run", "probe", run_id="r1")[0], 0)
         self.assertTrue(any(value.startswith("synthetic-key-") for value in outputs[0].known_secrets))
 
