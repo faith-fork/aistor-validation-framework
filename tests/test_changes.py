@@ -991,8 +991,8 @@ class ToolTests(ChangeTestCase):
     def test_other_answers_do_not_mean_that_a_key_is_gone(self):
         """Clear or not: only the code for a missing key counts, for each of the two questions."""
         changes = tool.Changes("lab-a", "fake-deployment-a", "0123456789", 1, 20)
-        for command in ("accesskey remove", "accesskey info"):
-            for code in ("AccessDenied", "no answer"):
+        for command, other in (("accesskey remove", "XMinioAdminNoSuchAccessKey"), ("accesskey info", "XMinioInvalidIAMCredentials")):
+            for code in ("AccessDenied", "no answer", other):
                 with self.subTest(command=command, code=code), self.path():
                     self.directory.answers = {command: [code]}
                     self.assertRaises(tool.Failed, changes.remove)

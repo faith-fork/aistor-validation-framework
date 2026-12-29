@@ -18,7 +18,7 @@ The tests of [withdrawn permissions](../testing/tenant-credentials-plan.md#part-
 7. After `kill -9` or a crash, `--finish` removes what the record names, and only on the cluster with the recorded deployment ID. Until then the tool refuses a new start for that cluster.
 8. It says that it ends **before** it removes anything. The test looks for that after each round of requests and only then notes the refusals, and it looks again when a request ends the test with an error, so the tool's cleanup can never pass for a withdrawn permission, or for a fault of the product.
 9. Secrets go to `mc` as input and to the test through a private directory in memory, which the tool empties at the end.
-10. Before anything else, and again before each step, the cluster's deployment ID must be the one in the profile, so that nothing is made on another cluster if the `mc` alias changes. A change in the instant between the check and the step is not noticed. Also, the profile must be attested as `DISPOSABLE`. The test compares that ID with the cluster it is connected to.
+10. Before anything else, and again before each step, the cluster's deployment ID must be the one in the profile, so that nothing is made on another cluster if the `mc` alias changes. A change between the check and the end of the step is not noticed. For the first step that is seconds, or minutes if `mc` is slow, because it first looks whether all names are free. So the alias must not change while the tool runs. Also, the profile must be attested as `DISPOSABLE`. The test compares that ID with the cluster it is connected to.
 
 ## Consequences
 

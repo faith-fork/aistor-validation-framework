@@ -224,7 +224,7 @@ When it says `ready`, start the test in a second one, with everything a [high-ri
   ```
 
   They cannot show an access key that outlived its user. The tool has asked for each key by name, and a key ends by itself after two hours.
-- The report's cleanup is `FAILED` or `UNKNOWN`: this is about the test's bucket and files, not the user. [Reconcile](../guides/operator-guide.md#recover-an-interrupted-run) the run. The tool does not remove them.
+- The report's cleanup is `FAILED` or `UNKNOWN`, or the test was killed: this is about the test's bucket and files, not the user. [Reconcile](../guides/operator-guide.md#recover-an-interrupted-run) the run with the same profile, `--real-cluster cl1miniossl` and `tools/no_internet.py`. The tool does not remove them.
 
 - The tool still runs although the test is gone: press Ctrl-C once in its terminal and wait. `--finish` is refused as long as it runs.
 - Anything else, or it was killed: run the first command again with `--finish` instead of `--control` and its directory. Then delete the control directory under `/run`; after `kill -9` it still holds the secrets of the removed user.
