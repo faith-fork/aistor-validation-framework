@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. It was tested against the local stand-in and may not run on a real cluster yet. Part B is a proposal, with nothing built. No cluster was contacted for either. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. It was tested against the local stand-in and may not run on a real cluster yet. Its user `avf-tenant-c` [exists](#set-up-the-user) on `cl1miniossl` since 2026-12-29. Part B is a proposal, with nothing built. No test of either part has run on a cluster. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -67,6 +67,10 @@ Whether C may make its own keys at all is not documented. If AIStor refuses, `IA
 7. **A key or credential for B that is wrongly given** is never used. Such a key is registered under B and deleted with B's own credential.
 
 Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses the tenant's credential and a private, empty `mc` configuration, never the administrator's. The credential reaches `mc` in its environment, which only the same account and root can read. After a `kill -9` of the framework, `mc` can go on for about 90 seconds, and its private directory stays in `/tmp`; it can hold a key's policy, but no secret. So do not shorten the waiting time of `reconcile` then.
+
+### Set up the user
+
+*Done on `cl1miniossl` on 2026-12-29, at the owner's request.* The [commands for the other tenants](tenant-isolation-plan.md#set-up-the-users) were used with `USERS=avf-tenant-c`; the same section says how to remove it. The policy read back exactly like the file. Read-only checks with the new credential: a missing bucket named `avf-tenant-c-…` was "does not exist", a name of tenant A or outside `avf-` was "access denied", and so was the list of users. It may list its own access keys, and has none. Whether it may make them, the tests will show.
 
 ### What was built for part A
 
@@ -168,7 +172,7 @@ After each change, up to four things that worked before are tried again: **the u
 
 1. The owner decides the points below.
 2. *Built on 2026-12-29.* Build part A against the stand-in, then an independent review and fixes.
-3. The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A runs.
+3. *User approved and created on 2026-12-29.* The owner attests the changed profile and allows the three tests on a real cluster. Then part A runs, one test at a time.
 4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
@@ -180,4 +184,4 @@ After each change, up to four things that worked before are tried again: **the u
 2. May that tool create and remove its own users, groups and policies on the lab clusters? *Recommended: yes*, with a confirmation for each run.
 3. How soon must a withdrawn permission stop working? *Recommended:* measure first with the five-minute limit, then set your own.
 4. Will production tenants be allowed to make their own access keys? If not, their policies need the `Deny`, and `IAM-TEN-011` shows whether it works.
-5. May `avf-tenant-c` be added? *Recommended: yes.* It can wait until part A is built and reviewed.
+5. *Approved on 2026-12-29, for `cl1miniossl`.* May `avf-tenant-c` be added?
