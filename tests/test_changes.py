@@ -23,7 +23,7 @@ from aistor_validation.registry import OwnershipViolation
 from aistor_validation.reporting import checks_by_hand, render_html
 from aistor_validation.scenarios import ISOLATION_CHECKS, SCENARIOS
 from aistor_validation.suite import scenarios_to_run
-from tests import test_tenants
+from tests import test_real_target, test_tenants
 from tests.directory_stub import MC, Directory
 from tests.s3_stub import error, send
 from tests.test_fake_execution import PROFILE, ROOT
@@ -1132,6 +1132,58 @@ class ToolTests(ChangeTestCase):
     def test_in_memory(self):
         mounts = "/dev/x / xfs rw 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/y /run/disk xfs rw 0 0\n"
         self.assertEqual([tool.in_memory(Path(p), mounts) for p in ("/run/a", "/run", "/run/disk/a", "/runner/a", "/tmp/a")], [True, True, False, False, False])
+
+
+class CommandTests(test_real_target.RealTargetTestCase):
+    """The whole sequence as an operator types it, with one profile, against the https stand-in."""
+
+    def test_probe_confirm_tool_and_run(self):
+        directory = self.stub.directory = Directory(self.stub)
+        self.add_tenants(limits=test_tenants.test_suite.LIMITS)
+        for name, value in FAST.items():
+            replaced = patch.object(change_steps, name, value)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+        memory = tempfile.TemporaryDirectory(dir="/dev/shm")
+        self.addCleanup(memory.cleanup)
+        control, records = Path(memory.name) / "control", self.dir / "records"
+        mc = self.dir / "bin/mc"
+        mc.parent.mkdir()
+        mc.write_text(MC.format(python=sys.executable, url=f"{self.stub.url}/stand-in/admin-mc"))
+        mc.chmod(0o755)
+        clean = json.dumps(directory.state, default=sorted, sort_keys=True)
+        file = self.dir / "confirmation.json"
+        run = ("run", "--scenario", POLICIES, "--probe-run", "probe")
+
+        self.assertEqual(self.cli("run", run_id="probe")[0], 0)
+        self.assertEqual(self.cli(*run, "--identity-control", control)[0], 2)  # not confirmed
+        code, out = self.cli("confirm", "--scenario", POLICIES, "--confirmed-by", "tester", "--confirmation", file)
+        self.assertEqual(code, 0, out)
+        confirmed = (*run, "--confirmation", file)
+        self.assertEqual(self.cli(*confirmed)[0], 2)  # no tool named
+        self.assertEqual(self.cli(*confirmed, "--identity-control", control)[0], 2)  # it does not run yet
+        self.assertEqual(directory.calls, [])
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(TOOL), "--profile", str(self.dir / "profile.json"), "--cluster", "lab-a", "--control", str(control),
+             "--records", str(records), "--late-seconds", "1"], text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
+            env={**os.environ, "PATH": f"{mc.parent}:{os.environ['PATH']}", "SSL_CERT_FILE": self.profile["environment"]["clusters"][0]["ca_bundle"]})
+        self.addCleanup(process.stderr.close)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        deadline = time.monotonic() + 15
+        while not IdentityControl(control).is_ready() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        code, out = self.cli(*confirmed, "--identity-control", control)
+        said = process.communicate(timeout=60)[1]
+        self.assertEqual((code, process.returncode), (0, 0), (out, said))
+        report = self.report()
+        self.assertEqual((report["run"]["execution_target"], report["run"]["identity_cleanup"], report["scenarios"][0]["observed_test_outcome"]),
+                         ("AISTOR", "CONFIRMED", "PASS"))
+        self.assertIn("everything is removed", said)
+        self.assertEqual(json.dumps({**directory.state, "off": [], "gone": []}, default=sorted, sort_keys=True), clean)
+        self.assertEqual((self.stub.buckets, self.stub.objects, self.stub.uploads), ({}, {}, {}))
+
+
+setUpModule, tearDownModule = test_real_target.setUpModule, test_real_target.tearDownModule
 
 
 class AnswerTests(unittest.TestCase):
