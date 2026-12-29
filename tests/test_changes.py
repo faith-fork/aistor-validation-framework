@@ -180,7 +180,7 @@ class PassTests(ChangeTestCase):
     def test_contract(self):
         for scenario in CHANGE_TESTS:
             test = SCENARIOS[scenario]
-            self.assertEqual((test.risk, test.on_real_cluster, test.identity), ("critical", False, True))
+            self.assertEqual((test.risk, test.on_real_cluster, test.identity), ("critical", scenario == POLICIES, True))
             self.assertNotIn(scenario, scenarios_to_run(False))
             for check in test.checks[:-3]:
                 self.assertEqual(check.name in ISOLATION_CHECKS, bool(re.search("refused|ends_|deny_wins", check.name)), check.name)

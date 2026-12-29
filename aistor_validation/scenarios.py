@@ -1503,6 +1503,7 @@ SCENARIOS = {
             *_CHANGE_LAST,
         ),
         change_steps.policies, permissions=_UPLOAD_PERMISSIONS, users=("tenant-a",), sources_read_on="2026-12-29", identity=True,
+        on_real_cluster=True,
     ),
     "REPL-BKT-001": Scenario(
         "Files are copied to the other cluster",

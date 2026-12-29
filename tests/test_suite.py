@@ -68,9 +68,9 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         self.assertEqual(sorted(everything), sorted(scenarios_to_run(False)))  # nothing is silently missing
         return document
 
-    def test_tests_on_two_clusters_are_not_included(self):
-        """They need another profile and a confirmation each, so with them the combined run could never be complete."""
-        two = {name for name, s in SCENARIOS.items() if s.two_clusters and s.on_real_cluster}
+    def test_high_risk_tests_are_not_included(self):
+        """They need a confirmation each, and another profile or another program, so with them the combined run could never be complete."""
+        two = {name for name, s in SCENARIOS.items() if (s.two_clusters or s.identity) and s.on_real_cluster}
         self.assertTrue(two)
         self.assertFalse(two & set(scenarios_to_run(False)))
 
@@ -80,7 +80,7 @@ class RunAllTests(test_real_target.RealTargetTestCase):
         summary = self.summary()
         self.assertEqual((code, output["all_passed"], summary["complete"], summary["not_run"]), (0, True, True, []))
         self.assertEqual([run["scenario_id"] for run in summary["runs"]][:3], [PROBE_ID, OBJECT_ID, CANCEL_ID])
-        self.assertEqual({run["scenario_id"] for run in summary["runs"]}, {n for n, s in SCENARIOS.items() if s.on_real_cluster and not s.two_clusters})
+        self.assertEqual({run["scenario_id"] for run in summary["runs"]}, {n for n, s in SCENARIOS.items() if s.on_real_cluster and s.risk is None})
         self.assertEqual((self.stub.buckets, self.stub.objects, self.stub.uploads), ({}, {}, {}))
         for run in summary["runs"]:
             self.assertEqual(self.report(run["run_id"])["run"]["run_id"], run["run_id"])
