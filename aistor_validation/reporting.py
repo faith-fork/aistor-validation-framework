@@ -382,8 +382,8 @@ def render_html(report: dict[str, Any]) -> str:
               "" if a["seen_after_seconds"] is None else "yes" if a["asked"] else "no") for a in arrivals],
         ))
     if logins := report["run"].get("temporary_logins"):
-        parts.append("<h2>Temporary logins</h2><p>They cannot be deleted one by one. Each stops by itself, at the latest at this time:</p>")
-        parts.append(_table(("Login", "Ends before (UTC)"), [(login["user"], login["ends_before_utc"]) for login in logins]))
+        parts.append("<h2>Temporary logins</h2><p>They cannot be deleted one by one. Each that was given stops by itself, at the latest at this time:</p>")
+        parts.append(_table(("Login", "Answer", "Ends before (UTC)"), [(login["user"], login["answer"], login["ends_before_utc"]) for login in logins]))
     for scenario in report["scenarios"]:
         parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
         parts.append(

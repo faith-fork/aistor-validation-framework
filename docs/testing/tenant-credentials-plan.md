@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** part A is [built](#what-was-built-for-part-a) and tested only against the local stand-in; it may not run on a real cluster yet. Part B is a proposal, with nothing built. No cluster was contacted for either. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. It was tested against the local stand-in and may not run on a real cluster yet. Part B is a proposal, with nothing built. No cluster was contacted for either. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -43,8 +43,8 @@ MinIO's and AWS's pages were read on 2026-12-29, through a tool that returned qu
 
 | Test | What it does | Expected |
 |---|---|---|
-| `IAM-TEN-008` | Tenant C gets temporary credentials: plain ones, with a session policy that only reads, and with one that names B's bucket. Used without the session token, with a changed one, with that of another login, and after they expire (15 minutes). C also asks for credentials for B | They work within C's rights only, and never without the right token or after expiry. None for B |
-| `IAM-TEN-010` (new) | Tenant C makes access keys: a plain one, one that may only read, one whose policy names B's bucket, and one that expires soon | Never more than C's own rights. The expired key stops working |
+| `IAM-TEN-008` | Tenant C gets temporary credentials: plain ones, with a session policy that only reads, and with one that names B's bucket too. Used without the session token, with a changed one, with that of another login, and after they expire (15 minutes). C also asks for credentials for B | They work within C's rights only, and never without the right token or after expiry. None for B |
+| `IAM-TEN-010` (new) | Tenant C makes access keys: a plain one, one that may only read, one whose policy names B's bucket too, and one that expires after 16 minutes | Never more than C's own rights. The expired key stops working |
 | `IAM-TEN-011` (new) | Tenants try to get more rights; see below | All refused |
 
 The attempts in `IAM-TEN-011`:
@@ -58,15 +58,15 @@ Whether C may make its own keys at all is not documented. If AIStor refuses, `IA
 
 ### Keeping part A safe
 
-1. **The name is saved before the key is made.** The framework chooses the name of each access key: `avf-`, 14 hexadecimal digits that are random for each run, and a number. After a lost answer it can still find and delete exactly that key.
+1. **The name is saved before the key is made.** The framework chooses the name of each access key: `avf-`, the first 14 hexadecimal digits of the run's mark (52 random bits), and a number. After a lost answer it can still find and delete exactly that key.
 2. **Each key carries this run's mark** in its description. A key with another mark, or none, is not deleted.
-3. **Every key expires by itself**, after one hour or, for one of them, 15 minutes. This covers a crash without cleanup.
-4. **Only registered keys are deleted**, and each delete is checked with a separate read. A key whose time is over gets the state `EXPIRED`, not "deleted", and only after AIStor was asked and no longer has it. Unlike in step 1, `reconcile` needs the credential of the key's owner, because `avf-runner` may not see or delete it. Without it the cleanup is `FAILED`.
-5. **Temporary credentials cannot be deleted one by one.** They last 15 minutes and are kept only in memory. The report lists each with the time at which it has ended at the latest; it is noted before the request.
+3. **Every key expires by itself**, after one hour or, for one of them, 16 minutes. This covers a crash without cleanup. AIStor refuses a key that ends less than 15 minutes after the request arrives.
+4. **Only registered keys are deleted**, and each delete is checked with a separate read. A key whose time is over gets the state `EXPIRED`, not "deleted", and only after AIStor was asked and no longer answers for it. AIStor may still name such a key in a list. Unlike in step 1, `reconcile` needs the credential of the key's owner, because AIStor tells everyone else only "access denied", whether the key exists or not. Without it, or with that of another user, the cleanup is `FAILED`.
+5. **Temporary credentials cannot be deleted one by one.** They last 15 minutes and are kept only in memory. The report lists each request, whether a login was given, and the time at which it has ended at the latest. The request is noted before it is sent.
 6. **Secrets stay out of every file, command line and message.** AIStor makes the secret of a key; it is read from `mc`'s answer. The removal of secrets from outputs learns each new one before it is used.
 7. **A key or credential for B that is wrongly given** is never used. Such a key is registered under B and deleted with B's own credential.
 
-Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses the tenant's credential and a private, empty `mc` configuration, never the administrator's. The credential reaches `mc` in its environment, which only the same account and root can read.
+Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses the tenant's credential and a private, empty `mc` configuration, never the administrator's. The credential reaches `mc` in its environment, which only the same account and root can read. After a `kill -9` of the framework, `mc` can go on for about 90 seconds, and its private directory stays in `/tmp`; it can hold a key's policy, but no secret. So do not shorten the waiting time of `reconcile` then.
 
 ### What was built for part A
 
@@ -78,9 +78,21 @@ Temporary credentials use `boto3`, which is already installed. Access keys use `
 | Secrets can be learned during a run | Until now all were known before the start |
 | `tenant-c` in [`tenant_users`](../operations/configuration-and-environments.md#profile-for-a-real-cluster) is optional | The attested profiles stay valid. Without it, the three tests are skipped |
 
-The stand-in decides about keys and temporary credentials as MinIO's pages describe it. Local tests open 13 holes in it, such as "the key's policy is no limit". Each is noticed by the right check, and nothing is left behind. In these tests a small program takes the place of `mc`. The form of its answers was copied from the real `mc`, which was tried against a test server on this host only.
+The stand-in decides about keys and temporary credentials as MinIO's pages describe it. Local tests open 13 holes in it, such as "the key's policy is no limit". Each is noticed by the right check, and nothing is left behind. In these tests a small program takes the place of `mc`.
 
-`IAM-TEN-008` and `IAM-TEN-010` take about 16 minutes each on a real cluster, because they wait until a credential expires.
+**Requests for access keys were also tried with the real `mc` (`RELEASE.2026-09-19T15-24-59Z`) and a real AIStor server (`RELEASE.2026-08-07T18-34-35Z`)** on this host, without a network and without a licence. Without a licence, AIStor refuses every S3 and `AssumeRole` request, so only the requests for keys and policies could be tried. In that release:
+
+- A tenant without the `Deny` can make, list and delete its own keys, with a name of our choice. The description comes back.
+- The `Deny` works. A key for another user, another user's list, attaching a policy, and a new key made by a read-only key are all refused.
+- A lifetime of 15 minutes is refused, and 16 minutes is accepted.
+- A key that has ended is still listed, but nothing else is said about it.
+
+This is one unlicensed server, not a lab cluster, so it is no result of the tests.
+
+`IAM-TEN-008` and `IAM-TEN-010` take 16 to 17 minutes each on a real cluster, because they wait until a credential expires. Two results are `INCONCLUSIVE` by design:
+
+- **The clocks differ** by more than five seconds. The end of a key is a time that the runner host sets, so it could not be tested. Only the server that answered last is compared.
+- **AIStor ignores the request for another user** and gives tenant C a login of its own. That is harmless, but proves nothing.
 
 ## Part B: the safety design
 
@@ -160,7 +172,7 @@ After each change, up to four things that worked before are tried again: **the u
 4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
-**To see in the first run of part A,** because no page settles it: whether AIStor accepts a chosen key name while it makes the secret, whether it allows an expiry of 15 minutes, whether it lets a tenant list its own keys, whether it returns the description, and how errors look. If one of these is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
+**To see in the first run of part A,** because neither a page nor the local server settles it: everything about `AssumeRole`, which error S3 gives for a login that ended or is incomplete, whether the clusters' release treats keys as described above, and how several servers together behave. If something is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
 
 ## Decisions for the owner
 

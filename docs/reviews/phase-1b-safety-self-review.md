@@ -312,3 +312,23 @@ A sixteenth review, by a separate Claude agent, covered `1813a61` (the fixes abo
 | 9 | Low | A lost tool did not lead to a warning about the login, the time for each `mc` answer had no upper limit, and the plan gave a too short time for cleanup | The report and the command say what to check; at most 60 seconds; corrected |
 
 These fixes were checked only by their author: all 699 tests passed, and each of 16 removed safeguards made a test fail. The three outage tests were stopped once at every point, 2,131 stops in all; apart from the stop before the first run file, which leaves nothing, all ended correctly.
+
+A seventeenth review, by a separate Claude agent, covered `12e2d82` (`IAM-TEN-008`, `IAM-TEN-010`, `IAM-TEN-011`). It also tried the requests for access keys on a real, unlicensed AIStor server on this host, without a network. Verdict: **the tests must not run on a cluster before findings 1 to 6 are fixed; after that they may, on a dedicated lab cluster, one at a time**. It found no way to delete a key without the run's mark
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | AIStor refuses a key that lives 15 minutes, so `IAM-TEN-010` would have called a correct cluster faulty | 16 minutes |
+| 2 | High | AIStor goes on listing a key that has ended, so the cleanup would have failed | `EXPIRED` if its listed time is over and AIStor does not answer for it |
+| 3 | High | `reconcile` with another tenant's credential called a live key "not created" | The credential must be that of the key's owner |
+| 4 | Medium | A key that was made although the answer said "refused" was missed in two checks | Both look for it |
+| 5 | Medium | Unrelated errors, such as "too many requests", counted as a refused policy | Only five known codes count |
+| 6 | Medium | If AIStor ignores the request for another user, that was called an isolation failure | `INCONCLUSIVE` |
+| 7 | Medium | A login with a wider policy passed even if it worked nowhere | It must work in its own tenant |
+| 8 | Medium | Clocks that differ decided the result for a key that ends | `INCONCLUSIVE` above five seconds |
+| 9 | Medium | `mc` repeats a request; "name taken" was then called a product failure | Treated as a lost answer |
+| 10 | Medium | 17 safeguards had no test | Each has one, except two that could never apply and were removed |
+| 11 | Low | The report named the wrong user for one request, and listed logins that were never given; "unknown user" and a list of the caller's own keys counted as failures; `mc` also trusted the system's authorities; some texts were wrong | Fixed |
+
+Three low findings stay as they are. If tenant C may neither make nor list keys, a skipped test reports a failed cleanup, because nothing could be verified. After `kill -9`, `mc` can go on for about 90 seconds and leave a private directory without secrets. The size of an answer of `mc` is checked only after it was read.
+
+These fixes were checked only by their author: all 769 tests passed, and each of 56 removed safeguards made a test fail. The three tests were stopped once at each of 620 points around a request for a key or login and a write of a run file. No access key was left behind. Apart from the stops before the first run file, which leave nothing, and those before a new bucket has its mark ([ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md)), all ended correctly. The requests for keys were repeated with the framework's own code on the local AIStor server; findings 1, 2 and 9 were confirmed there.

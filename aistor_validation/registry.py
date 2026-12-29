@@ -69,7 +69,7 @@ class ResourceRegistry:
         "CLEANUP_FAILED",
         "MISSING",  # vanished without this framework deleting it
         "RETAINED_INTENTIONALLY",
-        "EXPIRED",  # its time is over, and the service was seen not to have it any more
+        "EXPIRED",  # its time is over, and the service does not answer for it any more; it may still name it in a list
     }
 
     def __init__(
@@ -100,7 +100,7 @@ class ResourceRegistry:
         return f"avf-{tenant}-{self.prefix.removeprefix('avf-')}"
 
     def new_key(self, owner: str) -> str:
-        """Its length is that of AIStor's own keys, so there is room for only 56 random bits of this run and a number."""
+        """Its length is that of AIStor's own keys, so there is room for only 14 digits of the mark (52 random bits) and a number."""
         number = sum(record["resource_type"] == "tenant-key" for record in self.records.values())
         if owner not in KEY_OWNERS or number > 99 or not self.marker:
             raise OwnershipViolation("no such key")

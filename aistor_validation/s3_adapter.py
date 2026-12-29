@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
 from typing import Any, Iterator
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree
@@ -33,6 +34,9 @@ from .credentials import Credentials
 from .registry import FIXED_BUCKET
 from .tenant_keys import TenantKeys
 from .errors import (
+    AUTHORIZATION_CODES,
+    BUSY_CODES,
+    ServiceBusy,
     AdapterError,
     BucketNotEmpty,
     BucketVersioned,
@@ -56,12 +60,6 @@ MAX_POLICY_BYTES = 20 * 1024  # the AWS limit for a bucket policy
 MAX_POLICY_DEPTH = 20
 SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"
 MAX_SERVER_INFO_BYTES = 8 * 1024 * 1024
-AUTHORIZATION_CODES = {
-    "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "InvalidTokenId", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
-}
-BUSY_CODES = {
-    "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
-}
 BUSY_STATUSES = {408, 429, 502, 503, 504}
 SUCCESS_STATUS = {"abort_multipart_upload": {204}, "delete_bucket_policy": {200, 204}, "put_bucket_policy": {200, 204}, "delete_bucket": {204}, "delete_object": {204}, "put_bucket_tagging": {200, 204}}  # else 200
 # Documented refusals that S3 may send inside a 200 answer to a completion.
@@ -75,11 +73,6 @@ OBJECT_OPERATIONS = {
 REFUSED_VARIABLES = (
     "AWS_LAMBDA_FUNCTION_NAME", "BOTOCORE_EXPERIMENTAL__PLUGINS", "BOTO_EXPERIMENTAL__ADD_PROXY_HOST_HEADER", "SSLKEYLOGFILE",
 )
-
-
-class ServiceBusy(AdapterError):
-    code = "ServiceBusy"
-    category = "connectivity"
 
 
 class UnexpectedAnswer(AdapterError):
@@ -130,6 +123,7 @@ class S3Adapter:
         if ca_bundle:
             open(ca_bundle, "rb").close()  # otherwise a missing file looks like a failed connection
         self.login = credentials
+        self.clock_difference: float | None = None  # seconds by which the server of the last answer is ahead; None is unknown
         self._options = {
             "endpoint": endpoint, "request_timeout_seconds": request_timeout_seconds,
             "max_object_size_bytes": max_object_size_bytes, "region": region, "ca_bundle": ca_bundle,
@@ -849,6 +843,10 @@ class S3Adapter:
     def _note_status(self, response_dict: dict[str, Any], **_: Any) -> None:
         """The status as sent. S3 can answer 200 with an error in the body, and boto3 then reports 500."""
         self._sent_status = response_dict["status_code"]
+        try:
+            self.clock_difference = parsedate_to_datetime(response_dict["headers"]["Date"]).timestamp() - time.time()
+        except (KeyError, TypeError, ValueError):
+            self.clock_difference = None
 
     def _note_permanent_deletes(self, response_dict: dict[str, Any], **_: Any) -> None:
         """AIStor's own setting DeleteReplication, for each rule. S3 does not have it, so boto3 drops it."""

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-29.2"
+CATALOGUE_REVISION = "2026-12-29.3"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -51,6 +51,8 @@ OUTCOME_BY_CATEGORY = {
     "capacity": ("INCONCLUSIVE", "storage_full"),
     "setup": ("INCONCLUSIVE", "replication_setup_not_as_approved"),
     "outage": ("INCONCLUSIVE", "outage_not_as_planned"),
+    "ignored": ("INCONCLUSIVE", "cluster_ignored_the_other_user"),
+    "clocks": ("INCONCLUSIVE", "clocks_differ"),
 }
 SETTLED_CLEANUP = {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"}
 STATE_VERSION = 1
@@ -575,9 +577,14 @@ class RunEngine:
 
     def _note_temporary_login(self, name: str, seconds: int) -> None:
         """Before it is asked for: it cannot be deleted, and the answer may be lost."""
-        entry = {"user": name, "ends_before_utc": _utc_in(seconds + LOGIN_MARGIN_SECONDS)}
+        entry = {"user": name, "answer": "unknown", "ends_before_utc": _utc_in(seconds + LOGIN_MARGIN_SECONDS)}
         self._checkpoint()
         self._persist_state(temporary_logins=[*self.state.get("temporary_logins", []), entry])
+
+    def _note_answer(self, answer: str) -> None:
+        """To the last request for a temporary login: "given" or "refused"."""
+        *others, last = self.state["temporary_logins"]
+        self._persist_state(temporary_logins=[*others, {**last, "answer": answer}])
 
     def _wait_until(self, moment: float) -> None:
         """``moment`` is of time.monotonic. A cancel ends the wait."""
@@ -1017,10 +1024,12 @@ class RunEngine:
         return self._call(f"Inspect{resource_type.capitalize()}", name, lambda: self.adapter.inspect_resource(resource_type, name))
 
     def _key_owner(self, name: str) -> S3Adapter:
-        try:
-            return self.tenants[name.partition("/")[0]]
-        except KeyError:
-            raise LoginMissing("the credential of the key's owner is needed") from None
+        """To anyone else, AIStor says the same about a key that is not theirs as about one that does not exist."""
+        owner = name.partition("/")[0]
+        login = self.tenants.get(owner)
+        if login is None or login.login.access_key != f"avf-{owner}":
+            raise LoginMissing("the credential of the key's owner is needed")
+        return login
 
     def _presence(self, resource_type: str, name: str) -> str:
         return "present" if self._inspect(resource_type, name)["exists"] else "absent"

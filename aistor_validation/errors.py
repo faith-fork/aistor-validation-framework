@@ -10,6 +10,14 @@ the refusal itself is an observation. ``sent`` is False only if the request neve
 from __future__ import annotations
 
 
+AUTHORIZATION_CODES = {
+    "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "InvalidTokenId", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
+}
+BUSY_CODES = {
+    "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
+}
+
+
 class AdapterError(RuntimeError):
     code = "AdapterError"
     category = "framework"
@@ -78,6 +86,11 @@ class ResponseLost(AdapterError):
     category = "connectivity"
 
 
+class ServiceBusy(AdapterError):
+    code = "ServiceBusy"
+    category = "connectivity"
+
+
 class BucketVersioned(AdapterError):
     """A delete would only hide the object, so nothing here can be called deleted."""
 
@@ -98,6 +111,20 @@ class LoginMissing(AdapterError):
     code = "TenantCredentialMissing"
     category = "authorization"
     may_have_applied = sent = False
+
+
+class RoleIgnored(AdapterError):
+    """The cluster gave a login for the asking user instead of the one that was asked for. That breaks nothing, but shows nothing either."""
+
+    code = "RoleIgnored"
+    category = "ignored"
+
+
+class ClocksDiffer(AdapterError):
+    """An access key ends at a time that this host sets, so its end can only be tested if the cluster has the same time."""
+
+    code = "ClocksDiffer"
+    category = "clocks"
 
 
 class NotOffered(Exception):

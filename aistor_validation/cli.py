@@ -131,7 +131,7 @@ def _resolve_peer(profile: dict[str, Any], runner: Credentials | None) -> Creden
 
 
 def _resolve_tenants(profile: dict[str, Any], runner: Credentials | None, needed: bool) -> dict[str, Credentials]:
-    """``needed`` is False for reconcile and export: they send nothing as a tenant, and cleanup must not wait for these files."""
+    """``needed`` is False for reconcile and export: only the cleanup of access keys needs them, and the rest must not wait for these files."""
     users = profile["environment"]["clusters"][0].get("tenant_users", {})
     if not needed:
         found = {}

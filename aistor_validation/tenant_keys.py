@@ -13,20 +13,23 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .credentials import Credentials
-from .errors import AdapterError, PermissionDenied, ProductError, RequestNotSent, RequestTimeout, ResponseLost
+from .errors import (
+    AUTHORIZATION_CODES, BUSY_CODES, AdapterError, PermissionDenied, ProductError, RequestNotSent, RequestTimeout, ResponseLost,
+    ServiceBusy, StorageFull,
+)
 
 
 ALIAS = "avf"
 ANSWER_SECONDS = 40  # mc repeats a request that got no answer by itself
 KEY_NAME = re.compile(r"avf-[0-9a-f]{14}[0-9]{2}")  # 20 characters, as many as AIStor's own keys have
 SAFE = re.compile(r"[A-Za-z0-9._~+/=-]+")  # mc takes these as they are; seen with the installed version
-REFUSED_LOGIN = {
-    "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "InvalidTokenId", "SignatureDoesNotMatch",
-}
+REFUSED_LOGIN = AUTHORIZATION_CODES - {"RequestTimeTooSkewed"}
+NO_SUCH_KEY = {"AccessDenied", "XMinioInvalidIAMCredentials", "XMinioAdminServiceAccountNotFound"}  # seen, seen, documented in MinIO's code
 UNCLEAR = re.compile(r"Internal|Timeout|Busy|SlowDown|Unavailable|NotInitialized|Unknown")
 MAX_ANSWER = 1024 * 1024
 
@@ -48,7 +51,13 @@ class TenantKeys:
         """AIStor makes the secret. The description carries this run's mark."""
         _ours(name)
         arguments = [*([user] if user else []), "--access-key", name, "--description", marker, "--expiry-duration", f"{seconds}s"]
-        answer = self._ask("accesskey", "create", f"{ALIAS}/", *arguments, policy=policy)
+        try:
+            answer = self._ask("accesskey", "create", f"{ALIAS}/", *arguments, policy=policy)
+        except ProductError as exc:
+            if exc.code != "XMinioIAMServiceAccountNotAllowed":
+                raise
+            # The name is taken. mc repeats a request that got no answer, so an earlier try may have made the key.
+            raise ResponseLost("the key exists, and it is not clear who made it") from None
         made = answer[0] if len(answer) == 1 else {}
         if made.get("accessKey") != name or not isinstance(made.get("secretKey"), str) or len(made["secretKey"]) < 8:
             raise AdapterError("the new key was not confirmed")
@@ -56,19 +65,25 @@ class TenantKeys:
 
     def names(self, user: str | None = None) -> set[str]:
         """Access keys and temporary logins of the user."""
+        return set(self._ends(user))
+
+    def _ends(self, user: str | None = None) -> dict[str, str]:
+        """Each of them with the time at which it ends."""
         answer = self._ask("accesskey", "ls", f"{ALIAS}/", *([user] if user else ["--self"]))
         try:
-            return {entry["accessKey"] for each in answer for kind in ("svcaccs", "stsKeys") for entry in each[kind] or []}
+            return {entry["accessKey"]: str(entry.get("expiration", "")) for each in answer for kind in ("svcaccs", "stsKeys") for entry in each[kind] or []}
         except (KeyError, TypeError):
             raise AdapterError("the list of keys could not be understood") from None
 
     def inspect(self, name: str) -> dict[str, Any]:
-        """A key is only absent if the list does not name it and a question for it alone is clearly turned down as well."""
-        listed = name in self.names()
+        """Only for a login of the key's owner. A key is absent if the list does not name it and a question for it alone is
+        clearly turned down as well. AIStor goes on listing a key that has ended, so such a key may be named.
+        """
+        end = self._ends().get(name)
         try:
             answer = self._ask("accesskey", "info", f"{ALIAS}/", name)
         except AdapterError as exc:
-            if listed or not (exc.refused or (isinstance(exc, PermissionDenied) and exc.code == "AccessDenied")):
+            if exc.code not in NO_SUCH_KEY or not (end is None or _is_past(end)):
                 raise
             return {"exists": False, "ownership_marker": None}
         if len(answer) != 1 or answer[0].get("accessKey") != name:
@@ -89,14 +104,12 @@ class TenantKeys:
             raise RequestNotSent("mc cannot take this credential")
         scheme, _, host = self._endpoint.partition("://")
         with tempfile.TemporaryDirectory(prefix="avf-mc-") as directory:  # private to this account
+            environment = {"HOME": directory, "MC_CONFIG_DIR": directory, f"MC_HOST_{ALIAS}": f"{scheme}://{':'.join(login)}@{host}"}
             if self._ca_bundle:
-                authorities = Path(directory) / "certs/CAs"
-                authorities.mkdir(parents=True)
-                shutil.copyfile(self._ca_bundle, authorities / "cluster.pem")
+                environment.update(SSL_CERT_FILE=os.path.abspath(self._ca_bundle), SSL_CERT_DIR=f"{directory}/none")  # no other authority
             if policy is not None:
                 (Path(directory) / "policy.json").write_text(json.dumps(policy), encoding="utf-8")
                 arguments = (*arguments, "--policy", f"{directory}/policy.json")
-            environment = {"HOME": directory, "MC_CONFIG_DIR": directory, f"MC_HOST_{ALIAS}": f"{scheme}://{':'.join(login)}@{host}"}
             code, output = _run([*program(), "--json", "admin", *arguments], environment)
         return _read(code, output)
 
@@ -137,13 +150,24 @@ def _read(code: int, output: bytes) -> list[dict[str, Any]]:
         known = None
     if not known:
         raise ResponseLost("mc got no clear answer from the cluster")
-    if reason in REFUSED_LOGIN:
+    if reason in AUTHORIZATION_CODES:
         error: AdapterError = PermissionDenied("the service refused the credential or permission")
+    elif reason == "XMinioStorageFull":
+        error = StorageFull("the cluster reports that its storage is full")
+    elif reason in BUSY_CODES:
+        error = ServiceBusy("the service is busy")
     else:
         error = ProductError("the service returned an error")
         error.refused = not UNCLEAR.search(reason)
     error.code = reason
     raise error
+
+
+def _is_past(moment: str) -> bool:
+    try:
+        return datetime.fromisoformat(moment) < datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
 
 
 def _ours(name: str) -> None:

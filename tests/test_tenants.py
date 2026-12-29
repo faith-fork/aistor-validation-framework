@@ -517,7 +517,8 @@ class PreparationTests(TenantTestCase):
         logins = {check.name for scenario in LOGIN_TESTS for check in SCENARIOS[scenario].checks}
         self.assertLessEqual(ISOLATION_CHECKS, names | logins)
         self.assertEqual(logins - ISOLATION_CHECKS - names, {
-            "temporary_login_works", "session_policy_allows_what_it_names", "access_key_works", "key_policy_allows_what_it_names"})
+            "temporary_login_works", "session_policy_allows_what_it_names", "access_key_works", "key_policy_allows_what_it_names",
+            "login_with_a_wide_policy_works", "key_with_a_wide_policy_works"})
         self.assertEqual(names - ISOLATION_CHECKS, {
             "tenant_can_use_its_own_bucket", "tenant_can_still_use_its_own_bucket", "tenant_reads_back_its_own_content", "same_requests_work_for_the_owner",
             "other_tenant_can_use_its_own_bucket", "reader_can_read", "explicit_deny_leaves_other_rights",

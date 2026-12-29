@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 A, B, READER, KEEPER = "tenant-a", "tenant-b", "tenant-a-reader", "tenant-a-keeper"
 REFUSED, WORKED = "refused", "worked"
+IN_VAIN = "refused, but it took effect"
 LINK_LIFETIME = 60
 Send = Callable[[], Any]
 
@@ -145,6 +146,16 @@ class _User:
             raise error
 
 
+def _records_since(run: RunEngine) -> Callable[[], list[dict[str, Any]]]:
+    known = {record["resource_id"] for record in run.registry.ordered_records()}
+    return lambda: [record for record in run.registry.ordered_records() if record["resource_id"] not in known]
+
+
+def _appeared(run: RunEngine, records: list[dict[str, Any]]) -> bool:
+    """For creates that were refused: whether one of them is there all the same."""
+    return any(r["state"] != "NOT_CREATED" and run._presence(r["resource_type"], r["name"]) != "absent" for r in records)
+
+
 @contextmanager
 def _all_refused(run: RunEngine, check: str, resource: str, tried: set[str] | None = None) -> Iterator[Callable[[str, Send], None]]:
     """One check for many attempts. What wrongly worked is recorded even if a later request fails."""
@@ -153,11 +164,7 @@ def _all_refused(run: RunEngine, check: str, resource: str, tried: set[str] | No
     def attempt(what: str, send: Send, took_effect: Callable[[], bool] = lambda: False) -> None:
         if tried is not None:
             tried.add(what)
-        known = {record["resource_id"] for record in run.registry.ordered_records()}
-
-        def new() -> list[dict[str, Any]]:
-            return [record for record in run.registry.ordered_records() if record["resource_id"] not in known]
-
+        new = _records_since(run)
         try:
             answer = _answer(send)
         except Exception:
@@ -165,9 +172,8 @@ def _all_refused(run: RunEngine, check: str, resource: str, tried: set[str] | No
                 seen.append(f"{what}: {WORKED}")
             raise
         if answer == REFUSED:
-            appeared = [r for r in new() if r["state"] != "NOT_CREATED" and run._presence(r["resource_type"], r["name"]) != "absent"]
-            if appeared or took_effect():
-                answer = "refused, but it took effect"
+            if _appeared(run, new()) or took_effect():
+                answer = IN_VAIN
         if answer != REFUSED:
             seen.append(f"{what}: {answer}")
 

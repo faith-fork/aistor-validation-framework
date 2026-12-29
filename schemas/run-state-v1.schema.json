@@ -435,12 +435,20 @@
         "additionalProperties": false,
         "required": [
           "user",
+          "answer",
           "ends_before_utc"
         ],
         "properties": {
           "user": {
             "type": "string",
             "minLength": 1
+          },
+          "answer": {
+            "enum": [
+              "given",
+              "refused",
+              "unknown"
+            ]
           },
           "ends_before_utc": {
             "type": "string",

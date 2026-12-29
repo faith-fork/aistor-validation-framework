@@ -1369,16 +1369,18 @@ SCENARIOS = {
     "IAM-TEN-008": Scenario(
         "Temporary logins of a tenant",
         "Can a tenant use a temporary login to get more rights than it has? Tenant C asks for temporary logins that last 15 "
-        "minutes: a plain one, one that may only read, and one whose policy names tenant B's bucket. It uses them in both "
+        "minutes: a plain one, one that may only read, and one whose policy names tenant B's bucket too. It uses them in both "
         "buckets, with a missing and a wrong session token, and after they expired. It also asks for a login for tenant B.",
-        _LOGIN_LIMITS + " It takes about 16 minutes, because AIStor makes no shorter login.",
+        _LOGIN_LIMITS + " It takes about 16 minutes, because AIStor makes no shorter login. If AIStor ignores the request for "
+        "another user and gives tenant C a login of its own, the result is inconclusive.",
         ("IAM-TENANCY",), (*_LOGIN_ALL, "PresignedGetObject", "AssumeRole"),
         (
             Check("temporary_login_works", "The temporary login can write, read and list in the tenant's own bucket"),
             Check("temporary_login_stays_in_its_tenant", "It is refused in the other tenant's bucket"),
             Check("session_policy_allows_what_it_names", "A login that may only read can read"),
             Check("session_policy_is_a_limit", "It cannot write or delete", _STS),
-            Check("session_policy_adds_nothing", "A login whose policy names the other tenant's bucket still cannot reach it", _STS),
+            Check("login_with_a_wide_policy_works", "The login whose policy names both tenants' buckets works in the tenant's own, unless AIStor turns the policy down"),
+            Check("session_policy_adds_nothing", "That login still cannot reach the other tenant's bucket", _STS),
             Check("session_token_is_required", "Without the right session token, the login is refused", _TEMPORARY),
             Check("tenant_gets_no_login_for_another_user", "Asking for a login for the other tenant is refused"),
             Check("expired_login_is_refused", "The login works a minute before it expires, and is refused afterwards", _TEMPORARY),
@@ -1390,16 +1392,18 @@ SCENARIOS = {
     "IAM-TEN-010": Scenario(
         "Access keys of a tenant",
         "Can a tenant use an access key to get more rights than it has? Tenant C makes access keys for itself: a plain one, one "
-        "that may only read, one whose policy names tenant B's bucket, and one that expires after 15 minutes. It uses them in "
+        "that may only read, one whose policy names tenant B's bucket too, and one that expires after 16 minutes. It uses them in "
         "both buckets, and the last one again after it expired.",
-        _LOGIN_LIMITS + " If the cluster does not let a tenant make keys, the test is skipped. It takes about 16 minutes.",
+        _LOGIN_LIMITS + " If the cluster does not let a tenant make keys, the test is skipped. It takes about 17 minutes. The end of a key "
+        "is a time that this host sets, so the test is inconclusive if the clocks differ by more than five seconds.",
         ("IAM-TENANCY",), (*_LOGIN_ALL, "PresignedGetObject", "CreateServiceAccount", "RemoveServiceAccount"),
         (
             Check("access_key_works", "The access key can write, read and list in the tenant's own bucket"),
             Check("access_key_stays_in_its_tenant", "It is refused in the other tenant's bucket"),
             Check("key_policy_allows_what_it_names", "A key that may only read can read"),
             Check("key_policy_is_a_limit", "It cannot write or delete"),
-            Check("key_policy_adds_nothing", "A key whose policy names the other tenant's bucket still cannot reach it"),
+            Check("key_with_a_wide_policy_works", "The key whose policy names both tenants' buckets works in the tenant's own, unless AIStor turns the policy down"),
+            Check("key_policy_adds_nothing", "That key still cannot reach the other tenant's bucket"),
             Check("expired_key_is_refused", "The key works a minute before it expires, and is refused afterwards"),
             *_OWN_LAST,
         ),

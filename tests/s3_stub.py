@@ -173,6 +173,10 @@ class Stub:
             return "ExpiredToken"
         return None
 
+    def utc(self, moment):
+        """For the program under test, whose clock ``ahead`` does not move."""
+        return datetime.fromtimestamp(int(moment - self.ahead), timezone.utc).isoformat().replace("+00:00", "Z")
+
     def now(self):
         return time.time() + self.ahead
 
@@ -184,7 +188,7 @@ class Stub:
             within = login["policy"] is None or "policy is no limit" in self.faults or self.permits(login["policy"], action, resource)
             if login["policy"] and "policy adds rights" in self.faults and self.permits(login["policy"], action, resource):
                 return True
-            if "no boundary" in self.faults and action != "s3:DeleteObject":
+            if "no boundary" in self.faults:
                 return True
             return within and self.allowed(login["user"], action, resource)
         return self.permits(self.users[user][1], action, resource)
@@ -217,7 +221,7 @@ class Stub:
     def AssumeRole(self, handler, bucket, key, body):
         asked, user = dict(parse_qsl(body.decode())), self.user_of(handler, {})
         root = self.logins[user]["user"] if user in self.logins else user
-        if asked["RoleArn"].startswith("arn:minio:"):
+        if asked["RoleArn"].startswith("arn:minio:") and "ignores the role" not in self.faults:
             root = asked["RoleArn"].rpartition("/")[2]
             if "login for anyone" not in self.faults:
                 self.sts_errors += 1  # one form after the other, because AIStor's pages do not show it
@@ -273,6 +277,10 @@ class Stub:
             if "refuses wide policies" in self.faults and "s3:*" in options.get("--policy", ""):
                 return send(handler, 400, b"XMinioMalformedIAMPolicy")
             name = options["--access-key"]
+            if name in self.logins:
+                return send(handler, 400, b"XMinioIAMServiceAccountNotAllowed")
+            if int(options["--expiry-duration"][:-1]) <= 900:  # mc turns it into a time, which is nearer on arrival
+                return send(handler, 500, b"InternalError")
             policy = json.loads(options["--policy"]) if "--policy" in options else None
             if login and "keys with the same limit" in self.faults:
                 policy = login["policy"]
@@ -282,13 +290,16 @@ class Stub:
         current = {n: each for n, each in self.logins.items() if self.now() <= each["ends"] or "no expiry" in self.faults}
         if verb == "ls":
             owner = plain[0] if plain else root
-            if owner != root and "shows keys to anyone" not in self.faults:
+            if owner != root and not {"shows keys to anyone", "lists the caller's keys"} & self.faults:
                 return say() if "empty list for others" in self.faults else send(handler, 403, b"AccessDenied")
-            found = {kind: [{"accessKey": n} for n, each in current.items() if each["user"] == owner and each["kind"] == kind]
+            owner = root if "lists the caller's keys" in self.faults else owner
+            # A key that has ended is still named until the server starts again.
+            found = {kind: [{"accessKey": n, "expiration": self.utc(each["ends"])} for n, each in self.logins.items()
+                            if each["user"] == owner and each["kind"] == kind and (kind == "svcaccs" or n in current)] or None
                      for kind in ("svcaccs", "stsKeys")}
-            return say({"user": owner, **found}) if any(found.values()) else say()
-        if plain[0] not in current or current[plain[0]]["user"] != root:
-            return send(handler, 404, b"XMinioAdminServiceAccountNotFound")
+            return say({"user": owner, **found})
+        if plain[0] not in (current if verb == "info" else self.logins) or self.logins[plain[0]]["user"] != root:
+            return send(handler, 403, b"AccessDenied") if verb == "info" else send(handler, 400, b"XMinioInvalidIAMCredentials")
         if verb == "info":
             return say({"accessKey": plain[0], "parentUser": root, "description": current[plain[0]]["description"]})
         assert verb == "rm", verb
