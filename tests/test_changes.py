@@ -20,7 +20,7 @@ from aistor_validation.engine import RunConflict
 from aistor_validation.errors import AdapterError
 from aistor_validation.identity import STEPS, IdentityControl, IdentityNotAsPlanned
 from aistor_validation.registry import OwnershipViolation
-from aistor_validation.reporting import render_html
+from aistor_validation.reporting import checks_by_hand, render_html
 from aistor_validation.scenarios import ISOLATION_CHECKS, SCENARIOS
 from aistor_validation.suite import scenarios_to_run
 from tests import test_tenants
@@ -147,7 +147,7 @@ class PassTests(ChangeTestCase):
     def test_groups(self):
         rows = self.passes(GROUPS)
         self.assertEqual({r["change"]: sum(x["change"] == r["change"] for x in rows) for r in rows},
-                         {"the group got a Deny": 3, "the user left the group": 6, "the group was disabled": 6})
+                         {"the group got a Deny": 3, "the user's own policy was taken": 6, "the user left the group": 6, "the group was disabled": 6})
         self.assertEqual({(r["expected"], r["last_answer"]) for r in rows}, {("refused", "AccessDenied")})
 
     def test_policies(self):
@@ -281,11 +281,11 @@ def json_copy(state):
 class DoubtTests(ChangeTestCase):
     """What proves nothing may neither pass nor be blamed on the product."""
 
-    def once_changed(self, scenario, operation, answer, command):
+    def once_changed(self, scenario, operation, answer, command, limit=0.8):
         """``answer`` replaces S3's answers from the moment the administrator's command is done."""
         self.directory.after[command] = lambda: self.stub.answers.update({operation: answer})
         self.addCleanup(self.stub.answers.clear)
-        with patch.object(change_steps, "LIMIT_SECONDS", 0.8):
+        with patch.object(change_steps, "LIMIT_SECONDS", limit):
             return self.outcome(scenario)
 
     def user_is(self, handler, name):
@@ -340,9 +340,107 @@ class DoubtTests(ChangeTestCase):
     def test_other_lists_that_changed(self):
         self.directory.after["user disable"] = lambda: self.directory.state["people"].setdefault("newcomer", {"secret": "x", "status": "enabled", "policies": []})
         result = self.run_change(CREDENTIALS)
-        self.assertEqual([a["name"] for a in result["assertions"] if not a["passed"]], ["other_users_are_as_before"])
+        self.assertEqual((result["observed_test_outcome"], result["reason"], result["identity_cleanup"]),
+                         ("INCONCLUSIVE", "other_users_changed_or_not_compared", "CONFIRMED"))
+        self.assertTrue(all(a["passed"] for a in result["assertions"]))
         self.assertEqual(self.ended()[0], 0)
         self.assertNotIn("newcomer", (self.engine_used.output_dir / "run.json").read_text())
+
+    def test_lists_that_cannot_be_compared(self):
+        """At the start they could be read, at the end never. That is no fact about the product either."""
+        self.directory.answers["policy list"] = [None] + ["no answer"] * 9
+        self.assertEqual(self.outcome(POLICIES)[:2], ("INCONCLUSIVE", "other_users_changed_or_not_compared"))
+
+    def test_lists_that_need_another_look(self):
+        self.directory.answers["policy list"] = [None, "no answer"]
+        self.assertEqual(self.outcome(POLICIES)[0], "PASS")
+
+    def test_changed_lists_never_hide_a_failure(self):
+        self.directory.answers["policy list"] = [None] + ["no answer"] * 9
+        self.directory.stale = {("key", "policy detach")}
+        with patch.object(change_steps, "LIMIT_SECONDS", 0.8):
+            self.assertEqual(self.outcome(POLICIES)[:2], ("FAIL", "assertion_failed"))
+
+    def test_refusal_of_everyone_is_no_loss_of_an_untouched_credential(self):
+        def everyone(handler):
+            return (send(handler, 403, error("AccessDenied")) or "handled") if self.user_is(handler, "avf-") else None
+        self.assertEqual(self.once_changed(CREDENTIALS, "GetObject", everyone, "accesskey disable"),
+                         ("INCONCLUSIVE", "unrelated_user_was_refused_too", {}))
+
+    def test_untouched_credential_that_ends_in_an_unknown_way(self):
+        """It worked once after the change, then never again."""
+        seen = []
+
+        def unknown(handler):
+            if not handler.headers.get("x-amz-security-token"):
+                return None
+            seen.append(1)
+            return None if len(seen) < 3 else send(handler, 403, error("AccountDisabled")) or "handled"
+        outcome, _, failed = self.once_changed(CREDENTIALS, "GetObject", unknown, "accesskey disable")
+        self.assertEqual((outcome, failed, self.report["scenarios"][0]["assertions"]), ("INCONCLUSIVE", {}, []))
+
+    def test_tenant_a_without_a_clear_answer(self):
+        """Then nobody knows whether only the changed user was refused."""
+        outcome, reason, failed = self.once_changed(
+            POLICIES, "GetObject", lambda h: (send(h, 503, error("SlowDown")) or "handled") if self.user_is(h, "avf-tenant-a") else None, "policy detach")
+        self.assertEqual((outcome, reason, failed), ("INCONCLUSIVE", "connectivity_failure", {}))
+        self.assertEqual(self.report["scenarios"][0]["assertions"], [])
+
+    def test_credential_that_never_works(self):
+        """After any change it would look as if it was refused because of that."""
+        real = Directory.policies_of
+        with patch.object(Directory, "policies_of", lambda d, who: {"Statement": []} if d.of(who)[1] == "temporary" else real(d, who)), \
+                patch.object(change_steps, "LIMIT_SECONDS", 0.8):
+            _, _, failed = self.outcome(POLICIES)
+        self.assertIn("temporary login: AccessDenied", failed["access_works_before_each_change"])
+
+    def test_refused_requests_that_took_effect(self):
+        def put(handler):
+            if self.user_is(handler, "avf-chg-") and "/avf-" in handler.path and "new-" in handler.path:
+                bucket, _, key = handler.path.partition("?")[0].lstrip("/").partition("/")
+                self.stub.objects[bucket, key] = (b"x", {k.lower(): v for k, v in handler.headers.items() if k.lower().startswith("x-amz-meta-")})
+                return send(handler, 403, error("AccessDenied")) or "handled"
+
+        def delete(handler):
+            if self.user_is(handler, "avf-chg-"):
+                bucket, _, key = handler.path.partition("?")[0].lstrip("/").partition("/")
+                self.stub.objects.pop((bucket, key))
+                return send(handler, 403, error("AccessDenied")) or "handled"
+        for operation, answer in (("PutObject", put), ("DeleteObject", delete)):
+            with self.subTest(operation):
+                _, _, failed = self.once_changed(POLICIES, operation, answer, "policy detach", limit=4)
+                self.assertRegex(failed["refused_credentials_changed_nothing"], f"{operation}: (?!worked)")
+                self.setUp()
+
+    def test_user_right_that_never_worked(self):
+        """The group's Deny can only win against it if it is there."""
+        real = Directory.policy_attach
+        self.directory.policy_attach = lambda name, option, to, given: real(self.directory, name, option, to, given) if option == "--group" else None
+        with patch.object(change_steps, "LIMIT_SECONDS", 0.8):
+            outcome, _, failed = self.outcome(GROUPS)
+        self.assertEqual((outcome, set(failed)), ("FAIL", {"access_works_before_each_change"}))
+
+    def test_file_that_changed(self):
+        def damage():
+            for name, (_, labels) in list(self.stub.objects.items()):
+                if name[1].endswith("kept.txt"):
+                    self.stub.objects[name] = (b"other", labels)
+        self.directory.after["policy detach"] = damage
+        self.assertIn("the file is different", self.outcome(POLICIES)[2]["refused_credentials_changed_nothing"])
+
+    def test_tool_of_another_cluster(self):
+        real = IdentityControl.ask
+        with patch.object(IdentityControl, "ask", lambda *a: {**real(*a), "cluster_identity": "another"}):
+            self.assertEqual(self.run_change(POLICIES)["reason"], "identity_changes_not_as_planned")
+        self.assertEqual(self.ended()[0], 0)
+        self.nothing_left()
+
+    def test_link_refused_with_status_400(self):
+        from aistor_validation.errors import PermissionDenied, ProductError
+        for code, kind in (("ExpiredToken", PermissionDenied), ("MalformedPolicy", ProductError)):
+            fake = type("S3", (), {"use_link": lambda *_, code=code: {"status": 400, "body": error(code)}})()
+            with self.assertRaises(kind):
+                change_steps._read_by_link(fake, "b", "k", "s")
 
     def test_a_write_without_an_answer_may_still_come(self):
         """The poll file then stays "delete intended" until its bucket is gone."""
@@ -415,6 +513,39 @@ class TroubleTests(ChangeTestCase):
         self.process.wait()
         self.assertEqual(self.ended(self.start(finish=True, ready=False)[0])[0], 0)
         self.nothing_left()
+
+    def test_cleanup_is_no_fault_of_the_product(self):
+        """The tool ends while access is watched, or while refused requests are tried. All refusals after that are its own."""
+        def stop_and_wait():
+            self.process.send_signal(signal.SIGTERM)
+            deadline = time.monotonic() + 10
+            while len(self.directory.state["people"]) > 1 and time.monotonic() < deadline:
+                time.sleep(0.05)
+        for scenario, command, operation in ((CREDENTIALS, "accesskey disable", "GetObject"), (POLICIES, "policy detach", "DeleteObject")):
+            with self.subTest(operation):
+                done = []
+
+                def first(handler):
+                    if "avf-chg-" in handler.headers.get("Authorization", "") and not done and "poll" not in handler.path:
+                        done.append(stop_and_wait())
+                self.directory.after[command] = lambda: self.stub.answers.update({operation: first})
+                self.assertEqual(self.outcome(scenario), ("INCONCLUSIVE", "identity_changes_not_as_planned", {}))
+                self.setUp()
+
+    def test_slow_step_does_not_leave_the_user_there(self):
+        """The run gives up, but still asks the tool to end."""
+        self.directory.after["policy attach"] = lambda: time.sleep(2)
+        with patch.object(identity, "STEP_SECONDS", 1):
+            result = self.run_change(POLICIES)
+        self.assertEqual((result["reason"], result["identity_cleanup"]), ("identity_changes_not_as_planned", "NOT_CONFIRMED"))
+        started = time.monotonic()
+        self.assertEqual(self.ended()[0], 0)
+        self.assertLess(time.monotonic() - started, 20)
+        self.nothing_left()
+
+    def test_reconcile_says_what_to_look_at(self):
+        self.assertIn("Ctrl-C", checks_by_hand({"identity_cleanup": "NOT_CONFIRMED"}))
+        self.assertIsNone(checks_by_hand({"identity_cleanup": "CONFIRMED"}))
 
     def test_cancelled_run_ends_everything(self):
         self.directory.after["group add"] = lambda: self.engine_used.request_cancel()
@@ -524,7 +655,7 @@ class ToolTests(ChangeTestCase):
             changes.remove()
 
     def changes(self):
-        return tool.Changes("lab-a", "0123456789", 0, 20)
+        return tool.Changes("lab-a", "fake-deployment-a", "0123456789", 0, 20)
 
     def path(self):
         return patch.dict(os.environ, {"PATH": f"{self.files / 'bin'}:{os.environ['PATH']}"})
@@ -609,13 +740,17 @@ class ToolTests(ChangeTestCase):
         first.wait(10)
 
     def test_damaged_record(self):
-        good = {"schema_version": 1, "cluster": "lab-a", "ident": "0123456789", "keys": 0}
+        good = {"schema_version": 1, "cluster": "lab-a", "identity": "fake-deployment-a", "ident": "0123456789", "keys": 0}
         self.records.mkdir(mode=0o700)
-        for damage in ({"ident": "0123456789*"}, {"ident": "../x"}, {"cluster": "lab-b"}, {"keys": -1}, {"keys": "1"}, {"more": 1}, {"schema_version": 2}):
+        for damage in ({"ident": "0123456789*"}, {"ident": "../x"}, {"keys": -1}, {"keys": "1"}, {"more": 1}, {"schema_version": 2}):
             with self.subTest(damage):
                 (self.records / "lab-a.json").write_text(json.dumps({**good, **damage}))
                 self.assertIn("record cannot be used", self.refused_start(finish=True))
-        (self.records / "lab-a.json").write_text(json.dumps(good))
+        for other in ({"cluster": "lab-b"}, {"identity": "another"}):  # what it names is still there, on the other cluster
+            (self.records / "lab-a.json").write_text(json.dumps({**good, **other}))
+            self.assertIn("another cluster", self.refused_start(finish=True))
+            self.assertTrue((self.records / "lab-a.json").exists())
+        (self.records / "lab-a.json").write_text(json.dumps({**good, "identity": "another-cluster"}))
         self.write_profile("another-cluster")
         self.assertIn("does not lead to", self.refused_start(finish=True))
 
@@ -631,27 +766,149 @@ class ToolTests(ChangeTestCase):
 
     def test_late_effect_of_an_unclear_command_is_removed(self):
         """The policy appears a second time after everything was removed."""
-        _, control = self.start("--late-seconds", "3")
+        _, control = self.start("--late-seconds", "6")
         ident = control.login(control.ask("create")).access_key
         self.directory.answers["policy attach"] = ["no answer"]
         self.directory.after["user remove"] = lambda: __import__("threading").Timer(
-            1, lambda: self.directory.state["policies"].update({f"{ident}-full": {"Statement": []}})).start()
+            4, lambda: self.directory.state["policies"].update({f"{ident}-full": {"Statement": []}})).start()
         with contextlib.suppress(IdentityNotAsPlanned):
             control.ask("give-user-full")
         self.assertEqual(self.ended()[0], 1)
-        time.sleep(1.5)
+        time.sleep(4)
         self.nothing_left()
 
     def test_late_effect_of_an_unclear_answer_during_the_cleanup(self):
-        _, control = self.start("--late-seconds", "6")
+        _, control = self.start("--late-seconds", "9")
         ident = control.login(control.ask("create")).access_key
         self.directory.answers["user remove"] = ["+no answer"]
         self.directory.after["user remove"] = lambda: __import__("threading").Timer(
-            4, lambda: self.directory.state["policies"].update({f"{ident}-full": {"Statement": []}})).start()
+            7, lambda: self.directory.state["policies"].update({f"{ident}-full": {"Statement": []}})).start()
         self.assertEqual(control.finish(), "same")
         self.assertEqual(self.ended()[0], 0)
         time.sleep(1.5)
         self.nothing_left()
+
+    def test_unknown_answer_is_not_absence(self):
+        """Neither before the create, nor at the end."""
+        for command in ("user info", "group info", "policy info"):
+            for code in ("AccessDenied", "XMinioAdminNoSuchAccessKey", "no answer"):
+                with self.subTest(command=command, code=code):
+                    self.directory.answers = {command: [code]}
+                    _, control = self.start()
+                    with self.assertRaises(IdentityNotAsPlanned):
+                        control.ask("create")
+                    self.assertEqual(self.ended()[0], 1)
+                    self.assertNotIn("policy create", [call[0] for call in self.directory.calls])
+        self.directory.answers = {}
+        changes = self.changes()
+        with self.path():
+            for code in ("AccessDenied", "no answer"):
+                self.directory.answers = {"policy info": [code] * 9}
+                with self.assertRaises(tool.Failed):
+                    changes.remove()
+
+    def test_answer_about_another_name(self):
+        changes = self.changes()
+        self.directory.user_info = lambda name, given: {"accessKey": "someone"}
+        with self.path(), self.assertRaisesRegex(tool.Failed, "not clear"):
+            changes.exists("user", changes.name)
+
+    def test_the_end_is_told_before_anything_is_removed(self):
+        _, control = self.start()
+        control.ask("create")
+        seen = []
+        self.directory.after["user remove"] = lambda: seen.append((self.control_directory / "ended.early").exists())
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.ended()[0], 1)
+        self.assertEqual(seen, [True])
+        with tempfile.TemporaryDirectory() as directory, open(Path(directory) / "ready", "w+b") as alive:
+            tool.say_early(Path(directory) / "missing", alive)  # the file cannot be made, so the lock has to go
+            self.assertTrue(alive.closed)
+
+    def test_key_that_stays(self):
+        """With the user, or after it is gone."""
+        for after_the_user in (False, True):
+            with self.subTest(after_the_user):
+                _, control = self.start()
+                control.login(control.ask("create"))
+                control.ask("new-key")
+                self.directory.accesskey_remove = lambda name, given: None
+                if after_the_user:
+                    listed = lambda user, given: {"user": user, "svcaccs": [{"accessKey": f"{user}01"}] if user not in self.directory.state["people"] else None}  # noqa: E731
+                    self.directory.accesskey_list = listed
+                self.process.send_signal(signal.SIGTERM)
+                code, said = self.ended()
+                self.assertEqual(code, 3)
+                self.assertIn("a key is still there", said)
+                self.setUp()
+
+    def test_late_effect_after_a_crash(self):
+        """Nobody knows what the killed tool had asked for, so --finish keeps looking."""
+        self.killed = True
+        process, control = self.start()
+        ident = control.login(control.ask("create")).access_key
+        process.kill()
+        process.wait()
+        self.directory.after["user remove"] = lambda: __import__("threading").Timer(
+            5, lambda: self.directory.state["policies"].update({f"{ident}-full": {"Statement": []}})).start()
+        self.assertEqual(self.ended(self.start("--late-seconds", "7", finish=True, ready=False)[0])[0], 0)
+        time.sleep(5)
+        self.nothing_left()
+
+    def test_strange_answer_does_not_end_the_cleanup(self):
+        """An empty answer that is a success, once."""
+        _, control = self.start()
+        control.ask("create")
+        control.ask("join-group")
+        real, calls = self.directory.group_info, []
+        self.directory.group_info = lambda name, given: calls.append(1) or ([] if len(calls) == 2 else real(name, given))
+        self.process.send_signal(signal.SIGTERM)
+        code, said = self.ended()
+        self.assertEqual(code, 1)
+        self.assertIn("unexpected: IndexError", said)
+        self.nothing_left()
+
+    def test_revoking_that_fails_does_not_keep_the_user(self):
+        self.directory.answers["accesskey sts-revoke"] = ["no answer"] * 99
+        _, control = self.start()
+        control.ask("create")
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.ended()[0], 1)
+        self.nothing_left()
+
+    def test_second_look_finds_more(self):
+        """One server says that a policy is gone, the next one still has it."""
+        _, control = self.start()
+        name = control.login(control.ask("create")).access_key + "-full"
+        real, gone = self.directory.policy_info, []
+
+        def policy_info(asked, given):
+            if asked == name and gone and len(gone) < 2:
+                gone.append(1)
+                self.directory.state["policies"][name] = {"Statement": []}
+                raise KeyError("XMinioAdminNoSuchPolicy")
+            return real(asked, given)
+        self.directory.policy_info = policy_info
+        self.directory.after["policy remove"] = lambda: gone or gone.append(1)
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.ended()[0], 1)
+        self.nothing_left()
+
+    def test_unknown_code_may_still_take_effect(self):
+        changes = self.changes()
+        with self.path():
+            for code, unclear in (("SomethingNew", True), ("XMinioAdminNoSuchUser", False)):
+                self.directory.answers = {"user disable": [code]}
+                changes.unclear = False
+                with self.assertRaises(tool.Failed) as caught:
+                    changes.mc("user", "disable", "lab-a", changes.name)
+                self.assertEqual((changes.unclear, caught.exception.code), (unclear, None if unclear else code))
+
+    def test_number_of_keys_is_limited(self):
+        changes = tool.Changes("lab-a", "fake-deployment-a", "0123456789", tool.MAX_KEYS, 20)
+        with self.path(), self.assertRaisesRegex(tool.Failed, "too many"):
+            changes.new_key()
+        self.assertEqual(self.directory.calls, [])
 
     def test_in_memory(self):
         mounts = "/dev/x / xfs rw 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/y /run/disk xfs rw 0 0\n"

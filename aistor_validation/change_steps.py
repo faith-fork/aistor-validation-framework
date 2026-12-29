@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .errors import AdapterError, ControlFailed, PermissionDenied
+from .errors import AdapterError, ControlFailed, OthersChanged, PermissionDenied
 from .identity import IdentityNotAsPlanned, user_name
 from .login_steps import SHORT_SECONDS, _login, _refuses_login
 from .tenant_keys import REFUSED_LOGIN
@@ -52,6 +52,9 @@ class _Tried:
     unclear: AdapterError | None = None
     requests: int = 0
 
+    def is_settled(self) -> bool:
+        return self.answer == WORKED or self.refused_with is not None
+
 
 class _Changed:
     """The user of this run, its credentials, and its bucket. The runner creates the bucket and the files."""
@@ -62,11 +65,13 @@ class _Changed:
         self.lost: list[str] = []  # credentials that stopped although nobody changed them
         self.links: dict[str, tuple[S3Adapter, str]] = {}
         self.unsettled = False
+        self.doubt: AdapterError | None = None  # why tenant A gave no clear answer
 
     def start(self) -> None:
         run = self.run
         run._persist_state(identity_cleanup="NOT_CONFIRMED")  # first, because a lost answer may still have made something
-        self.step("create")
+        if self.step("create").get("cluster_identity") != run.adapter.cluster_identity:
+            raise IdentityNotAsPlanned("the tool works on another cluster")
         self.bucket = f"{run.registry.change_prefix(run.identity.ident)}files"
         run._create_bucket(self.bucket)
         prefix = run.registry.prefix
@@ -108,7 +113,7 @@ class _Changed:
     # -- what works before a change ------------------------------------------------
 
     def renew(self) -> None:
-        """Fresh credentials before each change, so that none ends by itself while it is watched."""
+        """Fresh credentials before each change, so that none ends by itself while it is watched. ``after`` tries them first."""
         self.must_work([USER])
         user = self.run.tenants[WHO]
         user.check_tenant(user_name(self.run.identity.ident).removeprefix("avf-"))  # it sees nothing outside its own names
@@ -120,7 +125,6 @@ class _Changed:
         for name, login in LOGINS.items():
             s3 = self.run.tenants[login]
             self.links[LINKS[name]] = (s3, s3.presign("GET", self.bucket, self.kept, SHORT_SECONDS))
-        self.must_work(EVERYTHING)
 
     def must_work(self, names: Any, mode: str = READ) -> None:
         found = self.steady(names, mode)
@@ -175,6 +179,7 @@ class _Changed:
 
     def until_quiet(self, tried: dict[str, _Tried], codes: Any, started: float) -> None:
         gone = [each for each in tried.values() if each.expected == REFUSED]
+        others = [each for each in tried.values() if each.expected == "works"]
         late = False
         while True:
             self.round(tried, codes, started)
@@ -182,26 +187,30 @@ class _Changed:
             if late:
                 return
             late = any(each.accepted is not None and each.accepted > LIMIT_SECONDS for each in gone)  # one more round shows all of them
-            if not late and all(each.quiet is not None and now - each.quiet >= QUIET_SECONDS for each in gone):
-                for each in tried.values():
-                    if each.expected == "works" and each.accepted is None and not each.refused_with:
-                        raise each.unclear or AdapterError("no clear answer")
+            quiet = all(each.quiet is not None and now - each.quiet >= QUIET_SECONDS for each in gone)
+            if not late and quiet and all(each.is_settled() for each in others):
                 return
-            if now > LIMIT_SECONDS + 2 * QUIET_SECONDS:  # neither accepted late nor clearly refused
-                raise next((each.unclear for each in gone if each.unclear), None) or AdapterError("no clear answer")
+            if not late and now > LIMIT_SECONDS + 2 * QUIET_SECONDS:  # neither accepted late nor clearly refused
+                raise next((each.unclear for each in (*gone, *others) if each.unclear), None) or self.doubt or AdapterError("no clear answer")
             self.run._wait_until(time.monotonic() + PAUSE_SECONDS)
 
     def round(self, tried: dict[str, _Tried], codes: Any, started: float) -> None:
-        """Every credential once, each on a new connection, and tenant A last."""
+        """Every credential once, each on a new connection, and tenant A last. A refusal is noted only after that: before, it
+        could come from the tool's own cleanup, or concern everyone.
+        """
         self.run._checkpoint()
         sent = {name: (time.monotonic() - started, self.one(each, codes)) for name, each in tried.items()}
         control = _Tried(self.sender_of_control(), "works")
         counts = self.one(control, WITHDRAWN | REFUSED_LOGIN) == WORKED
         self.run.identity.still_as_asked()
-        if control.refused_with:
+        if control.answer in WITHDRAWN | REFUSED_LOGIN:
             raise ControlFailed("a tenant that nobody changed was refused too")
+        if not counts:
+            self.doubt = control.unclear
         for name, (moment, answer) in sent.items():
             each = tried[name]
+            if answer == REFUSED and counts:
+                each.refused_with = each.answer
             if answer == WORKED:
                 each.accepted, each.quiet = moment, None
             elif answer != REFUSED or not counts:  # a fault or a lost answer never counts as refused
@@ -217,7 +226,6 @@ class _Changed:
         except PermissionDenied as exc:
             each.answer = exc.code
             if exc.code in codes and exc.had_no_effect:
-                each.refused_with = exc.code
                 return REFUSED
             each.unclear = exc
         except AdapterError as exc:
@@ -295,10 +303,13 @@ class _Changed:
                 tries["ListObjectsV2"] = lambda: user.list(self.bucket)
             for what, send in tries.items():
                 made = _records_since(run)
-                answer = asks(send)
+                try:
+                    answer = asks(send)
+                except AdapterError:
+                    run.identity.still_as_asked()  # if the tool ended, that is the reason
+                    raise
                 if answer == REFUSED and (_appeared(run, made()) or what == "DeleteObject" and run._presence("object", f"{self.bucket}/{mine}") == "absent"):
                     answer = IN_VAIN
-                run.identity.still_as_asked()
                 if answer != REFUSED:
                     self.wrong.append(f"{name} after \"{change}\", {what}: {answer}")
 
@@ -338,7 +349,10 @@ def _changed_user(run: RunEngine) -> Iterator[_Changed]:
             except IdentityNotAsPlanned:
                 pass  # the state says so, and the first problem is the one to report
         raise
-    run._assert("other_users_are_as_before", "users, groups and policies", "same", _finish(run), stop=False)
+    lists = _finish(run)
+    if lists != "same":  # the tool cannot see who changed them, so this is no fact about the product
+        raise OthersChanged("the lists of users, groups and policies are not the same, or could not be compared")
+    run._assert("other_users_are_as_before", "users, groups and policies", "same", lists, stop=False)
 
 
 def _finish(run: RunEngine, wait: bool = True) -> str:
@@ -353,20 +367,22 @@ def _refused(run: RunEngine, check: str, changed: _Changed, found: str) -> None:
 
 def groups(run: RunEngine) -> None:
     with _changed_user(run) as changed:
-        changed.step("join-group")
-        changed.step("give-group-full")
-        changed.renew()
-        run._assert("group_permission_works", changed.bucket, ALL_WORK, changed.steady(EVERYTHING), stop=False)
-
         changed.step("give-user-full")
+        changed.step("join-group")
+        changed.renew()  # the group has no policy yet, so what works is the user's own right
         found = changed.after("the group got a Deny", "give-group-no-delete", LOGINS, mode=UNTAG)
         changed.tries_in_vain("the group got a Deny", LOGINS, reads=False, only_deletes=True)
         _refused(run, "group_deny_wins", changed, found)
         run._assert("group_deny_leaves_the_rest", changed.bucket, ALL_WORK, changed.steady(EVERYTHING), stop=False)
 
         changed.step("take-group-no-delete")
-        changed.step("take-user-full")
         changed.renew()
+        found = changed.after("the user's own policy was taken", "take-user-full", EVERYTHING)
+        run._assert("withdrawn_policy_ends_access", changed.bucket, AS_EXPECTED, found)  # else the group's right could not be told apart
+        changed.step("give-group-full")
+        changed.renew()
+        run._assert("group_permission_works", changed.bucket, ALL_WORK, changed.steady(EVERYTHING), stop=False)
+
         found = changed.after("the user left the group", "leave-group", EVERYTHING)
         changed.tries_in_vain("the user left the group", LOGINS)
         _refused(run, "leaving_the_group_ends_access", changed, found)

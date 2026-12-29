@@ -134,6 +134,13 @@ class ControlFailed(AdapterError):
     category = "control"
 
 
+class OthersChanged(AdapterError):
+    """Users, groups or policies of others are not as before a test that changes its own. Nobody knows who did it."""
+
+    code = "OthersChanged"
+    category = "others"
+
+
 class NotOffered(Exception):
     """The cluster does not let a tenant do what the test is about, so there is nothing to test. Holds the reason."""
 

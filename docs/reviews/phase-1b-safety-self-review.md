@@ -332,3 +332,24 @@ A seventeenth review, by a separate Claude agent, covered `12e2d82` (`IAM-TEN-00
 Three low findings stay as they are. If tenant C may neither make nor list keys, a skipped test reports a failed cleanup, because nothing could be verified. After `kill -9`, `mc` can go on for about 90 seconds and leave a private directory without secrets. The size of an answer of `mc` is checked only after it was read.
 
 These fixes were checked only by their author: all 769 tests passed, and each of 56 removed safeguards made a test fail. The three tests were stopped once at each of 620 points around a request for a key or login and a write of a run file. No access key was left behind. Apart from the stops before the first run file, which leave nothing, and those before a new bucket has its mark ([ADR-0007](../decisions/ADR-0007-bucket-ownership-marker.md)), all ended correctly. The requests for keys were repeated with the framework's own code on the local AIStor server; findings 1, 2 and 9 were confirmed there.
+
+An eighteenth review, by a separate Claude agent, covered `71306bc` (`tools/identity_changes.py`, `IAM-TEN-006`, `IAM-TEN-007`, `IAM-TEN-012`). It tried them only against the stand-in. Verdict: **not on a cluster before findings 1 to 6 are fixed and the fixes checked by someone else; after that it saw no safety reason against one confirmed run at a time on a disposable lab cluster**. It found no way to change or remove something the tool did not make, and no leaked secret.
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| 1 | High | If the tool ended early, the refusals caused by its cleanup were reported as a failure of the product | A refusal is noted only after the tool is seen to be still at work |
+| 2 | High | So were refusals of everyone, including the tenant that nobody changed | Noted only after that tenant's request worked |
+| 3 | Medium | A credential that nobody touched could stop with an unknown error, and the test passed | It must still work at the end of each watch |
+| 4 | Medium | With an alias that now leads to another cluster, `--finish` said that everything is removed | The record holds the deployment ID |
+| 5 | Medium | Lists that differ or could not be compared were a failure of the product | `INCONCLUSIVE`, after three looks. The owner agreed |
+| 6 | Medium | Tool and test could use different clusters | The deployment ID is compared |
+| 7 | Medium | 13 safeguards had no test | Each has one, except two that another check already covers and that were removed |
+| 8 | Low-medium | "The group's `Deny` wins" did not show that the user's own `Allow` worked | It is now the user's only right at that time |
+| 9 | Low | After a step that took too long, the user stayed until the tool's time was up | The test still asks for the end |
+| 10 | Low | A strange answer could end the cleanup | It is tried again |
+| 11 | Low | Two unclear cases were reported as an error, or as a failure of the product | `INCONCLUSIVE`, or counted as a refusal |
+| 12 | Low | `reconcile` said nothing about a tool that may still have work to do | It does, and the plan and the skill explain what to do |
+| 13 | Low | Unknown error codes counted as clear refusals; one look decided that all is gone; keys of a removed user were not looked for; one delay was counted with another | Fixed |
+| 14 | Low | Some documents were outdated or silent about the secrets left after `kill -9` | Corrected |
+
+These fixes were checked only by their author: all 849 tests passed, and each of 57 removed safeguards made a test fail. The three tests were stopped once at each of 117 points; 112 ended clean, and 5 left one empty bucket without a marker, the [known case](../decisions/ADR-0007-bucket-ownership-marker.md). The tool made and removed everything again on the local AIStor server, also after `kill -9`.

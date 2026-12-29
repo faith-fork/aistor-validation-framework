@@ -16,6 +16,8 @@ Run directories may be under `.local/`. Read only the one the user names.
    .venv/bin/python -m aistor_validation reconcile --profile <profile> --output-dir <dir> --run-id <id>
    ```
 
+   If `run-state.json` has `identity_cleanup: NOT_CONFIRMED`, `reconcile` does not remove the test's user. Tell the user to follow "Afterwards" in `docs/testing/tenant-credentials-plan.md`: it needs `tools/identity_changes.py --finish` and their administrator login.
+
 5. **Interpret the result** with the tables in `docs/guides/operator-guide.md`:
    - `STATE_UNKNOWN`: wait five minutes and reconcile again. Lower `--settle-seconds` only if the user confirms a late create is impossible.
    - `FAILED`: fix the reported cause, then reconcile again.

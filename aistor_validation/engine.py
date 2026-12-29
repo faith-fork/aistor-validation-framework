@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-29.4"
+CATALOGUE_REVISION = "2026-12-29.5"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
@@ -54,6 +54,7 @@ OUTCOME_BY_CATEGORY = {
     "outage": ("INCONCLUSIVE", "outage_not_as_planned"),
     "identity": ("INCONCLUSIVE", "identity_changes_not_as_planned"),
     "control": ("INCONCLUSIVE", "unrelated_user_was_refused_too"),
+    "others": ("INCONCLUSIVE", "other_users_changed_or_not_compared"),
     "ignored": ("INCONCLUSIVE", "cluster_ignored_the_other_user"),
     "clocks": ("INCONCLUSIVE", "clocks_differ"),
 }

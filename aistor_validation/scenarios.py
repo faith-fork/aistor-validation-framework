@@ -1453,14 +1453,16 @@ SCENARIOS = {
     ),
     "IAM-TEN-006": Scenario(
         "Permissions through a group",
-        "Do permissions that a user has only through a group work, and do they end with it? A user gets its rights from a group. Then a "
-        "Deny on the group is set against an Allow of the user, the user leaves the group, and the group is disabled. After each "
+        "Do permissions that a user has only through a group work, and do they end with it? First a "
+        "Deny on the group is set against an Allow of the user. Then the user's own policy is taken and the group's is its only one; "
+        "the user leaves the group, and later the group is disabled. After each "
         "change the user's own credential, an access key, a temporary login and links signed before are tried again.",
         _CHANGE_LIMITS, ("IAM-TENANCY",), (*_CHANGE_ALL, "ListObjectsV2"),
         (
-            Check("group_permission_works", "With the group's permission alone, every credential works"),
             Check("group_deny_wins", "A Deny of the group stops deletes although the user's own policy allows them", _DENY),
             Check("group_deny_leaves_the_rest", "What the Deny does not name still works"),
+            Check("withdrawn_policy_ends_access", "After the policy was taken from the user, every credential is refused"),
+            Check("group_permission_works", "With the group's permission alone, every credential works"),
             Check("leaving_the_group_ends_access", "After the user left the group, every credential is refused"),
             Check("disabled_group_ends_access", "After the group was disabled, every credential is refused"),
             *_CHANGE_LAST,

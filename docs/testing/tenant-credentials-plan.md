@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. Its three tests [passed](#result-of-part-a) once on `cl1miniossl` on 2026-12-29. Part B is [built](#what-was-built-for-part-b) but was never run on a cluster; nobody but its author has checked it. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and [reviewed](../reviews/phase-1b-safety-self-review.md); the fixes were checked only by their author. Its three tests [passed](#result-of-part-a) once on `cl1miniossl` on 2026-12-29. Part B is [built](#what-was-built-for-part-b) and [reviewed](../reviews/phase-1b-safety-self-review.md), but was never run on a cluster; the fixes were checked only by their author. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -193,6 +193,7 @@ On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the thre
 
 - Links are tried after most changes. After the group's `Deny`, and after the policy became read-only, they are only checked to still work, because they are links for reading.
 - Lost or unclear answers never count as refused. Access that neither goes on nor is clearly refused for a minute ends as `INCONCLUSIVE`, after seven minutes.
+- If the lists of users, groups and policies differ afterwards, or cannot be compared, the result is `INCONCLUSIVE`. So nobody else should change users during a run.
 - The table "When access stopped" has one line for each credential and change.
 
 #### Run one
@@ -204,9 +205,13 @@ In a first terminal, with a directory that does not exist yet:
   --profile <profile> --cluster cl1miniossl --control /run/<new directory>
 ```
 
-When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 5 minutes for `IAM-TEN-006` and `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
+When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 4 for `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
 
-If the tool does not end with "everything is removed", run the first command again with `--finish` instead of `--control` and its directory.
+**Afterwards, look at the tool's last message.**
+
+- "Everything is removed": done.
+- The tool still runs although the test is gone: press Ctrl-C once in its terminal and wait. `--finish` is refused as long as it runs.
+- Anything else, or it was killed: run the first command again with `--finish` instead of `--control` and its directory. Then delete the control directory under `/run`; after `kill -9` it still holds the secrets of the removed user.
 
 ## Measuring how soon access stops
 
@@ -223,7 +228,7 @@ If the tool does not end with "everything is removed", run the first command aga
 1. The owner decides the points below.
 2. *Built on 2026-12-29.* Build part A against the stand-in, then an independent review and fixes.
 3. *Done on 2026-12-29.* The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A [runs](#result-of-part-a).
-4. *Built on 2026-12-29, not yet reviewed.* Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
+4. *Built and reviewed on 2026-12-29.* Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
 **The first run of part A had to show,** because neither a page nor the local server settled it: everything about `AssumeRole`, which error S3 gives for a login that ended or is incomplete, whether the clusters' release treats keys as described above, and how several servers together behave. If something is different, the test stops without a pass, and a key that cannot be deleted ends by itself.

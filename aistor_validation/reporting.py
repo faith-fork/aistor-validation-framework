@@ -347,8 +347,8 @@ def check_text(name: str) -> str:
 
 CHECK_LOGIN = "Make sure that the login avf-replica is enabled on the second cluster. The tool that disables it may have been stopped."
 FINISH_IDENTITY = (
-    "The user, group and policies of this run may still be there. Look at the last message of tools/identity_changes.py. Unless it says "
-    "that everything is removed, run that tool with --finish."
+    "The user, group and policies of this run may still be there. If tools/identity_changes.py still runs, stop it with Ctrl-C and wait "
+    "for its last message. Unless that says that everything is removed, run the tool with --finish."
 )
 
 

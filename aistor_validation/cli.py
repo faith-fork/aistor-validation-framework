@@ -363,8 +363,8 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
             output.known_secrets = engine.known_secrets  # a test can make new logins
         code = 130 if result["run_status"] == "CANCELLED" else 0 if is_clean_pass(result) else 1
         extra = {key: result[key] for key in ("replication_recovery",) if key in result}
-        if by_hand := checks_by_hand(result):
-            extra["check_now"] = by_hand
+    if by_hand := checks_by_hand(engine.state):
+        extra["check_now"] = by_hand
     output.emit(
         {
             "run_id": engine.run_id,

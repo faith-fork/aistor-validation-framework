@@ -29,7 +29,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import IO, Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aistor_validation.atomicio import atomic_write_json, durable_unlink  # noqa: E402
@@ -44,9 +44,12 @@ ATTEMPTS = 5
 KEY_SECONDS = 7200  # an access key ends by itself, whatever happens to this program
 MAX_KEYS = 20
 FULL, READ_ONLY, NO_DELETE = "full", "read-only", "no-delete"
-UNCLEAR = re.compile(r"Internal|Timeout|Busy|SlowDown|Unavailable|NotInitialized|Unknown|TooManyRequests")
 ABSENT = {"user": "XMinioAdminNoSuchUser", "group": "XMinioAdminNoSuchGroup", "policy": "XMinioAdminNoSuchPolicy"}
 NOT_OFFERED = "XMinioTokenRevokeNotEnabled"
+CLEAR = {  # refusals that certainly changed nothing; every other answer may still take effect
+    *ABSENT.values(), NOT_OFFERED, "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "XMinioAdminNoSuchAccessKey",
+    "XMinioAdminGroupNotEmpty", "XMinioIAMPolicyInUse",
+}
 
 _stopped = False  # a signal only sets this, so that it can never skip the cleanup
 
@@ -69,7 +72,7 @@ def policy(kind: str, ident: str) -> dict[str, Any]:
     if kind == FULL:
         return _document(
             ("Allow", ["s3:ListBucket"], bucket),
-            ("Allow", ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectTagging", "s3:GetObject", "s3:PutObject"], files))
+            ("Allow", ["s3:DeleteObject", "s3:DeleteObjectTagging", "s3:GetObject", "s3:PutObject"], files))
     raise ValueError("unknown policy")
 
 
@@ -80,20 +83,23 @@ def _document(*statements: tuple[str, list[str], str]) -> dict[str, Any]:
 class Changes:
     """The user, group, policies and keys of one ident. Nothing here takes a name from outside."""
 
-    def __init__(self, cluster: str, ident: str, keys: int, answer_seconds: float, save: Callable[[Changes], None] = lambda _: None):
+    def __init__(self, cluster: str, identity: str, ident: str, keys: int, answer_seconds: float,
+                 save: Callable[[Changes], None] = lambda _: None):
         if not IDENT.fullmatch(ident) or not 0 <= keys <= MAX_KEYS:
             raise ValueError("not a record of this tool")
-        self.cluster, self.ident, self.keys, self.save = cluster, ident, keys, save
+        self.cluster, self.identity, self.ident, self.keys, self.save = cluster, identity, ident, keys, save
         self.answer_seconds = answer_seconds
         self.name = user_name(ident)
         self.policies = {kind: f"{self.name}-{kind}" for kind in (FULL, NO_DELETE)}
         self.unclear = False  # whether a change may still take effect
+        self.requested = 0  # changes asked for so far
         self.before: Any = None
 
     # -- requests ------------------------------------------------------------------
 
     def mc(self, *arguments: str, change: bool = True, given: str = "") -> list[dict[str, Any]]:
         """Its output can hold secrets and other people's names, so it is never shown."""
+        self.requested += change
         try:
             result = subprocess.run(["mc", "--json", "admin", *arguments], capture_output=True, input=given.encode(),
                                     timeout=self.answer_seconds, start_new_session=True)  # Ctrl-C must not reach mc
@@ -106,9 +112,9 @@ class Changes:
             return answer
         try:
             code = errors[0]["error"]["cause"]["error"]["Code"]
-            clear = re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,63}", code) and not UNCLEAR.search(code)
+            clear = code in CLEAR
         except (IndexError, KeyError, TypeError):
-            clear = None
+            clear = False
         if not clear:
             self.unclear |= change
             raise Failed(f"mc admin {arguments[0]} {arguments[1]} gave no clear answer")
@@ -216,14 +222,15 @@ class Changes:
 
     def remove(self) -> None:
         """Everything of this ident that is there. The order matters: AIStor keeps a policy that is in use, and a group with
-        members, so a group that someone else has joined stays. A disabled key is reported as missing although it is there, so the user's own list decides about keys.
+        members, so a group that someone else has joined stays. A disabled key is reported as missing although it is there, so
+        the user's own list decides about keys.
         """
+        for key in self.listed_keys():  # also if the user is gone: its keys should be, too
+            self.mc("accesskey", "remove", self.cluster, key)
+        if self.listed_keys():
+            raise Failed("a key is still there")
         if self.exists("user", self.name):
-            for key in self.listed_keys():
-                self.mc("accesskey", "remove", self.cluster, key)
             self.end_temporary_logins()
-            if self.listed_keys():
-                raise Failed("a key is still there")
         if self.exists("group", self.name):
             if self.name in (self.mc("group", "info", self.cluster, self.name, change=False)[0].get("members") or []):
                 self.mc("group", "remove", self.cluster, self.name, self.name)
@@ -238,50 +245,62 @@ class Changes:
             raise Failed("something is still there")
 
     def end_temporary_logins(self) -> None:
-        """A clear refusal is no reason to stop: they end with the user, and by themselves."""
+        """If this fails, it is no reason to leave the user there: they end with the user, and by themselves."""
         try:
             self.revoke()
         except Failed as exc:
-            if exc.code is None:
-                raise
+            say(str(exc))
 
     def listed_keys(self) -> list[str]:
         """The user was made by this tool, so every key of it is ours too."""
-        answer = self.mc("accesskey", "list", self.cluster, self.name, change=False)
+        try:
+            answer = self.mc("accesskey", "list", self.cluster, self.name, change=False)
+        except Failed as exc:
+            if exc.code == ABSENT["user"]:
+                return []
+            raise
         try:
             return [entry["accessKey"] for each in answer if each["user"] == self.name for entry in each["svcaccs"] or []]
         except (KeyError, TypeError):
             raise Failed("the list of keys is not clear") from None
 
     def finish(self, late_seconds: float) -> bool:
-        """Until all is gone, and for ``late_seconds`` again after an unclear answer, which may still take effect."""
+        """Until two looks in a row found nothing, because one server may know less than another; and for ``late_seconds`` after
+        an unclear answer, which may still take effect.
+        """
         start = time.monotonic()
-        failures, deadline = 0, start + (late_seconds if self.unclear else 0)
+        failures, clean, deadline = 0, 0, start + (late_seconds if self.unclear else 0)
         while True:
             self.unclear = False
             try:
-                self.remove()
-                good = True
-            except Failed as exc:
-                say(str(exc))
-                good = False
+                before = self.requested
+                self.remove()  # it ends with a look
+                clean = clean + 1 if self.requested == before else 1
+            except Exception as exc:  # whatever it is, try again
+                say(str(exc) if isinstance(exc, Failed) else f"unexpected: {type(exc).__name__}")
+                clean = 0
                 failures += 1
             now = time.monotonic()
             if self.unclear:
                 deadline = now + late_seconds
-            if good and now >= deadline:
+            if clean >= 2 and now >= deadline:
                 return True
             if failures >= ATTEMPTS and now >= start + 2 * late_seconds:
                 return False
-            time.sleep(min(2 ** failures, 10) if not good else 2)
+            time.sleep(min(2 ** failures, 10))
 
     def compare(self) -> str:
         if self.before is None:
             return "not compared"
-        try:
-            return "same" if self.lists() == self.before else "different"
-        except (Failed, KeyError, TypeError):
-            return "not compared"
+        for _ in range(3):
+            try:
+                if self.lists() == self.before:
+                    return "same"
+                found = "different"  # or a server that has not heard of the cleanup yet
+            except Exception:
+                found = "not compared"
+            time.sleep(2)
+        return found
 
 
 # -- records -----------------------------------------------------------------------
@@ -292,15 +311,17 @@ def record_path(records: Path, cluster: str) -> Path:
 
 
 def save_record(path: Path, changes: Changes) -> None:
-    atomic_write_json(path, {"schema_version": 1, "cluster": changes.cluster, "ident": changes.ident, "keys": changes.keys})
+    atomic_write_json(path, {"schema_version": 1, "cluster": changes.cluster, "identity": changes.identity, "ident": changes.ident, "keys": changes.keys})
 
 
-def read_record(path: Path, cluster: str, answer_seconds: float) -> Changes:
+def read_record(path: Path, cluster: str, identity: str, answer_seconds: float) -> Changes:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-        if set(document) != {"schema_version", "cluster", "ident", "keys"} or document["schema_version"] != 1 or document["cluster"] != cluster:
+        if set(document) != {"schema_version", "cluster", "identity", "ident", "keys"} or document["schema_version"] != 1:
             raise ValueError
-        return Changes(cluster, document["ident"], document["keys"], answer_seconds)
+        if (document["cluster"], document["identity"]) != (cluster, identity):
+            raise Failed("the record is about another cluster than the profile; nothing was removed")
+        return Changes(cluster, identity, document["ident"], document["keys"], answer_seconds)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         raise Failed("the record cannot be used") from None
 
@@ -323,11 +344,11 @@ def in_memory(directory: Path, mounts: str) -> bool:
     return found[1] in ("tmpfs", "ramfs")
 
 
-def check_cluster(changes: Changes, expected: str) -> None:
+def check_cluster(changes: Changes) -> None:
     """The administrator's alias must lead to the cluster of the profile."""
     answer = changes.mc("info", changes.cluster, change=False)
     try:
-        good = answer[0]["info"]["deploymentID"] == expected
+        good = answer[0]["info"]["deploymentID"] == changes.identity
     except (IndexError, KeyError, TypeError):
         good = False
     if not good:
@@ -351,12 +372,12 @@ def answer(control: Path, number: int, step: str, content: dict[str, Any]) -> No
     os.rename(control / "answer.tmp", path)
 
 
-def serve(changes: Changes, control: Path, record: Path, wait_seconds: int, max_seconds: int, late_seconds: int) -> int:
-    number, asked, deadline = 0, False, time.monotonic() + wait_seconds
+def serve(changes: Changes, control: Path, record: Path, alive: IO[bytes], wait_seconds: int, max_seconds: int, late_seconds: int) -> int:
+    number, asked, last = 0, False, time.monotonic() + wait_seconds + max_seconds
     try:
         while True:
             number += 1
-            step = next_request(control, number, deadline)
+            step = next_request(control, number, min(last, time.monotonic() + wait_seconds))
             if step is None:
                 say("stopped" if _stopped else "the time is up")
                 break
@@ -367,9 +388,9 @@ def serve(changes: Changes, control: Path, record: Path, wait_seconds: int, max_
                 say("the test asked for something else")
                 break
             if step == "create":
-                deadline = time.monotonic() + max_seconds
+                last = time.monotonic() + max_seconds
             more = Changes.STEPS[step](changes) or {}
-            answer(control, number, step, {"made_at": time.monotonic(), "ident": changes.ident, **more})
+            answer(control, number, step, {"made_at": time.monotonic(), "ident": changes.ident, "cluster_identity": changes.identity, **more})
             say(f"made: {step}")
     except Failed as exc:
         say(f"failed: {exc}")
@@ -377,12 +398,20 @@ def serve(changes: Changes, control: Path, record: Path, wait_seconds: int, max_
         say(f"failed: {type(exc).__name__}")
     finally:
         if not asked:
-            _quietly(lambda: create(control / EARLY))  # first, so that the test cannot miss it
+            say_early(control, alive)  # first, so that nothing the test sees from now on counts
         _quietly(lambda: [path.unlink() for path in (*control.glob("*.done"), *control.glob("*.tmp"))])  # they hold secrets
         code = end(changes, record, late_seconds)
         if asked:
             _quietly(lambda: create(control / EARLY) if code else answer(control, number, "finish", {"lists": changes.compare()}))
     return code if asked or code else 1
+
+
+def say_early(control: Path, alive: IO[bytes]) -> None:
+    """The test looks for the file and for the lock on ``ready``, so one of the two is enough."""
+    try:
+        create(control / EARLY)
+    except OSError:
+        alive.close()
 
 
 def end(changes: Changes, record: Path, late_seconds: float) -> int:
@@ -414,7 +443,7 @@ def main() -> int:
     what.add_argument("--finish", action="store_true", help="only remove what an earlier start left behind")
     parser.add_argument("--records", type=Path, default=RECORDS, help="private directory for the record that --finish needs")
     parser.add_argument("--max-seconds", type=int, default=5400, help="longest time from the first change to the end")
-    parser.add_argument("--wait-seconds", type=int, default=1200, help="how long to wait for the first request")
+    parser.add_argument("--wait-seconds", type=int, default=1800, help="how long to wait for the first request, and for each later one")
     parser.add_argument("--answer-seconds", type=int, default=20, help="how long each mc command may take")
     parser.add_argument("--late-seconds", type=int, default=180, help="how long to watch after an unclear answer")
     args = parser.parse_args()
@@ -445,14 +474,14 @@ def main() -> int:
             if not record.exists():
                 say("nothing is left behind")
                 return 0
-            changes = read_record(record, args.cluster, args.answer_seconds)
-            check_cluster(changes, cluster["expected_identity"])
+            changes = read_record(record, args.cluster, cluster["expected_identity"], args.answer_seconds)
+            check_cluster(changes)
             changes.unclear = True  # nobody knows how the earlier start ended
             return end(changes, record, args.late_seconds)
         if record.exists():
             raise Failed("an earlier start left something behind; run this tool with --finish first")
-        changes = Changes(args.cluster, secrets.token_hex(5), 0, args.answer_seconds, lambda each: save_record(record, each))
-        check_cluster(changes, cluster["expected_identity"])
+        changes = Changes(args.cluster, cluster["expected_identity"], secrets.token_hex(5), 0, args.answer_seconds, lambda each: save_record(record, each))
+        check_cluster(changes)
         control = args.control.resolve()
         if not in_memory(control, Path("/proc/self/mounts").read_text(encoding="utf-8")):
             raise Failed("--control must be a directory in memory, for example under /run")
@@ -464,7 +493,7 @@ def main() -> int:
         say(f"refused: {exc if isinstance(exc, (Failed, ProfileError)) else 'a file or directory cannot be used'}")
         return 2
     say("ready; nothing is changed yet")
-    return serve(changes, control, record, args.wait_seconds, args.max_seconds, args.late_seconds)
+    return serve(changes, control, record, alive, args.wait_seconds, args.max_seconds, args.late_seconds)
 
 
 if __name__ == "__main__":

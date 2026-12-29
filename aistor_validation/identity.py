@@ -54,6 +54,7 @@ class IdentityControl(OutageControl):
         self.ident = ""
         self._number = 0
         self._broken = False
+        self._started = False
 
     def ask(self, step: str) -> dict[str, Any]:
         """Until the step is made. The answer says when: ``made_at`` is of time.monotonic, which all programs of a host share."""
@@ -91,10 +92,10 @@ class IdentityControl(OutageControl):
 
     def finish(self, *, wait: bool = True) -> str:
         """Whether everything is gone, and whether other users, groups and policies are as before: "same" or "different"."""
-        if not self._number:
+        if not self._started:
             return "not started"
-        if not wait or self._broken:  # the tool then removes everything without being asked, or is gone
-            if not self._broken:
+        if not wait or self._broken:
+            if self.is_running():  # also after a step that took too long: the user must not stay until the tool's time is up
                 self._want("finish")
             raise IdentityNotAsPlanned("the end was not confirmed")
         return str(self.ask("finish").get("lists"))
@@ -102,13 +103,14 @@ class IdentityControl(OutageControl):
     def _want(self, step: str) -> str:
         if step not in STEPS:
             raise ValueError("unknown step")
-        self._number += 1  # first: if anything below fails, the end is still asked for
-        name = f"{self._number:02}.{step}"
+        self._started = True  # first: if anything below fails, the end is still asked for
+        name = f"{self._number + 1:02}.{step}"
         try:
             create(self.directory / f"{name}.wanted")
         except OSError:
             self._broken = True
             raise IdentityNotAsPlanned("the request could not be made") from None
+        self._number += 1
         return name
 
     def _read(self, name: str) -> dict[str, Any] | None:

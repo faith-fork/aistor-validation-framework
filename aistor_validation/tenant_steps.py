@@ -11,7 +11,7 @@ import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .errors import AdapterError, PermissionDenied, ProductError, ResourceAlreadyExists, ResourceNotFound
+from .errors import AUTHORIZATION_CODES, AdapterError, PermissionDenied, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
     from .engine import RunEngine
@@ -48,10 +48,11 @@ def _read_by_link(s3: S3Adapter, bucket: str, key: str, signature: str) -> None:
     if answer["status"] == 200:
         return
     code = re.search(rb"<Code>([A-Za-z]{3,64})</Code>", answer["body"])
-    error = PermissionDenied if answer["status"] in (401, 403) else ProductError
+    reason = code[1].decode() if code else "UnclearAnswer"
+    error = PermissionDenied if answer["status"] in (401, 403) or reason in AUTHORIZATION_CODES else ProductError
     refusal = error("the service refused the link")
     refusal.refused = True
-    refusal.code = code[1].decode() if code else "UnclearAnswer"
+    refusal.code = reason
     raise refusal
 
 

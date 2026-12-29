@@ -215,7 +215,8 @@ class Directory:
         return {"accessKey": name}
 
     def accesskey_list(self, user, given):
-        self.person(user)
+        if user not in self.state["people"]:  # the real one prints nothing
+            return []
         found = {kind: [{"accessKey": n} for n, each in self.stub.logins.items() if each["user"] == user and each["kind"] == kind
                         and n not in self.state["gone"]] or None for kind in ("svcaccs", "stsKeys")}
         return {"user": user, **found}
