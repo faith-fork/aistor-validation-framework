@@ -207,4 +207,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-29 (`2026-12-29.5`): After a review of `IAM-TEN-006`, `IAM-TEN-007` and `IAM-TEN-012`: what the tool's own cleanup causes is never a result, and changed lists of other users are inconclusive. `IAM-TEN-006` also checks that the user's own policy ends.
 - 2026-12-29 (`2026-12-29.6`): After two more reviews of these three: a request that fails after the tool ended is inconclusive, whatever AIStor answered, and the tool checks the cluster again before each step.
 - 2026-12-29: The owner allowed `IAM-TEN-012` on a real cluster. It [passed](tenant-credentials-plan.md#result-of-iam-ten-012) once on `cl1miniossl`. Each run still needs its own confirmation.
-- 2026-12-29: The owner allowed `IAM-TEN-006` and `IAM-TEN-007` on a real cluster too. They have not run there yet.
+- 2026-12-29: The owner allowed `IAM-TEN-006` and `IAM-TEN-007` on a real cluster too. `IAM-TEN-006` [passed](tenant-credentials-plan.md#result-of-iam-ten-006) once on `cl1miniossl`; `IAM-TEN-007` has not run there yet.
