@@ -199,7 +199,7 @@ On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the thre
 
 #### Run one
 
-You need an `mc` alias with administrator rights whose name is exactly the cluster's name in the profile. In a first terminal, with a directory that does not exist yet:
+You need an `mc` alias with administrator rights whose name is exactly the cluster's name in the profile. Do not change it until the tool has ended. Get the confirmation for the run first, because the tool waits only 30 minutes for the test. Use a profile with one cluster, and the tool's default times. In a first terminal, with a directory that does not exist yet:
 
 ```sh
 .venv/bin/python tools/no_internet.py --profile <profile> --identity-tool -- \
@@ -211,17 +211,20 @@ When it says `ready`, start the test in a second one, with everything a [high-ri
 **During the first run on a cluster, expect surprises.** None of this could be tried locally:
 
 - A server that has not heard of the new user yet may refuse the next step. The tool then says `was refused: XMinioAdminNoSuch...`, cleans up, and the test is `INCONCLUSIVE`.
-- The error codes of S3 for a disabled user, a removed user and a revoked login are not known. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure.
+- The error codes of S3 for a disabled user, a removed user and a revoked login are not known. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure. If the report also says `identity_cleanup: NOT_CONFIRMED`, look at the tool's last message first.
 - One single refusal of a credential that nobody touched is a `FAIL`. The report says so if it worked again later.
 - Do not press Ctrl-C in the tool's terminal while the test runs.
 
 **Afterwards, look at the tool's last message.**
 
-- "Everything is removed": the tool looked twice for each name on the same cluster. It cannot know which server answered, so after the first runs also look by hand; none of these may show a name with `avf-chg-`:
+- "Everything is removed": the tool looked twice for each name on the same cluster. It cannot know which server answered, so after the first runs also look by hand. These commands only read, but `tools/no_internet.py` cannot run them, so they run without the network block: the owner runs them, or allows it for that time. None may show a name with `avf-chg-`:
 
   ```sh
   mc admin user list cl1miniossl; mc admin group list cl1miniossl; mc admin policy list cl1miniossl
   ```
+
+  They cannot show an access key that outlived its user. The tool has asked for each key by name, and a key ends by itself after two hours.
+- The report's cleanup is `FAILED` or `UNKNOWN`: this is about the test's bucket and files, not the user. [Reconcile](../guides/operator-guide.md#recover-an-interrupted-run) the run. The tool does not remove them.
 
 - The tool still runs although the test is gone: press Ctrl-C once in its terminal and wait. `--finish` is refused as long as it runs.
 - Anything else, or it was killed: run the first command again with `--finish` instead of `--control` and its directory. Then delete the control directory under `/run`; after `kill -9` it still holds the secrets of the removed user.

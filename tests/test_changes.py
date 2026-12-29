@@ -101,6 +101,9 @@ class ChangeTestCase(test_tenants.IsolationTests.__mro__[1]):
         self.assertNotRegex(said, r"secret detail|synthetic-|[0-9a-f]{40}|someone")
         return (process or self.process).returncode, said
 
+    def user_is(self, handler, name):
+        return f"Credential={name}" in handler.headers.get("Authorization", "")
+
     def nothing_left(self):
         self.assertEqual(json.dumps({**self.directory.state, "off": [], "gone": []}, default=sorted, sort_keys=True), self.clean)
         self.assertEqual(list(self.records.glob("*.json")), [])
@@ -287,9 +290,6 @@ class DoubtTests(ChangeTestCase):
         self.addCleanup(self.stub.answers.clear)
         with patch.object(change_steps, "LIMIT_SECONDS", limit):
             return self.outcome(scenario)
-
-    def user_is(self, handler, name):
-        return f"Credential={name}" in handler.headers.get("Authorization", "")
 
     def test_faults_and_lost_answers_are_never_refusals(self):
         for answer in ((503, "SlowDown", None), lambda h: drop(h) if self.user_is(h, "avf-chg-") else None):
@@ -569,6 +569,46 @@ class TroubleTests(ChangeTestCase):
         self.directory.after["group remove"] = lambda: time.sleep(1)
         self.assertEqual(self.outcome(GROUPS), ("INCONCLUSIVE", "identity_changes_not_as_planned", {}))
         self.assertTrue(held)
+
+    def end_the_tool(self, handler):
+        """Until its user is gone. Then an answer that nobody knows."""
+        self.process.send_signal(signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while len(self.directory.state["people"]) > 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return send(handler, 400, error("SomethingNew")) or "handled"
+
+    def test_unknown_answer_after_the_tool_ended(self):
+        """The product may answer whatever it likes about a user that the tool has removed."""
+        for scenario, operation, command in ((POLICIES, "GetObject", "policy detach"), (POLICIES, "AssumeRole", "accesskey create"),
+                                             (POLICIES, "CreateMultipartUpload", "policy attach")):
+            with self.subTest(operation):
+                done = []
+
+                def ends(handler):
+                    if not done and (operation != "GetObject" or self.user_is(handler, "avf-chg-")):
+                        done.append(1)
+                        return self.end_the_tool(handler)
+                self.directory.after[command] = lambda: self.stub.answers.update({operation: ends})
+                self.assertEqual(self.outcome(scenario), ("INCONCLUSIVE", "identity_changes_not_as_planned", {}))
+                self.assertTrue(done)
+                self.setUp()
+
+    def test_earlier_failure_stays_when_the_tool_ends(self):
+        """The deletes still work after the withdrawal, and then the tool ends."""
+        done = []
+
+        def deletes(handler):
+            if self.user_is(handler, "avf-chg-") and "target-" in handler.path:
+                done.append(1)
+                if len(done) == 2:
+                    return self.end_the_tool(handler)
+                bucket, _, key = handler.path.partition("?")[0].lstrip("/").partition("/")
+                self.stub.objects.pop((bucket, key))
+                return send(handler, 204) or "handled"
+        self.directory.after["policy detach"] = lambda: self.stub.answers.update({"DeleteObject": deletes})
+        outcome, _, failed = self.outcome(POLICIES)
+        self.assertEqual((outcome, set(failed), len(done)), ("FAIL", {"refused_credentials_changed_nothing"}, 2))
 
     def test_slow_step_does_not_leave_the_user_there(self):
         """The run gives up, but still asks the tool to end."""
@@ -923,6 +963,41 @@ class ToolTests(ChangeTestCase):
                 self.assertNotIn("everything is removed", said)
                 self.assertTrue(list(self.records.glob("*.json")))
                 self.setUp()
+
+    def test_no_step_on_another_cluster(self):
+        """What is made there would stay: the cleanup looks at the first cluster."""
+        for step in ("create", "new-secret", "make-full-read-only"):
+            with self.subTest(step):
+                _, control = self.start()
+                if step != "create":
+                    control.ask("create")
+                before = json.dumps(self.directory.state, default=sorted)
+                self.stub.deployment_id = "another"
+                asked = len(self.directory.calls)
+                with self.assertRaises(IdentityNotAsPlanned):
+                    control.ask(step)
+                self.assertEqual((json.dumps(self.directory.state, default=sorted), self.directory.calls[asked:]), (before, []))
+                self.stub.deployment_id = "fake-deployment-a"
+                self.assertEqual(self.ended()[0], 1)
+                self.nothing_left()
+                self.setUp()
+
+    def test_cleanup_sends_nothing_to_another_cluster(self):
+        self.stub.deployment_id = "another"
+        with self.path(), self.assertRaisesRegex(tool.Failed, "does not lead"):
+            self.changes().remove()
+        self.assertEqual(self.directory.calls, [])
+
+    def test_other_answers_do_not_mean_that_a_key_is_gone(self):
+        """Clear or not: only the code for a missing key counts, for each of the two questions."""
+        changes = tool.Changes("lab-a", "fake-deployment-a", "0123456789", 1, 20)
+        for command in ("accesskey remove", "accesskey info"):
+            for code in ("AccessDenied", "no answer"):
+                with self.subTest(command=command, code=code), self.path():
+                    self.directory.answers = {command: [code]}
+                    self.assertRaises(tool.Failed, changes.remove)
+        with self.path():
+            changes.remove()
 
     def finish_in_no_time(self, late, **changed):
         """How long it tried, with a clock that only moves when it sleeps."""

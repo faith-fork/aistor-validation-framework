@@ -409,6 +409,7 @@ def serve(changes: Changes, control: Path, record: Path, alive: IO[bytes], wait_
                 break
             if step == "create":
                 last = time.monotonic() + max_seconds
+            check_cluster(changes)  # the alias may lead elsewhere by now, and what is made there would never be found
             more = Changes.STEPS[step](changes) or {}
             answer(control, number, step, {"made_at": time.monotonic(), "ident": changes.ident, "cluster_identity": changes.identity, **more})
             say(f"made: {step}")
@@ -465,7 +466,7 @@ def main() -> int:
     parser.add_argument("--max-seconds", type=int, default=5400, help="longest time from the first change to the end")
     parser.add_argument("--wait-seconds", type=int, default=1800, help="how long to wait for the first request, and for each later one")
     parser.add_argument("--answer-seconds", type=int, default=20, help="how long each mc command may take")
-    parser.add_argument("--late-seconds", type=int, default=180, help="how long to watch after an unclear answer")
+    parser.add_argument("--late-seconds", type=int, default=180, help="how long to watch after an unclear answer; it also limits the cleanup, so keep the default on a real cluster")
     args = parser.parse_args()
     threading.Thread(target=_write, daemon=True).start()
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):

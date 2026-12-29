@@ -344,6 +344,8 @@ def _changed_user(run: RunEngine) -> Iterator[_Changed]:
         try:
             changed.say_what_is_wrong()
             changed.say_what_is_lost()
+            if isinstance(exc, AdapterError):
+                run.identity.still_as_asked()  # if the tool ended, that is the reason, whatever the product answered
         finally:
             try:
                 _finish(run, wait=isinstance(exc, Exception))  # an interrupted run stops at once

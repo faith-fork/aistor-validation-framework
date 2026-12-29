@@ -367,3 +367,17 @@ A nineteenth review, by another separate Claude agent, covered `a8f79b9` (the fi
 | G | Low | The documents did not mention the alias, a check by hand, or what may differ on a cluster | Added |
 
 These changes were checked only by their author: all 862 tests passed, and each of 72 removed safeguards made a test fail. The stop sweep gave the same result as before. The tool again removed everything on the local AIStor server, also after `kill -9` and for keys whose user was gone.
+
+A twentieth review, by a third separate Claude agent, covered only `44d0811`. C, D and E were fixed; A and B only for the cases described; F and G not completely. Verdict: **`IAM-TEN-012` may run once on a dedicated lab cluster, as far as safety goes, after H1 and H2 are fixed and tested and those two changes are checked by someone other than their author**. Allowing the run is the owner's decision.
+
+| No. | Severity | Finding | Result |
+|---|---|---|---|
+| H1 | Medium | After the tool had ended, an unknown answer with status 400 was still reported as a failure of the product | Any request that fails is followed by the question whether the tool still runs. Failures seen earlier stay |
+| H2 | Medium | If the alias led to another cluster for a while, a step could make the user there, and the tool later said "everything is removed" | The deployment ID is checked before each step. The instant between the check and the step remains |
+| H3 | Low | Three safeguards had no test | Each has one |
+| H4 | Low | The instructions did not say that the look by hand runs without the network block, what it cannot show, and when to reconcile | Added |
+| H5 | Low | With a very small `--late-seconds` the tool gives up too early and says that something may be left | Only the help text says to keep the default. The alarm is false but safe |
+
+The reviewer's full run had 2 failures in 862 tests, `test_revoked_logins` and `test_a_wide_login_that_works_nowhere`. Each passed four times alone; a busy machine is the likely cause, not a proven one.
+
+After these fixes, checked only by their author: all 867 tests passed, each of 78 removed or weakened safeguards made a test fail, the stop sweep gave the same result as before, and the tool removed everything on the local AIStor server.
