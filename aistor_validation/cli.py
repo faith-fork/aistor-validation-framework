@@ -353,8 +353,11 @@ def _dispatch(args: argparse.Namespace, output: _Output) -> int:
         code = 0 if cleanup_outcome in {"SUCCEEDED", "NOT_REQUIRED", "RETAINED_INTENTIONALLY"} else 1
         extra: dict[str, Any] = {"cleanup_errors": errors}
     else:
-        with _cancel_on_signal(engine):
-            result = engine.run()
+        try:
+            with _cancel_on_signal(engine):
+                result = engine.run()
+        finally:
+            output.known_secrets = engine.known_secrets  # a test can make new logins
         code = 130 if result["run_status"] == "CANCELLED" else 0 if is_clean_pass(result) else 1
         extra = {key: result[key] for key in ("replication_recovery",) if key in result}
         if result["reason"] == "outage_not_as_planned":

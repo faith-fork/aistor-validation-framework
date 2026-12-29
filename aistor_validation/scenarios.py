@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from . import replication, tenant_steps
+from . import login_steps, replication, tenant_steps
 from .errors import AssertionMismatch, ProductError, ResourceAlreadyExists, ResourceNotFound
 
 if TYPE_CHECKING:
@@ -67,6 +67,11 @@ ISOLATION_CHECKS = frozenset({
     "reader_cannot_change", "explicit_deny_stops_deletes", "restricted_users_changed_nothing",
     "tenant_cannot_change_its_bucket_settings", "other_tenant_cannot_reach_bucket_settings", "tenants_cannot_delete_a_bucket",
     "bucket_settings_are_unchanged",
+    "temporary_login_stays_in_its_tenant", "session_policy_is_a_limit", "session_policy_adds_nothing", "session_token_is_required",
+    "tenant_gets_no_login_for_another_user", "expired_login_is_refused", "access_key_stays_in_its_tenant", "key_policy_is_a_limit",
+    "key_policy_adds_nothing", "expired_key_is_refused", "nothing_else_was_changed", "forbidden_tenant_makes_no_key",
+    "tenant_makes_no_key_for_another_user", "tenant_cannot_change_policies", "limited_login_makes_no_stronger_key",
+    "tenant_sees_no_keys_of_another_user",
 })
 
 
@@ -928,6 +933,19 @@ _ONE_POLICY = (
     "policies, versions and withdrawn permissions are not covered."
 )
 
+_STS = "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html"
+_TEMPORARY = "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html"
+_LOGIN_LIMITS = (
+    "The result holds for the policies shown below, not for others. The keys belong to one built-in user. What happens when an "
+    "administrator changes or withdraws something is not covered. AWS has no direct counterpart, so the test as a whole is not "
+    "compared with it."
+)
+_LOGIN_ALL = (*_BUCKET, "PutObject", "GetObject", "ListObjectsV2", *_CLEANUP)
+_OWN_LAST = (
+    Check("nothing_else_was_changed", "The other tenant's bucket and the tenant's own file are as before"),
+    Check("tenant_can_still_use_its_own_bucket", "The tenant's credential works in its own bucket, before and after"),
+)
+
 SCENARIOS = {
     SCENARIO_ID: Scenario(
         "Framework object CRUD vertical slice", _CRUD_ABOUT, _CRUD_LIMITS, ("S3-OBJECT-CRUD",), _CRUD_OPERATIONS,
@@ -1347,6 +1365,67 @@ SCENARIOS = {
             Check("other_bucket_names_are_hidden", "The list of buckets does not show the other tenant's bucket"),
         ),
         tenant_steps.bucket_settings, users=("tenant-a", "tenant-b"), on_real_cluster=True,
+    ),
+    "IAM-TEN-008": Scenario(
+        "Temporary logins of a tenant",
+        "Can a tenant use a temporary login to get more rights than it has? Tenant C asks for temporary logins that last 15 "
+        "minutes: a plain one, one that may only read, and one whose policy names tenant B's bucket. It uses them in both "
+        "buckets, with a missing and a wrong session token, and after they expired. It also asks for a login for tenant B.",
+        _LOGIN_LIMITS + " It takes about 16 minutes, because AIStor makes no shorter login.",
+        ("IAM-TENANCY",), (*_LOGIN_ALL, "PresignedGetObject", "AssumeRole"),
+        (
+            Check("temporary_login_works", "The temporary login can write, read and list in the tenant's own bucket"),
+            Check("temporary_login_stays_in_its_tenant", "It is refused in the other tenant's bucket"),
+            Check("session_policy_allows_what_it_names", "A login that may only read can read"),
+            Check("session_policy_is_a_limit", "It cannot write or delete", _STS),
+            Check("session_policy_adds_nothing", "A login whose policy names the other tenant's bucket still cannot reach it", _STS),
+            Check("session_token_is_required", "Without the right session token, the login is refused", _TEMPORARY),
+            Check("tenant_gets_no_login_for_another_user", "Asking for a login for the other tenant is refused"),
+            Check("expired_login_is_refused", "The login works a minute before it expires, and is refused afterwards", _TEMPORARY),
+            *_OWN_LAST,
+        ),
+        login_steps.temporary_logins, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-b", "tenant-c"),
+        sources_read_on="2026-12-29",
+    ),
+    "IAM-TEN-010": Scenario(
+        "Access keys of a tenant",
+        "Can a tenant use an access key to get more rights than it has? Tenant C makes access keys for itself: a plain one, one "
+        "that may only read, one whose policy names tenant B's bucket, and one that expires after 15 minutes. It uses them in "
+        "both buckets, and the last one again after it expired.",
+        _LOGIN_LIMITS + " If the cluster does not let a tenant make keys, the test is skipped. It takes about 16 minutes.",
+        ("IAM-TENANCY",), (*_LOGIN_ALL, "PresignedGetObject", "CreateServiceAccount", "RemoveServiceAccount"),
+        (
+            Check("access_key_works", "The access key can write, read and list in the tenant's own bucket"),
+            Check("access_key_stays_in_its_tenant", "It is refused in the other tenant's bucket"),
+            Check("key_policy_allows_what_it_names", "A key that may only read can read"),
+            Check("key_policy_is_a_limit", "It cannot write or delete"),
+            Check("key_policy_adds_nothing", "A key whose policy names the other tenant's bucket still cannot reach it"),
+            Check("expired_key_is_refused", "The key works a minute before it expires, and is refused afterwards"),
+            *_OWN_LAST,
+        ),
+        login_steps.access_keys, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-b", "tenant-c"),
+        sources_read_on="2026-12-29",
+    ),
+    "IAM-TEN-011": Scenario(
+        "A tenant tries to get more rights",
+        "Can a tenant give itself or someone else more rights? Tenant A, whose policy forbids it, tries to make an access key. "
+        "Tenant C tries to make a key for tenant B, to list B's keys, and to attach a policy. A key and a temporary login that "
+        "may only read each try to make a key that may write.",
+        _LOGIN_LIMITS + " The policy that tenant C tries to attach is the one it already has, so that nothing changes if it "
+        "works. No tenant may do that, so there is no proof that the same request would work for someone else. If the cluster "
+        "does not let a tenant make keys, the test is skipped.",
+        ("IAM-TENANCY",),
+        (*_LOGIN_ALL, "AssumeRole", "CreateServiceAccount", "RemoveServiceAccount", "ListAccessKeys", "AttachPolicy"),
+        (
+            Check("forbidden_tenant_makes_no_key", "A tenant whose policy forbids it cannot make a key for itself"),
+            Check("tenant_makes_no_key_for_another_user", "A tenant cannot make a key for another tenant"),
+            Check("tenant_cannot_change_policies", "A tenant cannot attach a policy"),
+            Check("limited_login_makes_no_stronger_key", "A login that may only read cannot make a key that may write"),
+            Check("tenant_sees_no_keys_of_another_user", "A tenant is not shown another tenant's keys"),
+            *_OWN_LAST,
+        ),
+        login_steps.more_rights, permissions=frozenset({"s3:GetObjectTagging"}), users=("tenant-a", "tenant-b", "tenant-c"),
+        sources_read_on="2026-12-29",
     ),
     "REPL-BKT-001": Scenario(
         "Files are copied to the other cluster",

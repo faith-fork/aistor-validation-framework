@@ -92,5 +92,17 @@ class StorageFull(AdapterError):
     category = "capacity"
 
 
+class LoginMissing(AdapterError):
+    """Only a tenant itself can look at its keys and delete them, and its credential was not given."""
+
+    code = "TenantCredentialMissing"
+    category = "authorization"
+    may_have_applied = sent = False
+
+
+class NotOffered(Exception):
+    """The cluster does not let a tenant do what the test is about, so there is nothing to test. Holds the reason."""
+
+
 class AssertionMismatch(Exception):
     """An observed value did not match the scenario contract. Not an adapter error."""

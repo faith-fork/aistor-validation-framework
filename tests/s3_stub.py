@@ -6,6 +6,7 @@ import json
 import re
 import ssl
 import threading
+import time
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from base64 import b64encode
@@ -28,7 +29,13 @@ class Stub:
         self.tags = {}
         self.checksums = {}
         self.secret_key = "synthetic-secret-value"  # of the tests' credential
+        self.ahead = 0  # seconds by which its clock is set forward, so that a login expires without a wait
+        self.mc_calls = []
+        self.sts_errors = 0
+        self.mc_answers = {}  # (access key, verb): function(handler, names, options) that answers instead
         self.users = {}  # access key: (secret, policy document). Anyone else is the runner, who may do everything
+        self.logins = {}  # access key: an access key or temporary login of a user, made with mc or AssumeRole
+        self.faults = set()  # what a faulty server does with these logins, see allowed() and StandInMc
         self.holes = set()  # (access key, operation) that is let through although the policy forbids it
         self.resolves_paths = False  # whether "../" in a path leads elsewhere, as in a faulty server
         self.uploads = {}  # ID: bucket, key, metadata and parts
@@ -100,8 +107,12 @@ class Stub:
             operation += "Versioning"
         if "replication" in query:
             operation = "GetBucketReplication"
+        if url.path == "/stand-in/mc":
+            return self.mc(handler, json.loads(body))
         if url.path == "/minio/admin/v4/info":
             operation = "ServerInfo"
+        elif handler.command == "POST" and url.path == "/" and b"Action=AssumeRole" in body:
+            operation = "AssumeRole"
         elif operation == "HeadBucket" and not bucket.startswith("avf-"):
             operation = "ScopeCheck"
         elif not bucket and handler.command == "GET" and url.path == "/":
@@ -132,6 +143,8 @@ class Stub:
             return send(handler, status, error(code), headers)
         if operation.startswith("Presigned") and not self.link_is_valid(handler):
             return send(handler, 403, error("AccessDenied"))
+        if refused := self.login_refused(handler, query):
+            return send(handler, 403, error(refused))
         user = self.user_of(handler, query)
         if user and operation != "AccountInfo" and (user, operation) not in self.holes and not all(
             self.allowed(user, action, resource) for action, resource in self.needed(handler, operation, bucket, key)
@@ -144,11 +157,41 @@ class Stub:
     def user_of(self, handler, query):
         signed = re.search(r"Credential=([^/]+)/", handler.headers.get("Authorization", ""))
         name = signed[1] if signed else query.get("X-Amz-Credential", "").partition("/")[0]
-        return name if name in self.users else None
+        return name if name in self.users or name in self.logins else None
+
+    def login_refused(self, handler, query):
+        """For an access key that is gone, or a temporary login that is not complete or not valid any more."""
+        signed = re.search(r"Credential=([^/]+)/", handler.headers.get("Authorization", ""))
+        name = signed[1] if signed else query.get("X-Amz-Credential", "").partition("/")[0]
+        login = self.logins.get(name)
+        if login is None:
+            return "InvalidAccessKeyId" if re.fullmatch(r"avf-[0-9a-f]{14}\d\d|TEMPORARY\d+", name) else None
+        token = handler.headers.get("x-amz-security-token") or query.get("X-Amz-Security-Token")
+        if token != login["token"] and "any token" not in self.faults:
+            return "InvalidTokenId"
+        if self.now() > login["ends"] and "no expiry" not in self.faults:
+            return "ExpiredToken"
+        return None
+
+    def now(self):
+        return time.time() + self.ahead
+
+    def secret_of(self, user):
+        return (self.logins.get(user) or {"secret": self.users.get(user, (self.secret_key,))[0]})["secret"]
 
     def allowed(self, user, action, resource):
+        if login := self.logins.get(user):
+            within = login["policy"] is None or "policy is no limit" in self.faults or self.permits(login["policy"], action, resource)
+            if login["policy"] and "policy adds rights" in self.faults and self.permits(login["policy"], action, resource):
+                return True
+            if "no boundary" in self.faults and action != "s3:DeleteObject":
+                return True
+            return within and self.allowed(login["user"], action, resource)
+        return self.permits(self.users[user][1], action, resource)
+
+    def permits(self, policy, action, resource):
         effects = {
-            s["Effect"] for s in self.users[user][1]["Statement"] if action in s["Action"]
+            s["Effect"] for s in policy["Statement"] if any(fnmatch.fnmatchcase(action, a) for a in s["Action"])
             and any(fnmatch.fnmatchcase(f"arn:aws:s3:::{resource}", pattern) for pattern in s.get("Resource", ["*"]))
         }
         return effects == {"Allow"}
@@ -162,7 +205,7 @@ class Stub:
             "ListParts": "ListMultipartUploadParts", "ListObjectsV2": "ListBucket", "HeadBucket": "ListBucket",
             "ListMultipartUploads": "ListBucketMultipartUploads", "ListBuckets": "ListAllMyBuckets",
         }
-        if operation == "DeleteObjects":
+        if operation in ("DeleteObjects", "AssumeRole"):
             return []
         if operation == "ServerInfo":
             return [("admin:ServerInfo", "")]
@@ -170,6 +213,88 @@ class Stub:
         if operation in ("CopyObject", "UploadPartCopy"):
             found.append(("s3:GetObject", unquote(handler.headers["x-amz-copy-source"]).lstrip("/")))
         return found
+
+    def AssumeRole(self, handler, bucket, key, body):
+        asked, user = dict(parse_qsl(body.decode())), self.user_of(handler, {})
+        root = self.logins[user]["user"] if user in self.logins else user
+        if asked["RoleArn"].startswith("arn:minio:"):
+            root = asked["RoleArn"].rpartition("/")[2]
+            if "login for anyone" not in self.faults:
+                self.sts_errors += 1  # one form after the other, because AIStor's pages do not show it
+                form = b"<ErrorResponse>%s</ErrorResponse>" if self.sts_errors % 2 else b"%s"
+                return send(handler, 403, form % error("AccessDenied"))
+        if "refuses wide policies" in self.faults and "s3:*" in asked.get("Policy", ""):
+            return send(handler, 400, error("InvalidParameterValue"))
+        number = len(self.requests)
+        name, token = f"TEMPORARY{number}", f"synthetic-token-{number}-abcdefghijklmnop"
+        self.logins[name] = {
+            "user": root, "secret": f"synthetic-temporary-{number}", "token": token, "description": None, "kind": "stsKeys",
+            "policy": json.loads(asked["Policy"]) if "Policy" in asked else None, "ends": self.now() + int(asked["DurationSeconds"])}
+        send(handler, 200, (
+            f"<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>{name}</AccessKeyId>"
+            f"<SecretAccessKey>{self.logins[name]['secret']}</SecretAccessKey><SessionToken>{token}</SessionToken>"
+            "<Expiration>2030-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>").encode())
+
+    def mc(self, handler, asked):
+        """What tests/fake_mc.py was asked to do, decided as AIStor documents it."""
+        (caller, secret, *token), arguments = asked["login"], asked["arguments"]
+        assert arguments[:2] == ["--json", "admin"], arguments
+        kind, verb, _, *arguments = arguments[2:]
+        self.mc_calls.append((caller, kind, verb, arguments, asked["environment"]))
+        plain, options = [], {}
+        while arguments:
+            word = arguments.pop(0)
+            if word == "--self":
+                continue
+            if word.startswith("--"):
+                options[word] = arguments.pop(0)
+            else:
+                plain.append(word)
+        if answer := self.mc_answers.get((caller, verb)):
+            if answer(handler, plain, options) is not None:
+                return None
+        login = self.logins.get(caller)
+        if secret != self.secret_of(caller) or (login and [login["token"]] != (token or [None])):
+            return send(handler, 403, b"SignatureDoesNotMatch")
+        root = login["user"] if login else caller
+
+        def say(*documents):
+            send(handler, 200, "".join(json.dumps({"status": "success", **each}) + "\n" for each in documents).encode())
+
+        if kind == "policy":
+            return say({"policiesAttached": plain}) if "attaches policies" in self.faults else send(handler, 403, b"AccessDenied")
+        if verb == "create":
+            owner = plain[0] if plain else root
+            denied = not self.permits({"Statement": [{"Effect": "Allow", "Action": ["*"]}, *self.users[root][1]["Statement"]]},
+                                      "admin:CreateServiceAccount", "")
+            if (denied and "ignores the deny" not in self.faults) or (owner != root and "keys for anyone" not in self.faults) or (
+                    login and login["policy"] and not {"stronger keys", "keys with the same limit"} & self.faults):
+                return send(handler, 403, b"AccessDenied")
+            if "refuses wide policies" in self.faults and "s3:*" in options.get("--policy", ""):
+                return send(handler, 400, b"XMinioMalformedIAMPolicy")
+            name = options["--access-key"]
+            policy = json.loads(options["--policy"]) if "--policy" in options else None
+            if login and "keys with the same limit" in self.faults:
+                policy = login["policy"]
+            self.logins[name] = {"user": owner, "secret": f"synthetic-key-{name}", "token": None, "policy": policy, "kind": "svcaccs",
+                                 "description": options["--description"], "ends": self.now() + int(options["--expiry-duration"][:-1])}
+            return say({"accessKey": name, "secretKey": self.logins[name]["secret"], "expiration": "2030-01-01T00:00:00Z"})
+        current = {n: each for n, each in self.logins.items() if self.now() <= each["ends"] or "no expiry" in self.faults}
+        if verb == "ls":
+            owner = plain[0] if plain else root
+            if owner != root and "shows keys to anyone" not in self.faults:
+                return say() if "empty list for others" in self.faults else send(handler, 403, b"AccessDenied")
+            found = {kind: [{"accessKey": n} for n, each in current.items() if each["user"] == owner and each["kind"] == kind]
+                     for kind in ("svcaccs", "stsKeys")}
+            return say({"user": owner, **found}) if any(found.values()) else say()
+        if plain[0] not in current or current[plain[0]]["user"] != root:
+            return send(handler, 404, b"XMinioAdminServiceAccountNotFound")
+        if verb == "info":
+            return say({"accessKey": plain[0], "parentUser": root, "description": current[plain[0]]["description"]})
+        assert verb == "rm", verb
+        if "keeps keys" not in self.faults:
+            del self.logins[plain[0]]
+        return say({"accessKey": plain[0]})
 
     def ListBuckets(self, handler, bucket, key, body):
         names = "".join(f"<Bucket><Name>{name}</Name></Bucket>" for name in [*self.buckets, "someone-elses-bucket"])
@@ -196,7 +321,7 @@ class Stub:
         moment, scope = given["X-Amz-Date"], given["X-Amz-Credential"].split("/", 1)[1]
         text = "\n".join(("AWS4-HMAC-SHA256", moment, scope, sha256(request.encode()).hexdigest()))
         user = self.user_of(handler, given)
-        key = b"AWS4" + (self.users[user][0] if user else self.secret_key).encode()
+        key = b"AWS4" + self.secret_of(user).encode()
         for part in (*scope.split("/"), text):
             key = hmac.digest(key, part.encode(), "sha256")
         start = datetime.strptime(moment, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
@@ -228,7 +353,7 @@ class Stub:
 
     def AccountInfo(self, handler, bucket, key, body):
         user = self.user_of(handler, {})
-        info = {"AccountName": user or "avf-runner", "Policy": self.users[user][1] if user else self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
+        info = {"AccountName": user or "avf-runner", "Policy": self.users[user][1] if user in self.users else self.user_policy, "Buckets": [{"name": "someone-elses-bucket"}]}
         send(handler, 200, json.dumps(info).encode())
 
     def GetBucketPolicy(self, handler, bucket, key, body):

@@ -87,10 +87,13 @@ The first IAM profile uses AIStor built-in users. Keycloak/OIDC is deferred. `te
 | IAM-TEN-003 | Tenant A denied access to B | Direct list/read/write/head/delete/copy attempts | smoke, full | medium |
 | IAM-TEN-004 | Names that could confuse the tenant boundary | A similar tenant name, the own bucket's name as a folder elsewhere, and dot segments, plain and as percent codes in the name | full | medium |
 | IAM-TEN-005 | Explicit deny overrides allow | Policy composition and no-side-effect verification | full | medium |
-| IAM-TEN-006 | Group and service-account inheritance | Group membership, child credentials and additional restrictions | full | medium |
-| IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | medium |
-| IAM-TEN-008 | Built-in STS temporary credential lifecycle | AssumeRole, session token, expiry and invalid session credentials; OIDC STS is deferred | full | medium |
+| IAM-TEN-006 | Permissions through a group | Allow and deny through a group, leaving it, and a disabled group | full | medium |
+| IAM-TEN-007 | Credential rotation and revocation | Old/new keys, disabled identity, deleted key | full | high |
+| IAM-TEN-008 | Built-in STS temporary credential lifecycle | AssumeRole, session policy, session token, expiry, and a login for another user; OIDC STS is deferred | full | medium |
 | IAM-TEN-009 | Configuration-plane isolation | Deny access to bucket policy, tags, create, delete and server information; versioning, encryption, lifecycle, replication and IAM administration later | full | high |
+| IAM-TEN-010 | Access keys of a tenant | Own rights, a restricting and a wider policy, expiry | full | medium |
+| IAM-TEN-011 | A tenant tries to get more rights | A key despite a deny, a key for another user, another user's keys, attaching a policy, a stronger key from a limited login | full | medium |
+| IAM-TEN-012 | Withdrawn permissions | A policy taken away or narrowed, with the time until access stops | full | high |
 
 IAM setup uses the administrative adapter. All data-plane assertions use tenant-scoped SigV4 credentials. Negative tests must use an independent observer to prove denied requests caused no state change. User/group/policy setup is a planned scenario only; no cluster resources have been created.
 
@@ -197,3 +200,4 @@ The current revision is the last entry below; reports record it as `catalogue_re
 - 2026-12-28 (`2026-12-28.3`): After a review, both outage tests need fast copies before the outage, ask the first cluster nothing before the five minutes are over, and report at the top how the copies arrived. `REPL-BKT-011` also compares the new file and looks at every change once more at the end. The owner then allowed both on real clusters. Both [passed](bucket-replication-plan.md#result-of-the-outage-tests) once, but one change in each arrived only after the first cluster was asked about the files.
 - 2026-12-28 (`2026-12-28.4`): Built the new `REPL-BKT-012`, tested only with two local stand-ins and [not allowed on a real cluster at first](bucket-replication-plan.md#the-longer-test). The reports of all outage tests now say when each change arrived.
 - 2026-12-29 (`2026-12-29.1`): After a review of `REPL-BKT-012`, single errors no longer end its wait, and the times are stored after every look. The owner then allowed it on real clusters. It [passed](bucket-replication-plan.md#result-of-the-longer-test) six times: all 36 files arrived by themselves, within 201 seconds in the first run and 50 in the others.
+- 2026-12-29 (`2026-12-29.2`): Built `IAM-TEN-008`, `IAM-TEN-010` and `IAM-TEN-011` with one more fixed user, tested only against the local stand-in and not yet allowed on a real cluster ([plan](tenant-credentials-plan.md)). Added `IAM-TEN-012`; `IAM-TEN-006` now covers groups only.

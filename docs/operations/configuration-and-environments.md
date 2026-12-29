@@ -107,7 +107,7 @@ Start from the example, keep it outside the repository, and change these fields:
 | `clusters[0].ca_bundle` | Only if the certificate is not publicly trusted: absolute path of a PEM file |
 | `clusters[0].expected_identity` | The deployment ID, confirmed by the owner |
 | `clusters[0].credentials` | Only `"tenant": "secretref://NAME"`. This is the private file `/root/.config/aistor-validation/NAME.json` |
-| `clusters[0].tenant_users` | Optional, for the [tenant isolation tests](../testing/tenant-isolation-plan.md): `tenant-a`, `tenant-b`, `tenant-a-reader` and `tenant-a-keeper`, each a `secretref://NAME` with its own credential, whose access key is `avf-` plus that name. Name all four or leave the field out |
+| `clusters[0].tenant_users` | Optional, for the [tenant isolation tests](../testing/tenant-isolation-plan.md): `tenant-a`, `tenant-b`, `tenant-a-reader` and `tenant-a-keeper`, each a `secretref://NAME` with its own credential, whose access key is `avf-` plus that name. Name all four or leave the field out. A fifth, `tenant-c`, is optional and only for the [tests of access keys and temporary credentials](../testing/tenant-credentials-plan.md) |
 | `runner_id_sha256` | Output of `runner-id` on this host |
 | `environment_disposition` | `DISPOSABLE`, with the cluster's attestation. Add the attestation last: `profile-digest` prints the digest it needs |
 

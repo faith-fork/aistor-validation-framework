@@ -45,6 +45,7 @@ ATTESTATION_FIELDS = {
 CLUSTER_FIELDS = {"alias", "expected_identity", "credentials", "disposable_attestation", "endpoint", "ca_bundle", "tenant_users"}
 CREDENTIAL_FIELDS = {"tenant", "admin"}
 TENANT_USERS = ("tenant-a", "tenant-b", "tenant-a-reader", "tenant-a-keeper")  # see docs/testing/tenant-isolation-plan.md
+KEY_USER = "tenant-c"  # optional, so that older profiles stay valid; see docs/testing/tenant-credentials-plan.md
 LIMIT_FIELDS = {"max_workers", "request_timeout_seconds", "max_object_size_bytes"}
 
 
@@ -187,8 +188,8 @@ def _validate_connection(cluster: dict[str, Any], location: str) -> None:
         raise ProfileError(f"{location}.credentials must be only a tenant secretref:// reference")
     if "tenant_users" in cluster:
         users = cluster["tenant_users"]
-        _fields(users, set(TENANT_USERS), f"{location}.tenant_users")
-        for name in TENANT_USERS:
+        _fields(users, {*TENANT_USERS, KEY_USER}, f"{location}.tenant_users")
+        for name in (*TENANT_USERS, *([KEY_USER] if KEY_USER in users else ())):
             _reference(users.get(name), f"{location}.tenant_users.{name}")
         references = [cluster["credentials"]["tenant"], *users.values()]
         if len(set(references)) != len(references) or not all(r.startswith("secretref://") for r in references):

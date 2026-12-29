@@ -1,6 +1,6 @@
 # Plan for access keys, temporary credentials and withdrawn permissions
 
-**Status:** proposed on 2026-12-29. Nothing here is built, reviewed or approved, and no cluster was contacted for it. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
+**Status:** part A is [built](#what-was-built-for-part-a) and tested only against the local stand-in; it may not run on a real cluster yet. Part B is a proposal, with nothing built. No cluster was contacted for either. It is step 2 of the [tenant isolation plan](tenant-isolation-plan.md#two-steps), with its safety design.
 
 ## Questions
 
@@ -34,37 +34,53 @@ MinIO's and AWS's pages were read on 2026-12-29, through a tool that returned qu
 | When a change takes effect | **Not stated** on any page read | [Takes time](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot.html); it [might be a few minutes](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_disable-perms.html). For a role, a changed policy also covers credentials issued before |
 | Keys and temporary credentials of a disabled or removed user | **Not stated** | Not stated on the pages read |
 | Revoking temporary credentials | [`sts-revoke`](https://docs.min.io/aistor/reference/cli/admin/mc-admin-accesskey/mc-admin-accesskey-sts-revoke/) for one user | Possible for a role |
-| May a user without extra rights make its own access key? | **Not stated** | Needs a permission; source still to be cited |
+| May a user without extra rights make its own access key? | **Not stated** | Only [if it was given the permission](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html) |
+| Session token | A third part of the credential | [Required](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html) with every request |
 
 ## Part A: what a tenant can make itself
 
-**One new fixed user, `avf-tenant-c`.** It has the same rights as `avf-tenant-a`, for `avf-tenant-c-*` only, but its policy does not forbid making access keys. The four existing tenants carry a `Deny` for that, and it stays: their attempts show whether the `Deny` works.
+**One new fixed user, [`avf-tenant-c`](../../examples/tenant-policies/avf-tenant-c.json).** It has the same rights as `avf-tenant-a`, for `avf-tenant-c-*` only, but its policy does not forbid making access keys. The four existing tenants carry a `Deny` for that, and it stays: their attempts show whether the `Deny` works.
 
 | Test | What it does | Expected |
 |---|---|---|
-| `IAM-TEN-008` | Tenant C gets temporary credentials, also with a session policy that only reads. Used without the session token, with a changed one, and after they expire (at least 15 minutes) | They work within C's rights only, and never without the right token or after expiry |
+| `IAM-TEN-008` | Tenant C gets temporary credentials: plain ones, with a session policy that only reads, and with one that names B's bucket. Used without the session token, with a changed one, with that of another login, and after they expire (15 minutes). C also asks for credentials for B | They work within C's rights only, and never without the right token or after expiry. None for B |
 | `IAM-TEN-010` (new) | Tenant C makes access keys: a plain one, one that may only read, one whose policy names B's bucket, and one that expires soon | Never more than C's own rights. The expired key stops working |
 | `IAM-TEN-011` (new) | Tenants try to get more rights; see below | All refused |
 
 The attempts in `IAM-TEN-011`:
 
 - Tenant A, with its `Deny`, makes an access key for itself.
-- Tenant C makes an access key for B, lists B's keys, and asks for temporary credentials for B.
+- Tenant C makes an access key for B, and lists B's keys. B first gets a temporary credential, so that an empty list means something.
 - Tenant C attaches to itself the policy it already has. If that wrongly succeeds, nothing changes.
 - Tenant C's read-only key and read-only temporary credential each try to make a new, unrestricted key.
 
-Whether C may make its own keys at all is not documented. If AIStor refuses, that is recorded, and the tests of access keys are skipped, not failed.
+Whether C may make its own keys at all is not documented. If AIStor refuses, `IAM-TEN-010` and `IAM-TEN-011` are skipped before anything is written, with that reason, and do not fail. A read-only key may make another key if that one is just as limited.
 
 ### Keeping part A safe
 
-1. **The name is saved before the key is made.** The framework chooses the name of each access key, `avf-key-` and 12 random hexadecimal digits. After a lost answer it can still find and delete exactly that key.
-2. **Every key expires by itself.** This covers a crash without cleanup. The proposed time is one hour.
-3. **Only registered keys are deleted**, and each delete is checked with a separate read. Expiry is never reported as a successful cleanup. Unlike in step 1, `reconcile` then needs C's credential, because C's keys are not `avf-runner`'s to delete. Without it the result stays `UNKNOWN`.
-4. **Temporary credentials cannot be deleted one by one.** They last 15 minutes, are kept only in memory, and are reported as "expires at" until that time has passed.
-5. **Secrets stay out of every file, command line and message.** AIStor makes the secret of a key; it is read from `mc`'s answer. The removal of secrets from outputs learns each new one before it is used.
-6. **A key or credential for B that is wrongly given** is never used. A key is registered first like all others; since C may be unable to delete it, it also expires.
+1. **The name is saved before the key is made.** The framework chooses the name of each access key: `avf-`, 14 hexadecimal digits that are random for each run, and a number. After a lost answer it can still find and delete exactly that key.
+2. **Each key carries this run's mark** in its description. A key with another mark, or none, is not deleted.
+3. **Every key expires by itself**, after one hour or, for one of them, 15 minutes. This covers a crash without cleanup.
+4. **Only registered keys are deleted**, and each delete is checked with a separate read. A key whose time is over gets the state `EXPIRED`, not "deleted", and only after AIStor was asked and no longer has it. Unlike in step 1, `reconcile` needs the credential of the key's owner, because `avf-runner` may not see or delete it. Without it the cleanup is `FAILED`.
+5. **Temporary credentials cannot be deleted one by one.** They last 15 minutes and are kept only in memory. The report lists each with the time at which it has ended at the latest; it is noted before the request.
+6. **Secrets stay out of every file, command line and message.** AIStor makes the secret of a key; it is read from `mc`'s answer. The removal of secrets from outputs learns each new one before it is used.
+7. **A key or credential for B that is wrongly given** is never used. Such a key is registered under B and deleted with B's own credential.
 
-Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses C's credential and a private, empty `mc` configuration, never the administrator's.
+Temporary credentials use `boto3`, which is already installed. Access keys use `mc`, because the requests of MinIO's administration interface are encrypted in their own format. Each call uses the tenant's credential and a private, empty `mc` configuration, never the administrator's. The credential reaches `mc` in its environment, which only the same account and root can read.
+
+### What was built for part A
+
+| Change | Why |
+|---|---|
+| [`tenant_keys.py`](../../aistor_validation/tenant_keys.py) | Runs `mc` for one tenant, and tells a refusal, a fault and a lost answer apart |
+| [`login_steps.py`](../../aistor_validation/login_steps.py) | The steps of the three tests |
+| `tenant-key`, a new kind of registered resource, and the state `EXPIRED` | Ownership and cleanup of access keys |
+| Secrets can be learned during a run | Until now all were known before the start |
+| `tenant-c` in [`tenant_users`](../operations/configuration-and-environments.md#profile-for-a-real-cluster) is optional | The attested profiles stay valid. Without it, the three tests are skipped |
+
+The stand-in decides about keys and temporary credentials as MinIO's pages describe it. Local tests open 13 holes in it, such as "the key's policy is no limit". Each is noticed by the right check, and nothing is left behind. In these tests a small program takes the place of `mc`. The form of its answers was copied from the real `mc`, which was tried against a test server on this host only.
+
+`IAM-TEN-008` and `IAM-TEN-010` take about 16 minutes each on a real cluster, because they wait until a credential expires.
 
 ## Part B: the safety design
 
@@ -139,12 +155,12 @@ After each change, up to four things that worked before are tried again: **the u
 ## Order of work
 
 1. The owner decides the points below.
-2. Build part A against the stand-in, then an independent review and fixes.
+2. *Built on 2026-12-29.* Build part A against the stand-in, then an independent review and fixes.
 3. The owner approves `avf-tenant-c`; it is created on `cl1miniossl`, the profile is attested again, and part A runs.
 4. Build the tool and part B, then an independent review. The safety design becomes an ADR for the owner to accept.
 5. Part B runs on `cl1miniossl`, one test at a time, each confirmed by the owner. Then both parts on `cl2miniossl`.
 
-**To check in the first run of part A,** because no page settles it: whether `mc` accepts a chosen key name while AIStor makes the secret, whether an expiry of a few minutes is allowed, and how errors look.
+**To see in the first run of part A,** because no page settles it: whether AIStor accepts a chosen key name while it makes the secret, whether it allows an expiry of 15 minutes, whether it lets a tenant list its own keys, whether it returns the description, and how errors look. If one of these is different, the test stops without a pass, and a key that cannot be deleted ends by itself.
 
 ## Decisions for the owner
 

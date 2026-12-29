@@ -26,6 +26,7 @@ from tests.test_s3_engine import LIMITS, PROFILE, EngineTests
 
 
 TENANT_TESTS = ("IAM-TEN-002", "IAM-TEN-003", "IAM-TEN-004", "IAM-TEN-005", "IAM-TEN-009")
+LOGIN_TESTS = ("IAM-TEN-008", "IAM-TEN-010", "IAM-TEN-011")
 SECRETS = test_real_target.TENANT_SECRETS
 A, B, READER, KEEPER = "avf-tenant-a", "avf-tenant-b", "avf-tenant-a-reader", "avf-tenant-a-keeper"
 
@@ -430,11 +431,11 @@ class PreparationTests(TenantTestCase):
         run = engine.registry.prefix.removeprefix("avf-")
         fields = {"cluster_alias": "a", "cluster_identity": "b", "scenario_id": "c", "resource_type": "bucket", "created_at_utc": "d"}
         engine.registry.register_intent(name=f"avf-tenant-b-{run}files", **fields)
-        for name in (f"avf-tenant-c-{run}files", "avf-tenant-b-files", f"avf-tenant-b-x-{run}files", f"tenant-b-{run}files"):
+        for name in (f"avf-tenant-d-{run}files", "avf-tenant-b-files", f"avf-tenant-b-x-{run}files", f"tenant-b-{run}files"):
             with self.assertRaises(OwnershipViolation):
                 engine.registry.register_intent(name=name, **fields)
         with self.assertRaises(OwnershipViolation):
-            engine.registry.tenant_prefix("tenant-c")
+            engine.registry.tenant_prefix("tenant-d")
         longest = engine.registry.tenant_prefix("tenant-ab").replace(run, f"{'r' * 20}-{'f' * 16}-") + "files"
         self.assertLessEqual(len(longest), 63)
 
@@ -449,7 +450,9 @@ class PreparationTests(TenantTestCase):
         good = {name: f"secretref://{name}" for name in TENANT_USERS}
         cluster["tenant_users"] = good
         validate_profile(profile)
-        for bad in ({}, {"tenant-a": "secretref://a"}, {**good, "admin": "secretref://x"}, {**good, "tenant-a": good["tenant-b"]},
+        cluster["tenant_users"] = {**good, "tenant-c": "secretref://tenant-c"}  # optional
+        validate_profile(profile)
+        for bad in ({"tenant-c": "secretref://c"}, {**good, "tenant-c": good["tenant-a"]}, {**good, "tenant-c": "fake://c"}, {}, {"tenant-a": "secretref://a"}, {**good, "admin": "secretref://x"}, {**good, "tenant-a": good["tenant-b"]},
                     {**good, "tenant-a": "secretref://runner"}, {**good, "tenant-a": "fake://a"}, {**good, "tenant-a": "password"}, None):
             cluster["tenant_users"] = bad
             with self.assertRaises(ProfileError, msg=bad):
@@ -511,7 +514,10 @@ class PreparationTests(TenantTestCase):
 
     def test_isolation_checks(self):
         names = {check.name for scenario in TENANT_TESTS for check in SCENARIOS[scenario].checks}
-        self.assertLessEqual(ISOLATION_CHECKS, names)
+        logins = {check.name for scenario in LOGIN_TESTS for check in SCENARIOS[scenario].checks}
+        self.assertLessEqual(ISOLATION_CHECKS, names | logins)
+        self.assertEqual(logins - ISOLATION_CHECKS - names, {
+            "temporary_login_works", "session_policy_allows_what_it_names", "access_key_works", "key_policy_allows_what_it_names"})
         self.assertEqual(names - ISOLATION_CHECKS, {
             "tenant_can_use_its_own_bucket", "tenant_can_still_use_its_own_bucket", "tenant_reads_back_its_own_content", "same_requests_work_for_the_owner",
             "other_tenant_can_use_its_own_bucket", "reader_can_read", "explicit_deny_leaves_other_rights",

@@ -15,12 +15,14 @@ from .evidence import sanitize
 # An "upload" is an unfinished multipart upload. It takes space but no object listing shows it.
 # "versions" are all versions and delete markers of one name, in a bucket that keeps versions.
 # "replicated" is the same in a fixed bucket, which the run uses but does not own (ADR-0008).
+# A "tenant-key" is an access key that belongs to a tenant user. Its name is that user, a slash and the key.
 CLEANUP_ACTIONS = {
     "bucket": "s3:DeleteBucket", "object": "s3:DeleteObject", "upload": "s3:AbortMultipartUpload", "versions": "s3:DeleteObjectVersion",
-    "replicated": "s3:DeleteObjectVersion",
+    "replicated": "s3:DeleteObjectVersion", "tenant-key": "admin:RemoveServiceAccount",
 }
 FIXED_BUCKET = re.compile(r"avf-repl-[a-z0-9]{1,20}")  # set up by hand and never deleted by a run
-TENANTS = ("tenant-a", "tenant-b", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
+TENANTS = ("tenant-a", "tenant-b", "tenant-c", "tenant-ab")  # whose buckets a run may create; the last one only looks like the first
+KEY_OWNERS = ("tenant-a", "tenant-b", "tenant-c")
 RECORD_FIELDS = {
     "resource_id",
     "run_id",
@@ -33,7 +35,7 @@ RECORD_FIELDS = {
     "state",
     "created_at_utc",
 }
-OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc", "unanswered_change_utc", "completion_unanswered_utc", "versioning_requested_utc", "abort_sent_utc"}
+OPTIONAL_FIELDS = {"unknown_since_utc", "seen_at_utc", "unanswered_change_utc", "completion_unanswered_utc", "versioning_requested_utc", "abort_sent_utc", "expires_at_utc"}
 OLD_SEEN_FIELD = "seen_unmarked_at_utc"  # its name before 00323bc
 
 
@@ -67,6 +69,7 @@ class ResourceRegistry:
         "CLEANUP_FAILED",
         "MISSING",  # vanished without this framework deleting it
         "RETAINED_INTENTIONALLY",
+        "EXPIRED",  # its time is over, and the service was seen not to have it any more
     }
 
     def __init__(
@@ -95,6 +98,13 @@ class ResourceRegistry:
         if tenant not in TENANTS:
             raise OwnershipViolation("unknown tenant")
         return f"avf-{tenant}-{self.prefix.removeprefix('avf-')}"
+
+    def new_key(self, owner: str) -> str:
+        """Its length is that of AIStor's own keys, so there is room for only 56 random bits of this run and a number."""
+        number = sum(record["resource_type"] == "tenant-key" for record in self.records.values())
+        if owner not in KEY_OWNERS or number > 99 or not self.marker:
+            raise OwnershipViolation("no such key")
+        return f"{owner}/avf-{self.marker[:14]}{number:02}"
 
     def initialize(self, marker: str) -> None:
         if self.path.exists():
@@ -196,6 +206,10 @@ class ResourceRegistry:
         bucket, separator, key = record["name"].partition("/")
         if record["resource_type"] == "replicated" or (record["resource_type"] == "upload" and FIXED_BUCKET.fullmatch(bucket)):
             if not FIXED_BUCKET.fullmatch(bucket) or not key.startswith(self.prefix):
+                raise OwnershipViolation("resource name is outside this run's scope")
+            return
+        if record["resource_type"] == "tenant-key":
+            if bucket not in KEY_OWNERS or not re.fullmatch(rf"avf-{re.escape(self.marker[:14])}[0-9]{{2}}", key):
                 raise OwnershipViolation("resource name is outside this run's scope")
             return
         in_scope = bucket.startswith((self.prefix, *map(self.tenant_prefix, TENANTS))) and (

@@ -31,6 +31,7 @@ from urllib3.exceptions import HTTPError
 from .config import LABEL_PATTERN, is_local_http
 from .credentials import Credentials
 from .registry import FIXED_BUCKET
+from .tenant_keys import TenantKeys
 from .errors import (
     AdapterError,
     BucketNotEmpty,
@@ -56,7 +57,7 @@ MAX_POLICY_DEPTH = 20
 SERVER_INFO_PATH = "/minio/admin/v4/info?metrics=false"
 MAX_SERVER_INFO_BYTES = 8 * 1024 * 1024
 AUTHORIZATION_CODES = {
-    "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
+    "AccessDenied", "ExpiredToken", "InvalidAccessKeyId", "InvalidToken", "InvalidTokenId", "RequestTimeTooSkewed", "SignatureDoesNotMatch",
 }
 BUSY_CODES = {
     "OperationAborted", "RequestTimeout", "ServiceUnavailable", "SlowDown", "TooManyRequests", "XMinioServerNotInitialized",
@@ -128,6 +129,12 @@ class S3Adapter:
                 raise ValueError(f"unset the environment variable {name} first")
         if ca_bundle:
             open(ca_bundle, "rb").close()  # otherwise a missing file looks like a failed connection
+        self.login = credentials
+        self._options = {
+            "endpoint": endpoint, "request_timeout_seconds": request_timeout_seconds,
+            "max_object_size_bytes": max_object_size_bytes, "region": region, "ca_bundle": ca_bundle,
+        }
+        self.keys = TenantKeys(endpoint, credentials, ca_bundle)
         self.last_answer: dict[str, Any] = {}
         self._sent_status: int | None = None
         self.secret_values = credentials.secret_values
@@ -150,25 +157,29 @@ class S3Adapter:
         core.register_component(
             "data_loader", Loader(extra_search_paths=[Loader.BUILTIN_DATA_PATH], include_default_search_paths=False)
         )
-        self._client = boto3.session.Session(botocore_session=core).client(
+        session = boto3.session.Session(botocore_session=core)
+        common = {
+            "endpoint_url": endpoint, "region_name": region, "aws_access_key_id": credentials.access_key,
+            "aws_secret_access_key": credentials.secret_key, "aws_session_token": credentials.session_token,
+            "verify": ca_bundle or True,
+        }
+        once = Config(
+            connect_timeout=request_timeout_seconds,
+            read_timeout=request_timeout_seconds,
+            retries={"total_max_attempts": 1, "mode": "standard"},
+            proxies={},
+            user_agent="aistor-validation",
+        )
+        self._make_sts = lambda: session.client("sts", config=once, **common)
+        self._client = session.client(
             "s3",
-            endpoint_url=endpoint,
-            region_name=region,
-            aws_access_key_id=credentials.access_key,
-            aws_secret_access_key=credentials.secret_key,
-            aws_session_token=credentials.session_token,
-            verify=ca_bundle or True,
-            config=Config(
-                connect_timeout=request_timeout_seconds,
-                read_timeout=request_timeout_seconds,
-                retries={"total_max_attempts": 1, "mode": "standard"},
-                proxies={},
-                user_agent="aistor-validation",
+            **common,
+            config=once.merge(Config(
                 signature_version="s3v4",  # the default for presigned links would be an older one
                 s3={"addressing_style": "path"},
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
-            ),
+            )),
         )
         self._endpoint = endpoint.rstrip("/")
         self._signer = S3SigV4Auth(
@@ -238,6 +249,25 @@ class S3Adapter:
         tenant = "-".join(user.split("-")[:2])
         if look(f"avf-{tenant}") != "visible" or look("scope-check") != "refused":
             raise CredentialNotLimited("the credential is not the expected one for this tenant")
+
+    def as_login(self, credentials: Credentials) -> S3Adapter:
+        """The same connection for another credential."""
+        return S3Adapter(credentials=credentials, **self._options)
+
+    def temporary_login(self, seconds: int, policy: dict[str, Any] | None = None, role: str | None = None) -> Credentials:
+        """For the user of this credential, unless ``role`` names another one. The answer never reaches the evidence."""
+        sts = self._make_sts()
+        sts.meta.events.register_first("before-parse.*.*", self._note_status)
+        sts.meta.events.register("before-parse.sts.AssumeRole", _same_error_form)
+        # boto3 demands a role. AIStor documents that it ignores one that is not its own.
+        options = {"RoleArn": role or "arn:aws:iam::000000000000:role/avf-ignored", "RoleSessionName": "avf", "DurationSeconds": seconds}
+        if policy is not None:
+            options["Policy"] = json.dumps(policy)
+        try:
+            found = self._send("assume_role", None, sts, **options)["Credentials"]
+            return Credentials(found["AccessKeyId"], found["SecretAccessKey"], _filled(found["SessionToken"]))
+        except (KeyError, TypeError):
+            raise UnexpectedAnswer("the temporary login could not be understood") from None
 
     def read_server_info(self) -> None:
         """Whether this credential may read it. The content is dropped."""
@@ -796,12 +826,12 @@ class S3Adapter:
 
     # -- one request -------------------------------------------------------------
 
-    def _send(self, operation: str, accept: set[int] | None = None, /, **parameters: Any) -> dict[str, Any]:
+    def _send(self, operation: str, accept: set[int] | None = None, client: Any = None, /, **parameters: Any) -> dict[str, Any]:
         """Send once and translate the result. SDK error text is dropped: it can hold URLs and names."""
         self.last_answer = {}
         with _transport_errors():
             try:
-                answer = getattr(self._client, operation)(**parameters)
+                answer = getattr(client or self._client, operation)(**parameters)
             except sdk.ClientError as exc:
                 metadata = exc.response.get("ResponseMetadata", {})
                 error = _service_error(operation, exc.response)
@@ -855,6 +885,20 @@ def _transport_errors() -> Iterator[None]:
         raise ResponseLost("the answer was not received completely") from None
     except Exception:  # boto3 also raises plain ValueError and KeyError for malformed answers
         raise UnexpectedAnswer("the answer could not be understood") from None
+
+
+def _same_error_form(response_dict: dict[str, Any], **_: Any) -> None:
+    """boto3 finds the error code of a login service only inside <ErrorResponse>. S3 sends <Error> alone, and AIStor might too."""
+    body = response_dict["body"]
+    if response_dict["status_code"] >= 400 and b"<ErrorResponse" not in body and (start := body.find(b"<Error>")) >= 0:
+        response_dict["body"] = b"<ErrorResponse>" + body[start:] + b"</ErrorResponse>"
+
+
+def _filled(value: str) -> str:
+    """Without a session token it would not be a temporary login, and a test of the token would test nothing."""
+    if not value:
+        raise KeyError
+    return value
 
 
 def _empty(value: Any) -> bool:

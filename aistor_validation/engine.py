@@ -11,14 +11,14 @@ import re
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from . import __version__, confirmation
 from .atomicio import atomic_write_json, content_sha256, durable_unlink, fsync_directory, remove_stale_temporaries
 from .config import profile_content_sha256, validate_profile
-from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersioned, ProductError, ResourceAlreadyExists
+from .errors import AdapterError, AssertionMismatch, BucketNotEmpty, BucketVersioned, LoginMissing, NotOffered, ProductError, ResourceAlreadyExists
 from .evidence import EvidenceError, EvidenceRecorder, sanitize
 from .fake_s3 import FakeS3Adapter
 from .package import LOCK_FILE, MANIFEST, PackageError, export_package, file_sha256, verify_package, write_manifest
@@ -30,15 +30,17 @@ from .scenarios import PROBE_ID, SCENARIO_ID, SCENARIOS
 from . import replication
 
 if TYPE_CHECKING:
+    from .credentials import Credentials
     from .s3_adapter import S3Adapter
 
 
-CATALOGUE_REVISION = "2026-12-29.1"
+CATALOGUE_REVISION = "2026-12-29.2"
 SUPPORT_STATUS = "UNKNOWN"
 RUNNABLE = {name for name, scenario in SCENARIOS.items() if scenario.steps}
 OWNERSHIP_RULE = {"tag_set_after_create_is_stored", "repeated_create_conflicts"}
 # How long an unanswered create may still take effect on the server.
 DEFAULT_SETTLE_SECONDS = 300
+LOGIN_MARGIN_SECONDS = 120  # a login asked for now may be made a little later, and clocks differ
 
 OUTCOME_BY_CATEGORY = {
     "product": ("FAIL", "product_error"),
@@ -95,6 +97,10 @@ FRAMEWORK_VERSION = f"{__version__}+{_code_digest()}"
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _utc_in(seconds: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _by(user: str | None) -> dict[str, str]:
@@ -510,6 +516,8 @@ class RunEngine:
             return "FAIL", "ownership_rule_not_supported" if str(exc) in OWNERSHIP_RULE else "assertion_failed"
         except RunCancelled:
             return "INCONCLUSIVE", "run_cancelled"
+        except NotOffered as exc:
+            return "SKIPPED", str(exc)
         except Exception as exc:  # interruptions are BaseException and deliberately escape
             category = getattr(exc, "category", "framework")
             wrong = any(not a["passed"] and a["name"] not in OWNERSHIP_RULE for a in self.state["assertions"])
@@ -526,7 +534,7 @@ class RunEngine:
         return "PASS", "scenario_assertions_passed" + ("_in_simulation_only" if simulated else "")
 
     def _create(
-        self, resource_type: str, name: str, operation: str, action: Callable[[], Any], **fields: Any
+        self, resource_type: str, name: str, operation: str, action: Callable[[], Any], lifetime_seconds: int | None = None, **fields: Any
     ) -> str:
         """Persist ownership intent, mutate, then record what is actually known."""
         self._checkpoint()  # before the intent, so a cancelled create is not mistaken for an uncertain one
@@ -538,6 +546,8 @@ class RunEngine:
             name=name,
             created_at_utc=utc_now(),
         )["resource_id"]
+        if lifetime_seconds is not None:  # only explains why it may be gone; that it is gone is always asked
+            self.registry.set_state(resource_id, "CREATE_INTENT", expires_at_utc=_utc_in(lifetime_seconds))
         try:
             self._call(operation, name, action, mutation=True, **fields)
         except ResourceAlreadyExists:
@@ -556,6 +566,24 @@ class RunEngine:
             raise
         self.registry.set_state(resource_id, "CREATE_CONFIRMED")
         return resource_id
+
+    def _add_login(self, name: str, base: S3Adapter, credentials: Credentials) -> None:
+        """A login that the test has just made. Its secrets are known for redaction before anything else is written."""
+        self.known_secrets = (*self.known_secrets, *credentials.secret_values())
+        self.registry.known_secrets = self.evidence.known_secrets = self.known_secrets
+        self.tenants[name] = base.as_login(credentials)
+
+    def _note_temporary_login(self, name: str, seconds: int) -> None:
+        """Before it is asked for: it cannot be deleted, and the answer may be lost."""
+        entry = {"user": name, "ends_before_utc": _utc_in(seconds + LOGIN_MARGIN_SECONDS)}
+        self._checkpoint()
+        self._persist_state(temporary_logins=[*self.state.get("temporary_logins", []), entry])
+
+    def _wait_until(self, moment: float) -> None:
+        """``moment`` is of time.monotonic. A cancel ends the wait."""
+        while (left := moment - time.monotonic()) > 0:
+            self._checkpoint()
+            time.sleep(min(left, 0.5))
 
     def _expect_copy(self, name: str, *, on_peer: bool) -> None:
         """Before a write that the clusters will copy: the copy is this run's too, whether or not it ever shows up."""
@@ -716,7 +744,7 @@ class RunEngine:
             return "UNKNOWN", []
         if "RETAINED_INTENTIONALLY" in states:
             return "RETAINED_INTENTIONALLY", []
-        if states <= {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED"}:
+        if states <= {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED", "EXPIRED"}:
             return "SUCCEEDED", []
         return "FAILED", ["UnresolvedResourceState"]
 
@@ -728,7 +756,7 @@ class RunEngine:
             name=record["name"],
         )
         resource_id, resource_type, name = owned["resource_id"], owned["resource_type"], owned["name"]
-        if owned["state"] in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED", "RETAINED_INTENTIONALLY"}:
+        if owned["state"] in {"DELETE_CONFIRMED", "NOT_CREATED", "NOT_OWNED", "RETAINED_INTENTIONALLY", "EXPIRED"}:
             return
         if owned["state"] == "CREATE_INTENT":  # interrupted before the result was recorded
             self._mark_unknown(resource_id)
@@ -737,7 +765,9 @@ class RunEngine:
         observed = self._inspect(resource_type, name)
         uncertain = owned["state"] == "STATE_UNKNOWN"
         if not observed["exists"]:
-            if "seen_at_utc" in owned:  # it did exist, and this run did not verifiably remove it
+            if "expires_at_utc" in owned and owned["state"] != "DELETE_INTENT" and self._age_seconds(owned["expires_at_utc"]) > 0:
+                self.registry.set_state(resource_id, "EXPIRED")
+            elif "seen_at_utc" in owned:  # it did exist, and this run did not verifiably remove it
                 self.registry.set_state(resource_id, "MISSING")
             elif uncertain:
                 # An unanswered create could still land; only conclude after the settle period.
@@ -763,16 +793,21 @@ class RunEngine:
             return  # a bucket can be deleted with an unfinished upload in it, and then nobody could find that
         if "versioning_requested_utc" in owned and self._versions_left(name):
             raise BucketNotEmpty("the bucket still holds versions or delete markers")
+        sender: dict[str, str] = {}
         if resource_type == "upload":  # noted first: if it is gone later, that was us, even if no answer came
             self.registry.set_state(resource_id, owned["state"], abort_sent_utc=utc_now())
             delete = lambda: self.adapter.abort_uploads(name, observed["upload_ids"])  # noqa: E731
+        elif resource_type == "tenant-key":
+            owner, _, key = name.partition("/")
+            delete = lambda: self._key_owner(name).keys.remove(key)  # noqa: E731
+            sender = _by(owner)
         elif resource_type == "versions":
             delete = lambda: self.adapter.delete_versions(name, observed["versions"])  # noqa: E731
         else:
             delete = lambda: self.adapter.delete_resource(resource_type, name)  # noqa: E731
         sent = False
         try:
-            self._delete_owned(resource_type, name, observed, delete, cleanup=True)
+            self._delete_owned(resource_type, name, observed, delete, cleanup=True, **sender)
             sent = True
             if self._presence(resource_type, name) != "absent":
                 raise AdapterError("resource still exists after delete")
@@ -822,7 +857,7 @@ class RunEngine:
     ) -> None:
         """Delete one resource. Besides this, only _delete_objects and _delete_version delete."""
         resource_id = self._intend_delete(resource_type, name, observed)
-        operation = CLEANUP_ACTIONS[resource_type].removeprefix("s3:")
+        operation = CLEANUP_ACTIONS[resource_type].partition(":")[2]
         try:
             self._call(operation, name, action, mutation=True, **fields)
         except BucketVersioned:  # only hidden: a later "not found" must not count as deleted
@@ -976,7 +1011,16 @@ class RunEngine:
         return (datetime.now(timezone.utc) - then).total_seconds()
 
     def _inspect(self, resource_type: str, name: str) -> dict[str, Any]:
+        if resource_type == "tenant-key":  # only its owner may ask
+            owner, _, key = name.partition("/")
+            return self._call("InspectAccessKey", name, lambda: self._key_owner(name).keys.inspect(key), **_by(owner))
         return self._call(f"Inspect{resource_type.capitalize()}", name, lambda: self.adapter.inspect_resource(resource_type, name))
+
+    def _key_owner(self, name: str) -> S3Adapter:
+        try:
+            return self.tenants[name.partition("/")[0]]
+        except KeyError:
+            raise LoginMissing("the credential of the key's owner is needed") from None
 
     def _presence(self, resource_type: str, name: str) -> str:
         return "present" if self._inspect(resource_type, name)["exists"] else "absent"
@@ -1011,7 +1055,7 @@ class RunEngine:
             fields["simulated_request_id"] = uuid.uuid4().hex
         if mutation:  # leaves a trace even if the process dies during the request
             self._evidence(operation, resource, "STARTED", **fields)
-        sender = self.tenants[fields["user"]] if "user" in fields else self.adapter
+        sender = self.tenants.get(fields.get("user"), self.adapter)
         sender.last_answer = {}  # the S3 adapter fills in request ID and HTTP status
         started = time.perf_counter_ns()
 

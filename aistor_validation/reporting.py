@@ -34,6 +34,13 @@ _LIST_UPLOADS = "aws s3api list-multipart-uploads --bucket {bucket} --prefix {ke
 _LIST_VERSIONS = "aws s3api list-object-versions --bucket {bucket} --prefix {key}"
 _HEAD_OBJECT = "aws s3api head-object --bucket {bucket} --key {key}"
 COMMANDS = {
+    # CLUSTER is an mc alias that uses the credential in the column "Sent as".
+    "CreateServiceAccount": ("mc admin accesskey create CLUSTER [USER] --access-key {key} --expiry-duration TIME [--policy POLICY.json]",),
+    "RemoveServiceAccount": ("mc admin accesskey rm CLUSTER {key}",),
+    "InspectAccessKey": ("mc admin accesskey ls CLUSTER --self", "mc admin accesskey info CLUSTER {key}"),
+    "ListAccessKeys": ("mc admin accesskey ls CLUSTER [USER]",),
+    "AttachPolicy": ("mc admin policy attach CLUSTER {bucket} --user {bucket}",),
+    "AssumeRole": ("aws sts assume-role --role-arn ROLE --role-session-name avf --duration-seconds 900 [--policy file://POLICY.json]",),
     "CreateBucket": ("aws s3api create-bucket --bucket {bucket}",),
     "PutBucketTagging": ("aws s3api put-bucket-tagging --bucket {bucket} --tagging 'TagSet=[{{Key=avf-ownership-marker,Value=MARKER}}]'",),
     "ListBuckets": ("aws s3api list-buckets",),
@@ -129,7 +136,7 @@ def build_report(
                     "cleanup_outcome", "evidence_status", "reconciliations",
                 )
             },
-            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery", "replication_arrivals") if key in state},
+            **{key: state[key] for key in ("ownership_probe", "peer_ownership_probe", "high_risk_confirmation", "policies", "replication_recovery", "replication_arrivals", "temporary_logins") if key in state},
             "reason": RUN_REASONS[state["run_status"]],
             "client": None,
             "execution_profile": "smoke",
@@ -374,6 +381,9 @@ def render_html(report: dict[str, Any]) -> str:
               "not seen" if a["seen_after_seconds"] is None else a["seen_after_seconds"],
               "" if a["seen_after_seconds"] is None else "yes" if a["asked"] else "no") for a in arrivals],
         ))
+    if logins := report["run"].get("temporary_logins"):
+        parts.append("<h2>Temporary logins</h2><p>They cannot be deleted one by one. Each stops by itself, at the latest at this time:</p>")
+        parts.append(_table(("Login", "Ends before (UTC)"), [(login["user"], login["ends_before_utc"]) for login in logins]))
     for scenario in report["scenarios"]:
         parts.append(f"<h2>{html.escape(str(scenario.get('title', 'Scenario')))} <small>{html.escape(str(scenario['scenario_id']))}</small></h2>")
         parts.append(

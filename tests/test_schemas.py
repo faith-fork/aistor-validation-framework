@@ -91,9 +91,10 @@ class SchemaTests(TemporaryDirectoryTestCase):
             check_schema({"properties": {"x": {"maxLength": 3}}})
 
     def test_registry_states_match_the_code(self):
-        for schema in (RUN_V1, RUN_V2, SCHEMAS["registry-v1.schema.json"]):
+        later = {"EXPIRED"}  # reports of version 1 were written before it existed
+        for schema, missing in ((RUN_V1, later), (RUN_V2, set()), (SCHEMAS["registry-v1.schema.json"], set())):
             allowed = schema["$defs"]["resource"]["properties"]["state"]["enum"]
-            self.assertEqual(set(allowed), ResourceRegistry.STATES)
+            self.assertEqual(set(allowed), ResourceRegistry.STATES - missing)
 
     def test_real_reports_match_version_2(self):
         cases = {
