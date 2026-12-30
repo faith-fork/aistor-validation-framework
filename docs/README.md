@@ -48,7 +48,7 @@ This directory is the project’s design and handoff authority. Runtime implemen
 - [Phase 1B entry plan](testing/phase-1b-entry-plan.md)
 - [Core S3 plan (draft)](testing/core-s3-plan.md)
 - [Tenant isolation plan](testing/tenant-isolation-plan.md)
-- [Access keys, temporary credentials and withdrawn permissions (part A passed on one cluster, two of three tests of part B passed there too)](testing/tenant-credentials-plan.md)
+- [Access keys, temporary credentials and withdrawn permissions (part A passed on one cluster, so did part B, except revoking temporary logins)](testing/tenant-credentials-plan.md)
 - [Multi-tenancy and IAM](testing/multi-tenancy.md)
 - [IAM action, resource and condition-key qualification](testing/iam-authorization-matrix.md)
 - [Initial scenario catalogue](testing/scenario-catalogue.md)

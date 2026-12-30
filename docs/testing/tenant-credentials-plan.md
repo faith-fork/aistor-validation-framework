@@ -180,7 +180,7 @@ After each change, up to four things that worked before are tried again: **the u
 
 ### What was built for part B
 
-On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. The owner allowed all three on a real cluster on the same day; `IAM-TEN-012` and `IAM-TEN-006` have run there. `run-all` leaves them out, because each run needs its own confirmation.
+On 2026-12-29, on the runner host only: `tools/identity_changes.py` and the three tests above. Design: [ADR-0009](../decisions/ADR-0009-changing-identities.md), for the owner to accept. The owner allowed all three on a real cluster on the same day; all three have [run there once](#result-of-iam-ten-007). `run-all` leaves them out, because each run needs its own confirmation.
 
 **Learned from a local AIStor server** (`2026-08-07T18-34-35Z`, no license, no network):
 
@@ -206,12 +206,12 @@ You need an `mc` alias with administrator rights whose name is exactly the clust
   --profile <profile> --cluster cl1miniossl --control /run/<new directory>
 ```
 
-When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 3 for `IAM-TEN-012`, and 10 for `IAM-TEN-007`; slow changes take longer.
+When it says `ready`, start the test in a second one, with everything a [high-risk run](../guides/operator-guide.md#confirm-a-high-risk-run) needs and `--identity-control /run/<new directory>`. Allow at least 6 minutes for `IAM-TEN-006`, 3 for `IAM-TEN-012`, and 7 for `IAM-TEN-007`; slow changes take longer.
 
-**During the first run of each test on a cluster, expect surprises.** None of this could be tried locally; the first runs of `IAM-TEN-012` and `IAM-TEN-006` met none of it:
+**During the first run of each test on a cluster, expect surprises.** None of this could be tried locally; the first runs on `cl1miniossl` met none of it, but another cluster or release may:
 
 - A server that has not heard of the new user yet may refuse the next step. The tool then says `was refused: XMinioAdminNoSuch...`, cleans up, and the test is `INCONCLUSIVE`.
-- The error codes of S3 for a disabled user, a removed user and a revoked login are not known. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure. If the report also says `identity_cleanup: NOT_CONFIRMED`, look at the tool's last message first.
+- The error codes of S3 for a disabled and a removed user are known [from one run](#result-of-iam-ten-007), the one for a revoked login is not. An unknown code with status 403 gives `INCONCLUSIVE`, another one can give `FAIL` with `product_error`. Read the code before believing such a failure. If the report also says `identity_cleanup: NOT_CONFIRMED`, look at the tool's last message first.
 - One single refusal of a credential that nobody touched is a `FAIL`. The report says so if it worked again later.
 - Do not press Ctrl-C in the tool's terminal while the test runs.
 
@@ -241,7 +241,7 @@ It ran once, on 2026-12-29 on `cl1miniossl` (`cl1-change-1-iam-ten-012`, framewo
 
 So access stopped before the first request after `mc` had reported the change. The tool removed its user, policies and keys. The lists of other users, groups and policies were the same, and a look by hand found no name with `avf-chg-`.
 
-This holds for one run, this release and this cluster. Requests came about once per second through one address, so a server that learned of the change later, but was never asked, would not have been noticed. Disabled or removed credentials (`IAM-TEN-007`) have not been tested on a cluster.
+This holds for one run, this release and this cluster. Requests came about once per second through one address, so a server that learned of the change later, but was never asked, would not have been noticed.
 
 ### Result of IAM-TEN-006
 
@@ -256,6 +256,25 @@ It ran once, on 2026-12-29 (UTC) on `cl1miniossl` (`cl1-change-2-iam-ten-006`, f
 | The group was disabled | Everything was refused, also links signed before |
 
 Every refusal was `AccessDenied`, from the first request on, 51 to 57 times for each credential. Refused requests changed nothing. The cleanup was complete, with the same checks as above, and the same limits apply to the result.
+
+### Result of IAM-TEN-007
+
+It ran once, on 2026-12-30 on `cl1miniossl` (`cl1-change-3-iam-ten-007`, framework commit `bcd724f`, version `0.1.0+04025039aff7`), with the same AIStor release, the network block and a confirmation for this run. **It passed**, in seven minutes. **Revoking temporary logins was not tested:** the cluster reported that it is not switched on.
+
+| Change | User | Access key | Temporary login |
+|---|---|---|---|
+| Access key disabled | Works | `InvalidAccessKeyId` | Works |
+| Access key deleted | Works | `InvalidAccessKeyId` | Works |
+| Temporary logins revoked | Not tested | Not tested | Not tested |
+| User got a new secret | Old one: `SignatureDoesNotMatch`; new one works | **Still works** | **Still works** |
+| User disabled | `InvalidAccessKeyId` | `AccessDenied` | `AccessDenied` |
+| User removed | `InvalidAccessKeyId` | `InvalidAccessKeyId` | `AccessDenied` |
+
+A link signed before the change got the same answer as the credential that signed it. Every refusal came from the first request on, 52 to 54 times for each credential. "Still works" was watched for one minute.
+
+**What this means for a leaked credential:** a new secret for the user stops neither its access keys nor its temporary logins. Each key must be deleted or disabled as well. As long as revoking is not switched on, the only changes tested so far that stop a temporary login before it expires act on the whole user: withdrawing its permissions, disabling it or removing it. No source says what is right here, so the test records it and passes.
+
+The cleanup was complete, with the same checks as above, and the same limits apply to the result.
 
 ## Measuring how soon access stops
 
