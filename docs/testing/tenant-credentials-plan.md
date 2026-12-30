@@ -259,7 +259,7 @@ Every refusal was `AccessDenied`, from the first request on, 51 to 57 times for 
 
 ### Result of IAM-TEN-007
 
-It ran once, on 2026-12-30 on `cl1miniossl` (`cl1-change-3-iam-ten-007`, framework commit `bcd724f`, version `0.1.0+04025039aff7`), with the same AIStor release, the network block and a confirmation for this run. **It passed**, in seven minutes. **Revoking temporary logins was not tested:** the cluster reported that it is not switched on.
+It ran once, on 2026-12-30 on `cl1miniossl` (`cl1-change-3-iam-ten-007`, framework commit `bcd724f`, version `0.1.0+04025039aff7`), with the same AIStor release, the network block and a confirmation for this run. **It passed**, in seven minutes. **Revoking temporary logins was not tested:** the cluster reported that it is not switched on. [How to switch it on](../operations/token-revocation.md) is written for the owner to review.
 
 | Change | User | Access key | Temporary login |
 |---|---|---|---|
